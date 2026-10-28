@@ -1,0 +1,45 @@
+import Foundation
+import SwiftData
+
+/// One timed run of a route.
+@Model
+final class Drive {
+    var id: UUID = UUID()
+    var departure: Date = Date()
+    var arrival: Date = Date()
+    /// Seconds between departure and arrival.
+    var duration: Double = 0
+    /// Calendar weekday of the departure (1 = Sunday ... 7 = Saturday).
+    var weekday: Int = 1
+    var distanceMeters: Double = 0
+    var wasAutoStarted: Bool = false
+    /// JSON-encoded `[BreadcrumbPoint]`.
+    @Attribute(.externalStorage)
+    var breadcrumbData: Data = Data()
+    var route: SavedRoute?
+
+    init(departure: Date,
+         arrival: Date,
+         breadcrumbs: [BreadcrumbPoint],
+         distanceMeters: Double,
+         wasAutoStarted: Bool,
+         route: SavedRoute?) {
+        self.id = UUID()
+        self.departure = departure
+        self.arrival = arrival
+        self.duration = arrival.timeIntervalSince(departure)
+        self.weekday = Calendar.current.component(.weekday, from: departure)
+        self.distanceMeters = distanceMeters
+        self.wasAutoStarted = wasAutoStarted
+        self.breadcrumbData = Breadcrumbs.encode(breadcrumbs)
+        self.route = route
+    }
+
+    var record: DriveRecord {
+        DriveRecord(id: id, departure: departure, duration: duration)
+    }
+
+    var breadcrumbs: [BreadcrumbPoint] {
+        Breadcrumbs.decode(breadcrumbData)
+    }
+}

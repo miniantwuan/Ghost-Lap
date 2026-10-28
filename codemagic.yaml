@@ -1,0 +1,81 @@
+# Codemagic CI/CD for Ghost Lane.
+# Docs: https://docs.codemagic.io/yaml-quick-start/building-a-native-ios-app/
+#
+# Two workflows:
+#   simulator-build  - no signing, no Apple account needed. Builds + runs unit tests on an iOS Simulator
+#                      to prove the project compiles. Run this one FIRST.
+#   testflight       - signs with an App Store distribution profile and uploads to TestFlight.
+#                      Needs an Apple Developer Program membership + App Store Connect API key.
+
+workflows:
+  simulator-build:
+    name: Simulator build and test (no signing)
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: latest
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: '*'
+          include: true
+          source: true
+      cancel_previous_builds: true
+    scripts:
+      - name: Build and test on iOS Simulator
+        script: ./ci/simulator_build_and_test.sh
+    artifacts:
+      - build/DerivedData/Build/Products/Debug-iphonesimulator/GhostLane.app
+      - build/TestResults.xcresult
+
+  testflight:
+    name: TestFlight (signed, uploads to App Store Connect)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      # Must match the "App Store Connect API key name" you gave the key in
+      # Codemagic: Team settings > Team integrations > Developer Portal > Manage keys.
+      app_store_connect: GhostLane-ASC-key   # <-- PLACEHOLDER: use your own key name
+    environment:
+      xcode: latest
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.example.ghostlane   # <-- PLACEHOLDER: your real bundle id (see README)
+      vars:
+        XCODE_PROJECT: GhostLane.xcodeproj
+        XCODE_SCHEME: GhostLane
+        # Numeric "Apple ID" of the app record in App Store Connect
+        # (App Store Connect > your app > General > App Information > Apple ID).
+        APP_STORE_APPLE_ID: 1234567890              # <-- PLACEHOLDER
+    triggering:
+      events: []   # manual only: click "Start new build" and choose this workflow
+    scripts:
+      - name: Set up code signing settings on Xcode project
+        script: xcode-project use-profiles
+      - name: Increment build number
+        script: |
+          cd "$CM_BUILD_DIR"   # agvtool must run where the .xcodeproj is
+          LATEST_BUILD_NUMBER=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID" | tail -n 1)
+          # First upload ever: nothing in TestFlight yet, so start at 0.
+          case "$LATEST_BUILD_NUMBER" in
+            ''|*[!0-9]*) LATEST_BUILD_NUMBER=0 ;;
+          esac
+          echo "Latest TestFlight build number: $LATEST_BUILD_NUMBER"
+          agvtool new-version -all $(($LATEST_BUILD_NUMBER + 1))
+      - name: Build ipa for distribution
+        script: |
+          xcode-project build-ipa \
+            --project "$CM_BUILD_DIR/$XCODE_PROJECT" \
+            --scheme "$XCODE_SCHEME"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+      - $HOME/Library/Developer/Xcode/DerivedData/**/Build/**/*.dSYM
+    publishing:
+      app_store_connect:
+        auth: integration
+        # false = the build is uploaded to TestFlight and available to INTERNAL testers
+        # (people on your App Store Connect team) with no beta review.
+        # Set to true to also submit it to beta review for EXTERNAL testers / public links.
+        submit_to_testflight: false

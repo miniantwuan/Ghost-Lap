@@ -1,0 +1,128 @@
+import SwiftUI
+
+/// Dark "ghost" palette: near-black blue background, pale mint glow, violet accents.
+enum Theme {
+    static let background = Color(red: 0.04, green: 0.05, blue: 0.08)
+    static let card = Color(red: 0.08, green: 0.10, blue: 0.15)
+    static let cardStroke = Color.white.opacity(0.07)
+    static let accent = Color(red: 0.49, green: 0.96, blue: 0.88)      // ghost mint
+    static let ghost = Color(red: 0.62, green: 0.58, blue: 1.00)       // ghost violet
+    static let warning = Color(red: 1.00, green: 0.36, blue: 0.45)     // alert red
+    static let good = Color(red: 0.45, green: 0.95, blue: 0.60)
+    static let textPrimary = Color.white.opacity(0.94)
+    static let textSecondary = Color.white.opacity(0.58)
+}
+
+struct GhostCard: ViewModifier {
+    var tint: Color = Theme.cardStroke
+
+    func body(content: Content) -> some View {
+        content
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(tint, lineWidth: 1)
+            )
+    }
+}
+
+extension View {
+    func ghostCard(tint: Color = Theme.cardStroke) -> some View {
+        modifier(GhostCard(tint: tint))
+    }
+
+    /// Full-screen dark background used by every tab.
+    func ghostScreen() -> some View {
+        self
+            .background(Theme.background.ignoresSafeArea())
+            .scrollContentBackground(.hidden)
+            .toolbarBackground(Theme.background, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+    }
+}
+
+struct SectionTitle: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text.uppercased())
+            .font(.caption.weight(.semibold))
+            .tracking(1.6)
+            .foregroundStyle(Theme.textSecondary)
+    }
+}
+
+struct StatTile: View {
+    let title: String
+    let value: String
+    var color: Color = Theme.textPrimary
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title.uppercased())
+                .font(.caption2.weight(.semibold))
+                .tracking(1.2)
+                .foregroundStyle(Theme.textSecondary)
+            Text(value)
+                .font(.system(.title3, design: .rounded).weight(.bold))
+                .foregroundStyle(color)
+                .minimumScaleFactor(0.7)
+                .lineLimit(1)
+        }
+        .ghostCard()
+    }
+}
+
+struct EmptyStateView: View {
+    let systemImage: String
+    let title: String
+    let message: String
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: systemImage)
+                .font(.system(size: 40))
+                .foregroundStyle(Theme.ghost)
+            Text(title)
+                .font(.headline)
+                .foregroundStyle(Theme.textPrimary)
+            Text(message)
+                .font(.subheadline)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(Theme.textSecondary)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// Little ghost silhouette drawn with a Path (SF Symbols has no ghost glyph).
+struct GhostShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        let w = rect.width
+        let h = rect.height
+        let x = rect.minX
+        let y = rect.minY
+        // Dome head.
+        p.move(to: CGPoint(x: x, y: y + w / 2))
+        p.addArc(center: CGPoint(x: x + w / 2, y: y + w / 2),
+                 radius: w / 2,
+                 startAngle: .degrees(180),
+                 endAngle: .degrees(0),
+                 clockwise: false)
+        // Right side down, then three wavy tails along the bottom.
+        p.addLine(to: CGPoint(x: x + w, y: y + h))
+        p.addQuadCurve(to: CGPoint(x: x + w * 0.667, y: y + h * 0.88),
+                       control: CGPoint(x: x + w * 0.83, y: y + h * 0.78))
+        p.addQuadCurve(to: CGPoint(x: x + w * 0.333, y: y + h * 0.88),
+                       control: CGPoint(x: x + w * 0.5, y: y + h * 1.0))
+        p.addQuadCurve(to: CGPoint(x: x, y: y + h),
+                       control: CGPoint(x: x + w * 0.17, y: y + h * 0.78))
+        p.closeSubpath()
+        return p
+    }
+}

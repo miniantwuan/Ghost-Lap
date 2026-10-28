@@ -1,0 +1,35 @@
+# macOS
+.DS_Store
+
+# Xcode
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+*.xcarchive
+
+# Swift Package Manager
+.build/
+.swiftpm/
+Packages/
+
+# Secrets - never commit signing material or API keys
+*.p8
+*.p12
+*.cer
+*.mobileprovision
+*.certSigningRequest
+AuthKey_*.p8
+
+# Local tooling
+venv/
+__pycache__/
+*.pyc

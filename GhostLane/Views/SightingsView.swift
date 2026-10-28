@@ -1,0 +1,132 @@
+import SwiftUI
+import SwiftData
+import MapKit
+
+/// Police tab: the user's own reports on a map, clustered, plus recurring weekday/time patterns.
+struct SightingsView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Environment(DriveCoordinator.self) private var coordinator
+    @Query(sort: \PoliceSighting.timestamp, order: .reverse) private var sightings: [PoliceSighting]
+    @State private var camera: MapCameraPosition = .userLocation(fallback: .automatic)
+    @State private var selectedClusterID: String?
+
+    private let analyzer = SightingAnalyzer()
+
+    var body: some View {
+        NavigationStack {
+            let records = sightings.map { $0.record }
+            let clusters = analyzer.cluster(records)
+            let patterns = analyzer.patterns(for: records, now: Date())
+
+            VStack(spacing: 0) {
+                Map(position: $camera) {
+                    UserAnnotation()
+                    ForEach(clusters) { cluster in
+                        MapCircle(center: cluster.center.coordinate, radius: 300)
+                            .stroke(Theme.warning.opacity(0.7), lineWidth: 1.5)
+                            .foregroundStyle(Theme.warning.opacity(0.14))
+                        Annotation("", coordinate: cluster.center.coordinate) {
+                            ZStack {
+                                Circle().fill(Theme.warning)
+                                Text("\(cluster.count)")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(.white)
+                            }
+                            .frame(width: 26, height: 26)
+                            .overlay(Circle().stroke(Color.white.opacity(0.8), lineWidth: selectedClusterID == cluster.id ? 2.5 : 0))
+                            .onTapGesture { selectedClusterID = cluster.id }
+                        }
+                    }
+                }
+                .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
+                .mapControls {
+                    MapUserLocationButton()
+                    MapCompass()
+                }
+                .frame(height: 300)
+
+                List {
+                    Section {
+                        noteCard
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                    }
+
+                    Section {
+                        if patterns.isEmpty {
+                            Text("No recurring patterns yet. A pattern needs reports near the same spot on at least 2 of the last 4 of the same weekday, within about an hour of each other.")
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.textSecondary)
+                                .listRowBackground(Color.clear)
+                        }
+                        ForEach(patterns) { pattern in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("\(analyzer.weekdayName(pattern.weekday)) · \(pattern.hits)/\(pattern.outOf)")
+                                    .font(.headline)
+                                    .foregroundStyle(Theme.warning)
+                                Text(analyzer.summary(for: pattern, nearHere: false))
+                                    .font(.subheadline)
+                                    .foregroundStyle(Theme.textPrimary)
+                                Text("\(pattern.totalReports) report\(pattern.totalReports == 1 ? "" : "s") at this spot in total")
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.textSecondary)
+                            }
+                            .listRowBackground(Theme.card)
+                            .onTapGesture {
+                                camera = .region(MKCoordinateRegion(
+                                    center: pattern.center.coordinate,
+                                    span: MKCoordinateSpan(latitudeDelta: 0.03, longitudeDelta: 0.03)))
+                                selectedClusterID = pattern.clusterID
+                            }
+                        }
+                    } header: {
+                        SectionTitle("Recurring patterns")
+                    }
+
+                    Section {
+                        if sightings.isEmpty {
+                            Text("Tap \"Report police\" on the Drive tab whenever you spot one.")
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.textSecondary)
+                                .listRowBackground(Color.clear)
+                        }
+                        ForEach(sightings.prefix(50), id: \.id) { s in
+                            HStack {
+                                Text(s.timestamp.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute()))
+                                    .foregroundStyle(Theme.textPrimary)
+                                Spacer()
+                                Text(String(format: "%.4f, %.4f", s.latitude, s.longitude))
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.textSecondary)
+                            }
+                            .listRowBackground(Theme.card)
+                        }
+                        .onDelete { offsets in
+                            let shown = Array(sightings.prefix(50))
+                            for i in offsets { modelContext.delete(shown[i]) }
+                            try? modelContext.save()
+                            coordinator.refreshPatterns()
+                        }
+                    } header: {
+                        SectionTitle("Recent reports (swipe to delete)")
+                    }
+                }
+                .listStyle(.insetGrouped)
+            }
+            .ghostScreen()
+            .navigationTitle("Police reports")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    private var noteCard: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "info.circle.fill")
+                .foregroundStyle(Theme.ghost)
+            Text("Based only on your own reports. Ghost Lane has no shared or live data, so no warning does not mean no police. Obey posted limits and local laws, and don't use the app in ways that distract you while driving.")
+                .font(.footnote)
+                .foregroundStyle(Theme.textSecondary)
+        }
+        .ghostCard(tint: Theme.ghost.opacity(0.35))
+    }
+}

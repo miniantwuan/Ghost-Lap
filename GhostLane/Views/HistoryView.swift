@@ -1,0 +1,205 @@
+import SwiftUI
+import SwiftData
+import Charts
+
+/// History tab: best / average / worst, charts of duration vs departure time, and the list of drives.
+struct HistoryView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Query(sort: \SavedRoute.createdAt) private var routes: [SavedRoute]
+    @AppStorage("selectedRouteID") private var selectedRouteID: String = ""
+    @State private var chartMode: ChartMode = .timeOfDay
+
+    enum ChartMode: String, CaseIterable, Identifiable {
+        case timeOfDay = "By departure time"
+        case overTime = "Over time"
+        var id: String { rawValue }
+    }
+
+    private var route: SavedRoute? { routes.selected(selectedRouteID) }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let route {
+                    historyContent(route)
+                } else {
+                    ScrollView {
+                        EmptyStateView(systemImage: "chart.xyaxis.line",
+                                       title: "No route yet",
+                                       message: "Add a route on the Routes tab to start building history.")
+                            .ghostCard()
+                            .padding(16)
+                    }
+                }
+            }
+            .ghostScreen()
+            .navigationTitle("History")
+        }
+    }
+
+    @ViewBuilder
+    private func historyContent(_ route: SavedRoute) -> some View {
+        let drives = route.drives.sorted { $0.departure > $1.departure }
+        let stats = route.stats
+        List {
+            Section {
+                RoutePickerBar(routes: routes, selectedID: $selectedRouteID)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+            }
+            if let stats {
+                Section {
+                    HStack(spacing: 10) {
+                        StatTile(title: "Best", value: TimeUtils.durationString(stats.best), color: Theme.good)
+                        StatTile(title: "Average", value: TimeUtils.durationString(stats.average))
+                        StatTile(title: "Worst", value: TimeUtils.durationString(stats.worst), color: Theme.warning)
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                    Text("\(stats.count) drive\(stats.count == 1 ? "" : "s") logged")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.textSecondary)
+                        .listRowBackground(Color.clear)
+                }
+                Section {
+                    Picker("Chart", selection: $chartMode) {
+                        ForEach(ChartMode.allCases) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .listRowBackground(Color.clear)
+
+                    DurationChart(drives: drives, mode: chartMode, bestID: stats.bestID)
+                        .frame(height: 240)
+                        .listRowBackground(Color.clear)
+                }
+            }
+            Section {
+                if drives.isEmpty {
+                    Text("No drives yet. Start one from the Drive tab, or leave your start area with auto-detect on.")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.textSecondary)
+                        .listRowBackground(Color.clear)
+                }
+                ForEach(drives, id: \.id) { drive in
+                    NavigationLink {
+                        DriveDetailView(drive: drive)
+                    } label: {
+                        DriveRow(drive: drive, isBest: drive.id == stats?.bestID)
+                    }
+                    .listRowBackground(Theme.card)
+                }
+                .onDelete { offsets in
+                    for index in offsets {
+                        modelContext.delete(drives[index])
+                    }
+                    try? modelContext.save()
+                }
+            } header: {
+                SectionTitle("All drives")
+            }
+        }
+        .listStyle(.insetGrouped)
+    }
+}
+
+struct DriveRow: View {
+    let drive: Drive
+    let isBest: Bool
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(drive.departure.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.textPrimary)
+                Text("Left \(drive.departure.formatted(date: .omitted, time: .shortened)) · arrived \(drive.arrival.formatted(date: .omitted, time: .shortened))")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 3) {
+                Text(TimeUtils.durationString(drive.duration))
+                    .font(.system(.body, design: .rounded).weight(.bold))
+                    .foregroundStyle(isBest ? Theme.good : Theme.textPrimary)
+                if isBest {
+                    Text("BEST")
+                        .font(.caption2.weight(.heavy))
+                        .foregroundStyle(Theme.good)
+                }
+            }
+        }
+    }
+}
+
+/// Scatter chart of duration (minutes) against departure time of day (hours) or date.
+struct DurationChart: View {
+    let drives: [Drive]
+    let mode: HistoryView.ChartMode
+    let bestID: UUID
+
+    private struct Dot: Identifiable {
+        let id: UUID
+        let hourOfDay: Double
+        let date: Date
+        let minutes: Double
+        let isBest: Bool
+        let dayType: String
+    }
+
+    private var dots: [Dot] {
+        let cal = Calendar.current
+        return drives.map { d in
+            Dot(id: d.id,
+                hourOfDay: TimeUtils.minuteOfDay(d.departure, calendar: cal) / 60,
+                date: d.departure,
+                minutes: d.duration / 60,
+                isBest: d.id == bestID,
+                dayType: DayType.of(d.departure, calendar: cal).label.capitalized)
+        }
+    }
+
+    var body: some View {
+        let dots = self.dots
+        let minY = max(0, (dots.map { $0.minutes }.min() ?? 0) - 5)
+        let maxY = (dots.map { $0.minutes }.max() ?? 60) + 5
+        switch mode {
+        case .timeOfDay:
+            let minX = max(0, ((dots.map { $0.hourOfDay }.min() ?? 6) - 0.5).rounded(.down))
+            let maxX = min(24, ((dots.map { $0.hourOfDay }.max() ?? 10) + 0.5).rounded(.up))
+            Chart(dots) { dot in
+                PointMark(x: .value("Departure hour", dot.hourOfDay),
+                          y: .value("Duration (min)", dot.minutes))
+                    .foregroundStyle(dot.isBest ? Theme.good : (dot.dayType == "Weekday" ? Theme.accent : Theme.ghost))
+                    .symbolSize(dot.isBest ? 140 : 60)
+            }
+            .chartXScale(domain: minX...max(maxX, minX + 1))
+            .chartYScale(domain: minY...maxY)
+            .chartXAxis {
+                AxisMarks(values: .automatic(desiredCount: 5)) { value in
+                    AxisGridLine().foregroundStyle(Color.white.opacity(0.08))
+                    AxisValueLabel {
+                        if let h = value.as(Double.self) {
+                            Text(TimeUtils.clockString(minuteOfDay: h * 60)).foregroundStyle(Theme.textSecondary)
+                        }
+                    }
+                }
+            }
+            .chartYAxisLabel("minutes")
+        case .overTime:
+            Chart(dots) { dot in
+                PointMark(x: .value("Date", dot.date),
+                          y: .value("Duration (min)", dot.minutes))
+                    .foregroundStyle(dot.isBest ? Theme.good : Theme.accent)
+                    .symbolSize(dot.isBest ? 140 : 60)
+                LineMark(x: .value("Date", dot.date),
+                         y: .value("Duration (min)", dot.minutes))
+                    .foregroundStyle(Theme.accent.opacity(0.35))
+                    .interpolationMethod(.monotone)
+            }
+            .chartYScale(domain: minY...maxY)
+            .chartYAxisLabel("minutes")
+        }
+    }
+}
