@@ -85,6 +85,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     @ObservationIgnored private var reportPolicy = ReportPolicy()
     @ObservationIgnored private var lastReportPoint: GeoPoint?
     @ObservationIgnored private var lastReportID: UUID?
+    /// Protected, backup-excluded folder with the drive snapshot (nil if it could not be prepared: then nothing is persisted).
+    @ObservationIgnored private var storage: ProtectedStorage?
     /// A report tap is waiting for a one-shot fresh fix (`requestLocation`).
     @ObservationIgnored private var pendingReport = false
     @ObservationIgnored private var pendingReportTask: Task<Void, Never>?
@@ -97,7 +99,6 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
 
     private static let startPrefix = "gl-start-"
     private static let endPrefix = "gl-end-"
-    private static let stateKey = "ghostlane.activeDrive"
     /// How often the running guard re-checks a drive in progress even if no GPS fix arrives (seconds).
     private static let guardInterval: UInt64 = 30_000_000_000
 
@@ -127,12 +128,20 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         manager.delegate = self
         speech.delegate = self
         authorization = manager.authorizationStatus
+        // Just before the phone locks (protected data is still readable), save the drive snapshot once more.
+        _ = NotificationCenter.default.addObserver(forName: UIApplication.protectedDataWillBecomeUnavailableNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.persistActiveDrive() }
+        }
     }
 
     /// Call once, as early as possible after the model container exists.
-    func configure(container: ModelContainer, storeIsTemporary: Bool = false) {
+    func configure(container: ModelContainer, storeIsTemporary: Bool = false, storage: ProtectedStorage? = nil) {
         self.container = container
         self.storeIsTemporary = storeIsTemporary
+        self.storage = storage
+        // GPS points used to be kept in UserDefaults. Delete that copy on every launch.
+        ProtectedStorage.removeLegacyDefaults()
         restoreActiveDrive()
         syncGeofences()
         refreshPatterns()
@@ -348,6 +357,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     ///   but is never ghost-eligible (so it counts in no average, best, worst or prediction).
     func finishDrive(arrival: Date = Date(), reason: String? = nil, forceSave: Bool = false) {
         guard let state = active else { return }
+        // The store is complete-protected: it cannot be written while the phone is locked. Leave the drive running;
+        // the guard (or the return to the screen) finishes it with the last fix time once the phone is unlocked.
+        guard UIApplication.shared.isProtectedDataAvailable else { return }
         defer {
             endActiveDriveState()
             stopTrackingIfIdle()
@@ -368,6 +380,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         if case .rejected(let why) = verdict {
             guard forceSave, DrivePolicy.canSaveAnyway(why) else {
                 statusMessage = why.message
+                // Also shown in the snackbar by the report button, so it is seen without scrolling.
+                reportNotice = ReportNotice(kind: .refused, message: why.message)
                 return
             }
             savedAnyway = true
@@ -377,7 +391,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         let distance = Breadcrumbs.length(of: points, excluding: state.pauses)
         let drive = Drive(departure: state.startedAt, arrival: arrival, breadcrumbs: points,
                           distanceMeters: distance, wasAutoStarted: state.autoStarted, route: route,
-                          ghostEligible: !savedAnyway && policy.isGhostEligible(pauses: state.pauses))
+                          ghostEligible: !savedAnyway && policy.isGhostEligible(pauses: state.pauses),
+                          savedAnyway: savedAnyway)
         container.mainContext.insert(drive)
         try? container.mainContext.save()
 
@@ -416,11 +431,15 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         let duration = now.timeIntervalSince(state.startedAt)
         let completion = policy.completion(duration: duration, points: trackWithLastFix(state, duration: duration),
                                            route: route.geometry, typicalDuration: typicalDuration(of: route))
-        switch policy.stopDecision(completion) {
-        case .save, .discard:
+        let decision = policy.stopDecision(completion)
+        switch DriveSafety.stopAction(decision, moving: isMovingNow) {
+        case .finishNow:
             finishDrive(arrival: now)
-        case .offerSaveAnyway(let why):
-            stopOffer = StopOffer(arrival: now, reason: why)
+        case .showOffer:
+            if case .offerSaveAnyway(let why) = decision { stopOffer = StopOffer(arrival: now, reason: why) }
+        case .blockedMoving:
+            // The "Save anyway?" dialog has a Discard button, so it waits until the car has stopped.
+            reportNotice = ReportNotice(kind: .refused, message: DriveSafety.pullOverToStopMessage)
         }
     }
 
@@ -459,7 +478,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         ghost = nil
         ghostDelta = nil
         ghostTotalDuration = nil
-        UserDefaults.standard.removeObject(forKey: Self.stateKey)
+        storage?.deleteActiveDrive()
         updateIdleTimer()
     }
 
@@ -517,27 +536,30 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
 
     // MARK: Persistence of the drive in progress
 
+    /// Saves the snapshot of the drive in progress to the protected file. Skipped while the phone is locked (complete
+    /// protection makes the file unwritable then); the previous snapshot stays.
     private func persistActiveDrive() {
         guard var state = active else { return }
         state.lastFixAt = lastFixDate
-        guard let data = try? JSONEncoder().encode(state) else { return }
-        UserDefaults.standard.set(data, forKey: Self.stateKey)
         pointsSincePersist = 0
+        guard UIApplication.shared.isProtectedDataAvailable, let storage,
+              let data = try? JSONEncoder().encode(state) else { return }
+        try? storage.writeActiveDrive(data)
     }
 
     private func restoreActiveDrive() {
         guard active == nil,
-              let data = UserDefaults.standard.data(forKey: Self.stateKey),
+              let data = storage?.readActiveDrive(),
               let state = try? JSONDecoder().decode(ActiveDriveState.self, from: data) else { return }
         // The app cannot track in the background, so a snapshot whose last GPS fix is old means the run
         // has a hole in it (the app was closed or suspended). Do not resume it.
         let silence = Date().timeIntervalSince(state.lastFixAt ?? state.startedAt)
         if fetchRoute(id: state.routeID) == nil {
-            UserDefaults.standard.removeObject(forKey: Self.stateKey)
+            storage?.deleteActiveDrive()
             return
         }
         if policy.trackingGapExceeded(silence) {
-            UserDefaults.standard.removeObject(forKey: Self.stateKey)
+            storage?.deleteActiveDrive()
             statusMessage = DriveCancelReason.trackingGap.message
             return
         }
@@ -575,7 +597,10 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             return .pending
         }
         if decision != .accept {
-            reportNotice = ReportNotice(kind: .refused, message: ReportNotice.refusedMessage(decision.message))
+            // A duplicate tap means the report WAS logged moments ago: leave the "logged + Undo" snackbar alone, silently.
+            if ReportNotice.showsRefusal(decision) {
+                reportNotice = ReportNotice(kind: .refused, message: ReportNotice.refusedMessage(decision.message))
+            }
             return .refused
         }
         guard let loc = fixLocation else { return .refused }

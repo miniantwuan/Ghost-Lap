@@ -16,6 +16,7 @@
 		38498FA4ECF688B6FDCEB96F /* GhostComparerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AB1134FDB291D0A3D78EA10 /* GhostComparerTests.swift */;};
 		3A99D8B2B971593AB5618703 /* DriveSafetyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77F4FDF6D8D51F510F1B7851 /* DriveSafetyTests.swift */;};
 		426B47F4D8063A47263C3E1D /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D1B39A21CC59AE8752F74E3 /* Theme.swift */;};
+		4880A3EEEC89FD43482E04EB /* ProtectedStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 005C6F46767A693C354A4542 /* ProtectedStorage.swift */;};
 		4A20EF3513F36CB02D6ECA25 /* MapSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8587CE4D450279C17BAAA0A /* MapSupport.swift */;};
 		56D5BF99BC8A2D5B63741996 /* LocationAccessPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40B2C3035D1F9861B92C6ECC /* LocationAccessPolicy.swift */;};
 		5E7BC6BF7521B1E17F17BE8A /* PredictionEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = D81A095E0B802EB21726E516 /* PredictionEngine.swift */;};
@@ -36,6 +37,7 @@
 		BF9CE65774A52CF38F5062A4 /* DriveView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FD44DFA308478696BB7D3C7 /* DriveView.swift */;};
 		C62C03536EE1C462EE7B6D5E /* SavedRoute.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58A417E55F90ED6278C3E123 /* SavedRoute.swift */;};
 		C63FA369DB0F9E97B1B4DCD0 /* Drive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29CDD6B529ABFA7E85D4CB77 /* Drive.swift */;};
+		D032D58A4C1043B1D542C95F /* ProtectedStorageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D0BD9EF3E950B0DC8E0532C /* ProtectedStorageTests.swift */;};
 		D7CCF182C851C7D41B01C126 /* ReCheckFixesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C20B5DE7DF0C35D7B9D4DB2 /* ReCheckFixesTests.swift */;};
 		DA454CED57E5723B27BED7E3 /* PoliceSighting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2AA26F9108B1A0AD65337621 /* PoliceSighting.swift */;};
 		DDD258DB57859E6733950C68 /* SightingAnalyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4849B583E0391329F370FAE6 /* SightingAnalyzer.swift */;};
@@ -56,6 +58,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		005C6F46767A693C354A4542 /* ProtectedStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProtectedStorage.swift; sourceTree = "<group>";};
 		0C9372268B9EA808610072B0 /* SightingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SightingsView.swift; sourceTree = "<group>";};
 		0D1B39A21CC59AE8752F74E3 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>";};
 		0D1FC5B52DB621B50381417D /* RouteEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteEditorView.swift; sourceTree = "<group>";};
@@ -65,6 +68,7 @@
 		29CDD6B529ABFA7E85D4CB77 /* Drive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Drive.swift; sourceTree = "<group>";};
 		2A51E775316086B78AC3A653 /* ActiveDriveState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActiveDriveState.swift; sourceTree = "<group>";};
 		2AA26F9108B1A0AD65337621 /* PoliceSighting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PoliceSighting.swift; sourceTree = "<group>";};
+		2D0BD9EF3E950B0DC8E0532C /* ProtectedStorageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProtectedStorageTests.swift; sourceTree = "<group>";};
 		2FD44DFA308478696BB7D3C7 /* DriveView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveView.swift; sourceTree = "<group>";};
 		40B2C3035D1F9861B92C6ECC /* LocationAccessPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationAccessPolicy.swift; sourceTree = "<group>";};
 		443E705A0A4D2C346747785F /* PredictionEngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PredictionEngineTests.swift; sourceTree = "<group>";};
@@ -133,6 +137,7 @@
 				77F4FDF6D8D51F510F1B7851 /* DriveSafetyTests.swift */,
 				1AB1134FDB291D0A3D78EA10 /* GhostComparerTests.swift */,
 				443E705A0A4D2C346747785F /* PredictionEngineTests.swift */,
+				2D0BD9EF3E950B0DC8E0532C /* ProtectedStorageTests.swift */,
 				5C20B5DE7DF0C35D7B9D4DB2 /* ReCheckFixesTests.swift */,
 				25D5A72142CFAA6075A568D3 /* SightingAnalyzerTests.swift */,
 				BEBD212FBFEC56622C040EFF /* TestSupport.swift */
@@ -179,6 +184,7 @@
 				113E6FAB5FF01407E99F87B5 /* GhostComparer.swift */,
 				40B2C3035D1F9861B92C6ECC /* LocationAccessPolicy.swift */,
 				D81A095E0B802EB21726E516 /* PredictionEngine.swift */,
+				005C6F46767A693C354A4542 /* ProtectedStorage.swift */,
 				BF953214053A1D60F0289FD6 /* ReportPolicy.swift */,
 				544C035E94EA7524599E04C3 /* RouteStats.swift */,
 				4849B583E0391329F370FAE6 /* SightingAnalyzer.swift */,
@@ -326,6 +332,7 @@
 				7991FCD02DF692F1BEA3EB4C /* GhostComparer.swift in Sources */,
 				56D5BF99BC8A2D5B63741996 /* LocationAccessPolicy.swift in Sources */,
 				5E7BC6BF7521B1E17F17BE8A /* PredictionEngine.swift in Sources */,
+				4880A3EEEC89FD43482E04EB /* ProtectedStorage.swift in Sources */,
 				DDD2D0767D6E047EC52EE22C /* ReportPolicy.swift in Sources */,
 				7414DB889F6E4D8D4AFD4DD7 /* RouteStats.swift in Sources */,
 				DDD258DB57859E6733950C68 /* SightingAnalyzer.swift in Sources */,
@@ -357,6 +364,7 @@
 				3A99D8B2B971593AB5618703 /* DriveSafetyTests.swift in Sources */,
 				38498FA4ECF688B6FDCEB96F /* GhostComparerTests.swift in Sources */,
 				8BFF339EA4DE0F140917324B /* PredictionEngineTests.swift in Sources */,
+				D032D58A4C1043B1D542C95F /* ProtectedStorageTests.swift in Sources */,
 				D7CCF182C851C7D41B01C126 /* ReCheckFixesTests.swift in Sources */,
 				FB1B0A33FCC4936D4F5E5DAF /* SightingAnalyzerTests.swift in Sources */,
 				5FC5543EC4378FF13ED3BD3B /* TestSupport.swift in Sources */,

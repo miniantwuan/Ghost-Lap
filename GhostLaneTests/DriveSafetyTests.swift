@@ -32,7 +32,7 @@ final class DriveSafetyTests: XCTestCase {
     func testGhostDeltaCaptionAndSize() {
         XCTAssertEqual(GhostDeltaStyle.heroPointSize, 72)
         XCTAssertTrue(GhostDeltaStyle.isAhead(-12))
-        XCTAssertTrue(GhostDeltaStyle.isAhead(0))
+        XCTAssertFalse(GhostDeltaStyle.isAhead(0))        // level is neither ahead nor behind (R3-L3)
         XCTAssertFalse(GhostDeltaStyle.isAhead(0.5))
         XCTAssertEqual(GhostDeltaStyle.caption(-12), "ahead of ghost")
         XCTAssertEqual(GhostDeltaStyle.caption(30), "behind ghost")
@@ -132,5 +132,51 @@ final class DriveSafetyTests: XCTestCase {
         XCTAssertEqual(policy.runningVerdict(elapsed: 5_900, autoStarted: false, route: route, points: pts,
                                              current: here, typicalDuration: 1_800), .cancel(.tooLong))
         XCTAssertGreaterThanOrEqual(policy.stallSeconds, 1_800)
+    }
+
+    // MARK: R3 fixes
+
+    func testLevelWithGhostShowsZeroAndEvenCaption() {
+        XCTAssertEqual(TimeUtils.signedDeltaString(0), "0:00")
+        XCTAssertEqual(TimeUtils.signedDeltaString(0.4), "0:00")
+        XCTAssertEqual(TimeUtils.signedDeltaString(-0.4), "0:00")
+        XCTAssertEqual(GhostDeltaStyle.state(0), .even)
+        XCTAssertEqual(GhostDeltaStyle.state(0.49), .even)
+        XCTAssertEqual(GhostDeltaStyle.caption(0), "even with ghost")
+        XCTAssertEqual(GhostDeltaStyle.spoken(0.2), "Even with your ghost")
+        // Half a second rounds to a visible 0:01, so it is behind/ahead, consistent with the number.
+        XCTAssertEqual(TimeUtils.signedDeltaString(0.5), "+0:01")
+        XCTAssertEqual(GhostDeltaStyle.state(0.5), .behind)
+        XCTAssertEqual(GhostDeltaStyle.state(-0.5), .ahead)
+    }
+
+    func testStopWhileMovingNeverOpensSaveAnywayButSavesAndDiscardsStayInstant() {
+        let offer = StopDecision.offerSaveAnyway(.didNotReachDestination)
+        XCTAssertEqual(DriveSafety.stopAction(offer, moving: true), .blockedMoving)
+        XCTAssertEqual(DriveSafety.stopAction(offer, moving: false), .showOffer)
+        XCTAssertEqual(DriveSafety.stopAction(.save, moving: true), .finishNow)
+        XCTAssertEqual(DriveSafety.stopAction(.discard(.noTrack), moving: true), .finishNow)
+        XCTAssertTrue(DriveSafety.pullOverToStopMessage.hasPrefix("Pull over"))
+    }
+
+    func testDuplicateTapIsSilentButOtherRefusalsAreShown() {
+        XCTAssertFalse(ReportNotice.showsRefusal(.duplicate))
+        XCTAssertTrue(ReportNotice.showsRefusal(.noFix))
+        XCTAssertTrue(ReportNotice.showsRefusal(.staleFix))
+    }
+
+    func testNotCountedLabels() {
+        XCTAssertNil(NotCountedReason.of(ghostEligible: true, savedAnyway: false))
+        XCTAssertEqual(NotCountedReason.of(ghostEligible: false, savedAnyway: true), .stoppedEarly)
+        XCTAssertEqual(NotCountedReason.of(ghostEligible: false, savedAnyway: false), .paused)
+        XCTAssertEqual(NotCountedReason.stoppedEarly.label, "Not counted (stopped early)")
+        XCTAssertEqual(NotCountedReason.paused.label, "Not counted (paused)")
+        XCTAssertNil(NotCountedReason.summary(stoppedEarly: 0, paused: 0))
+        XCTAssertEqual(NotCountedReason.summary(stoppedEarly: 1, paused: 2), "(1 stopped early, 2 paused not counted)")
+        XCTAssertEqual(NotCountedReason.summary(stoppedEarly: 0, paused: 1), "(1 paused not counted)")
+    }
+
+    func testEditorClosedMessage() {
+        XCTAssertTrue(DriveSafety.editorClosedMessage.contains("Unsaved edits were not kept"))
     }
 }

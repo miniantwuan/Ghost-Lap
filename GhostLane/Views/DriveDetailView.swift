@@ -64,8 +64,8 @@ struct DriveDetailView: View {
                 Text(drive.wasAutoStarted ? "Started automatically by the start geofence." : "Started manually.")
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
-                if !drive.ghostEligible {
-                    Text("Ghost Lane was away during this run, so it can't be your ghost or best run.")
+                if let reason = drive.notCountedReason {
+                    Text(reason.label + ". " + reason.detail)
                         .font(.caption)
                         .foregroundStyle(Theme.textSecondary)
                 }

@@ -19,29 +19,37 @@ struct GhostLaneApp: App {
         // the app is open. Ghost Lane has no background tracking.
         let coordinator = DriveCoordinator.shared
         if let container = opened.container {
-            coordinator.configure(container: container, storeIsTemporary: opened.problem != nil)
+            coordinator.configure(container: container, storeIsTemporary: opened.problem != nil, storage: opened.storage)
         }
         _coordinator = State(initialValue: coordinator)
     }
 
     /// Recovery path, never a crash:
-    /// 1. the saved store, through the versioned schema and migration plan;
+    /// 1. the saved store in `Application Support/GhostLane/` (complete file protection, excluded from backups, no CloudKit),
+    ///    opened through the versioned schema and migration plan;
     /// 2. if that fails, a temporary in-memory store (the files on disk are NOT touched, so a fixed build can still open them)
     ///    plus a visible warning (routes and history look empty, nothing recorded is kept) and new drives are blocked;
     /// 3. if even that fails, an error screen.
-    private static func openStore() -> (container: ModelContainer?, problem: String?) {
+    /// If the protected folder cannot be prepared, the app does NOT fall back to an unprotected location: it takes path 2.
+    private static func openStore() -> (container: ModelContainer?, problem: String?, storage: ProtectedStorage?) {
         let schema = Schema(GhostLaneSchemaV1.models, version: GhostLaneSchemaV1.versionIdentifier)
-        do {
-            let saved = try ModelContainer(for: schema, migrationPlan: GhostLaneMigrationPlan.self)
-            return (saved, nil)
-        } catch {
-            let reason = StoreRecoveryPolicy.bannerText
+        if let storage = try? ProtectedStorage.standard(), (try? storage.prepare()) != nil {
             do {
-                let memory = try ModelContainer(for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-                return (memory, reason)
+                // cloudKitDatabase: .none, so the store can never sync to iCloud.
+                let config = ModelConfiguration(schema: schema, url: storage.storeURL, cloudKitDatabase: .none)
+                let saved = try ModelContainer(for: schema, migrationPlan: GhostLaneMigrationPlan.self, configurations: config)
+                storage.reapply()   // SQLite creates its -wal and -shm files lazily
+                return (saved, nil, storage)
             } catch {
-                return (nil, reason)
+                // fall through to the temporary store
             }
+        }
+        let reason = StoreRecoveryPolicy.bannerText
+        do {
+            let memory = try ModelContainer(for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+            return (memory, reason, nil)
+        } catch {
+            return (nil, reason, nil)
         }
     }
 

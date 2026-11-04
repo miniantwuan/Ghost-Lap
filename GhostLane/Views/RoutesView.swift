@@ -9,6 +9,8 @@ struct RoutesView: View {
     @AppStorage("selectedRouteID") private var selectedRouteID: String = ""
     @State private var editing: SavedRoute?
     @State private var showingNew = false
+    /// A drive started while an editor was open: the editor was closed and its unsaved edits were not kept.
+    @State private var editorClosedByDrive = false
 
     /// No adding, editing, deleting or copying routes while a drive is being timed (typing while driving).
     private var locked: Bool { !DriveSafety.canEditRoutes(driveActive: coordinator.active != nil) }
@@ -58,6 +60,15 @@ struct RoutesView: View {
                     }
                 }
             }
+            .onChange(of: locked) { _, nowLocked in
+                if nowLocked {
+                    if showingNew || editing != nil { editorClosedByDrive = true }
+                    showingNew = false
+                    editing = nil
+                } else {
+                    editorClosedByDrive = false
+                }
+            }
             .listStyle(.insetGrouped)
             .ghostScreen()
             .navigationTitle("Routes")
@@ -83,7 +94,9 @@ struct RoutesView: View {
             }
             .safeAreaInset(edge: .top, spacing: 0) {
                 if locked {
-                    Text(DriveSafety.routesLockedMessage)
+                    Text(editorClosedByDrive
+                         ? DriveSafety.routesLockedMessage + " " + DriveSafety.editorClosedMessage
+                         : DriveSafety.routesLockedMessage)
                         .font(.callout.weight(.semibold))
                         .foregroundStyle(Theme.textPrimary)
                         .padding(10)

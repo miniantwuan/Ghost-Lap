@@ -64,7 +64,8 @@ enum TimeUtils {
         let total = Int(abs(seconds).rounded())
         let m = total / 60
         let s = total % 60
-        let sign = seconds < 0 ? "-" : "+"
+        // Exactly level (rounds to 0:00) has no sign, so the number and the "even with ghost" caption agree.
+        let sign = total == 0 ? "" : (seconds < 0 ? "-" : "+")
         let ss = s < 10 ? "0\(s)" : "\(s)"
         return "\(sign)\(m):\(ss)"
     }

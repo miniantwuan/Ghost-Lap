@@ -19,6 +19,8 @@ final class Drive {
     var route: SavedRoute?
     /// False for a run that was paused (app away). It still counts as a drive but can never be the best run or the ghost.
     var ghostEligible: Bool = true
+    /// True when the driver stopped away from the destination and chose "Save anyway". (Default value, so older stores migrate.)
+    var savedAnyway: Bool = false
 
     init(departure: Date,
          arrival: Date,
@@ -26,7 +28,8 @@ final class Drive {
          distanceMeters: Double,
          wasAutoStarted: Bool,
          route: SavedRoute?,
-         ghostEligible: Bool = true) {
+         ghostEligible: Bool = true,
+         savedAnyway: Bool = false) {
         self.id = UUID()
         self.departure = departure
         self.arrival = arrival
@@ -37,6 +40,11 @@ final class Drive {
         self.breadcrumbData = Breadcrumbs.encode(breadcrumbs)
         self.route = route
         self.ghostEligible = ghostEligible
+        self.savedAnyway = savedAnyway
+    }
+
+    var notCountedReason: NotCountedReason? {
+        NotCountedReason.of(ghostEligible: ghostEligible, savedAnyway: savedAnyway)
     }
 
     var record: DriveRecord {

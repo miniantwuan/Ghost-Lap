@@ -56,7 +56,10 @@ struct HistoryView: View {
                     }
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
-                    Text("\(stats.count) drive\(stats.count == 1 ? "" : "s") counted" + (stats.excludedCount > 0 ? " (\(stats.excludedCount) paused run\(stats.excludedCount == 1 ? "" : "s") not counted)" : ""))
+                    Text("\(stats.count) drive\(stats.count == 1 ? "" : "s") counted"
+                         + (NotCountedReason.summary(stoppedEarly: drives.filter { $0.savedAnyway }.count,
+                                                     paused: drives.filter { !$0.ghostEligible && !$0.savedAnyway }.count)
+                            .map { " " + $0 } ?? ""))
                         .font(.footnote)
                         .foregroundStyle(Theme.textSecondary)
                         .listRowBackground(Color.clear)
@@ -117,6 +120,11 @@ struct DriveRow: View {
                 Text("Left \(drive.departure.formatted(date: .omitted, time: .shortened)) · arrived \(drive.arrival.formatted(date: .omitted, time: .shortened))")
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
+                if let reason = drive.notCountedReason {
+                    Text(reason.label)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Theme.warning)
+                }
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 3) {

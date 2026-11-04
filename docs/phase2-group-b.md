@@ -51,3 +51,24 @@ On a device or simulator (needs Codemagic or a Mac):
 ## Not done on purpose (P1/P2 or outside the brief)
 
 Contrast of the report button, status message clearing (P1-9), delete confirmations in History/Police (P1-8), Siri or Action Button report, Reduce Motion, driving mode, speed-based locking of route editing, the "race the ghost" copy.
+
+## R3 fixes (round 3 re-check, `docs/recheck-group-b.md`)
+
+Group (b) was committed as `299a01d` before these. The R3 changes are uncommitted. Logic tests after R3 and group (c): **106 pass** (95 + 5 new R3 tests in `DriveSafetyTests.swift` + 6 in `ProtectedStorageTests.swift`; one of my own earlier assertions changed, see R3-L3).
+
+Before the commit: `git diff f8302d5 -- project.pbxproj` was exactly the 12 expected lines (3 files x 4 entries); regenerating gave a byte-identical file (`cmp`). `tools/generate_xcodeproj.py` now prints usage for `-h/--help` and exits 2 on any other argument without writing anything.
+
+| ID | Fix | Where |
+|---|---|---|
+| **R3-M1** Stop above the fold | While a drive is active the header, the open-app note and the route picker are hidden (the route cannot change mid-drive; they return when idle) and the title is inline. The report button is now compact: icon plus two text lines in one row, `minHeight: 68`, Dynamic Type capped at `xLarge` for that button only. Pinned area = 68 + 12 padding = **80 pt** without the snackbar (target 90). | `Views/DriveView.swift:26-36, :44-47, :60-66, reportButton` |
+| **R3-M2** no Save anyway dialog while moving | `DriveSafety.stopAction(decision, moving:)`: a Stop that saves, or can only discard, stays instant; the "Save anyway?" question is blocked while moving and shows the snackbar "Pull over to stop. Stopping here would not save a normal run." (same moving lock as Discard, same `isMovingNow`). | `Logic/DriveSafety.swift` (`StopAction`); `DriveCoordinator.swift` `requestStop` |
+| **R3-M3** duplicate tap | A duplicate is silent: the "logged + Undo" snackbar stays, no error haptic, no announcement (`ReportNotice.showsRefusal`). Other refusals still show. | `DriveSafety.swift` (`showsRefusal`); `DriveCoordinator.swift` `reportPolice` |
+| **R3-M4** Menu in TimelineView | The Discard `Menu` is a plain view; `@State moving` is refreshed by a 2 s `Timer` `onReceive` outside the menu and only changes state when the value flips. | `DriveView.swift` (`movingClock`, `discardMenu`) |
+| **R3-L1** labels | New `Drive.savedAnyway` (default `false`, so lightweight migration). `NotCountedReason`: "Not counted (stopped early)" vs "Not counted (paused)", used in the History row, the History summary ("N drives counted (1 stopped early, 2 paused not counted)") and the drive detail text. | `Models/Drive.swift`; `Logic/DriveSafety.swift` (`NotCountedReason`); `HistoryView.swift`, `DriveDetailView.swift` |
+| **R3-L2** discard reason | A Stop that discards for a reason shows it in the snackbar (error haptic and announcement), as well as `statusMessage`. | `DriveCoordinator.swift` `finishDrive` |
+| **R3-L3** delta 0 | `GhostDeltaStyle.state`: under half a second either way is `.even`: "0:00" (no sign), caption "even with ghost", neutral color, spoken "Even with your ghost". `signedDeltaString(0)` returns "0:00". The earlier test that said `isAhead(0)` is true was mine and is changed to false; the original `signedDeltaString` tests (+0:45, -1:12) are untouched. | `Logic/TimeUtils.swift:63`; `DriveSafety.swift` (`GhostDeltaStyle`) |
+| **R3-L4** editor closed | Draft is not kept (a sheet over the Drive screen would hide Stop). The Routes banner now adds "A drive started, so the route editor was closed. Unsaved edits were not kept." and Routes closes any open sheet itself when a drive starts. | `RoutesView.swift` (`editorClosedByDrive`, `onChange(of: locked)`); `DriveSafety.editorClosedMessage` |
+
+How to test (device): UI1-UI5 plus: open "..." and wait 10 s with the menu open (stays open); Stop button visible without scrolling on an iPhone SE at default size during a drive; double tap Report (first snackbar stays, no error buzz); Stop mid-route while moving (snackbar, no dialog); Stop parked mid-route (dialog); a level delta; a saved-anyway run and a paused run in History and in the detail screen; start a drive with the editor open.
+
+Unverified: all SwiftUI above (inline title switching, `dynamicTypeSize(...)` on a label, `onChange(of: locked)` closing sheets, actual pinned height).

@@ -10,6 +10,9 @@ struct DriveView: View {
     @AppStorage("selectedRouteID") private var selectedRouteID: String = ""
     @State private var confirmDiscard = false
     @State private var now = Date()
+    /// Refreshed by a timer so the Discard menu is not rebuilt inside a TimelineView (it could close while open).
+    @State private var moving = false
+    private let movingClock = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
     @ScaledMetric(relativeTo: .largeTitle) private var heroSize = GhostDeltaStyle.heroPointSize
     private let clock = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
@@ -19,11 +22,14 @@ struct DriveView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    header
-                    Text(LocationAccessPolicy.openAppNote)
-                        .font(.footnote)
-                        .foregroundStyle(Theme.textSecondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    // While a drive is being timed the idle clutter is hidden so Stop is visible without scrolling.
+                    if coordinator.active == nil {
+                        header
+                        Text(LocationAccessPolicy.openAppNote)
+                            .font(.footnote)
+                            .foregroundStyle(Theme.textSecondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                     if !coordinator.isAuthorized {
                         permissionCard
                     }
@@ -37,7 +43,9 @@ struct DriveView: View {
                             message: "Add your commute on the Routes tab. Ghost Lane will time every run and race your best one.")
                             .ghostCard()
                     } else {
-                        RoutePickerBar(routes: routes, selectedID: $selectedRouteID)
+                        if coordinator.active == nil {
+                            RoutePickerBar(routes: routes, selectedID: $selectedRouteID)
+                        }
                         if let active = coordinator.active {
                             activeCard(active)
                         } else if let route {
@@ -60,7 +68,12 @@ struct DriveView: View {
             }
             .ghostScreen()
             .navigationTitle("Ghost Lane")
+            .navigationBarTitleDisplayMode(coordinator.active == nil ? .large : .inline)
             .onReceive(clock) { now = $0 }
+            .onReceive(movingClock) { _ in
+                let value = coordinator.isMovingNow
+                if value != moving { moving = value }
+            }
             // The report button never moves: it is pinned above the tab bar, with its snackbar right above it.
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 8) {
@@ -70,7 +83,7 @@ struct DriveView: View {
                     reportButton
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 8)
+                .padding(.vertical, 6)
                 .background(Theme.background)
             }
         }
@@ -169,10 +182,10 @@ struct DriveView: View {
                         .monospacedDigit()
                         .minimumScaleFactor(0.6)
                         .lineLimit(1)
-                        .foregroundStyle(GhostDeltaStyle.isAhead(delta) ? Theme.good : Theme.warning)
+                        .foregroundStyle(deltaColor(delta))
                     Text(GhostDeltaStyle.caption(delta))
                         .font(.title3.weight(.semibold))
-                        .foregroundStyle(GhostDeltaStyle.isAhead(delta) ? Theme.good : Theme.warning)
+                        .foregroundStyle(deltaColor(delta))
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(GhostDeltaStyle.spoken(delta))
@@ -217,18 +230,24 @@ struct DriveView: View {
     }
 
     /// Discard lives in a small menu away from Stop, needs a confirmation, and is disabled while the car is moving.
+    /// `moving` is refreshed every 2 s by a timer outside the menu (a `Menu` rebuilt by a TimelineView could close while open).
     private var discardMenu: some View {
-        TimelineView(.periodic(from: .now, by: 2)) { _ in
-            Menu {
-                Button("Discard drive...", role: .destructive) { confirmDiscard = true }
-                    .disabled(coordinator.isMovingNow)
-            } label: {
-                Image(systemName: "ellipsis.circle")
-                    .font(.title3)
-                    .frame(minWidth: 44, minHeight: 44)
-            }
-            .accessibilityLabel("More")
-            .disabled(coordinator.isMovingNow)
+        Menu {
+            Button("Discard drive...", role: .destructive) { confirmDiscard = true }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.title3)
+                .frame(minWidth: 44, minHeight: 44)
+        }
+        .accessibilityLabel("More")
+        .disabled(moving)
+    }
+
+    private func deltaColor(_ delta: TimeInterval) -> Color {
+        switch GhostDeltaStyle.state(delta) {
+        case .ahead: return Theme.good
+        case .even: return Theme.textPrimary
+        case .behind: return Theme.warning
         }
     }
 
@@ -304,18 +323,24 @@ struct DriveView: View {
             // The result (logged, or why not) shows in the snackbar; haptics come from onChange below.
             coordinator.reportPolice()
         } label: {
-            VStack(spacing: 4) {
+            // Compact on purpose (about 68 pt tall): this is pinned on every Drive screen, so Stop stays above the fold.
+            HStack(spacing: 14) {
                 Image(systemName: "exclamationmark.shield.fill")
                     .font(.system(size: 30))
-                Text("Report police")
-                    .font(.title3.weight(.bold))
-                Text("Logs your location and the time")
-                    .font(.caption)
-                    .opacity(0.8)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Report police")
+                        .font(.title3.weight(.bold))
+                    Text("Logs your location and the time")
+                        .font(.caption)
+                        .opacity(0.85)
+                }
+                Spacer(minLength: 0)
             }
             .foregroundStyle(.white)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 14)
+            .padding(.horizontal, 18)
+            .frame(maxWidth: .infinity, minHeight: 68)
+            // Larger accessibility text sizes would make the pinned area eat the screen: cap it here.
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
             .background(
                 LinearGradient(colors: [Theme.warning, Theme.warning.opacity(0.65)],
                                startPoint: .topLeading, endPoint: .bottomTrailing),

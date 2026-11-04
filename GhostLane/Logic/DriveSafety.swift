@@ -23,20 +23,96 @@ enum DriveSafety {
     /// Routes cannot be added, edited, deleted or copied while a drive is being timed (typing while driving).
     static func canEditRoutes(driveActive: Bool) -> Bool { !driveActive }
     static let routesLockedMessage = "Pull over to edit routes. Routes are locked while a drive is being timed."
+    /// Added to the banner when a drive started while an editor was open (the editor closes; its draft is not kept).
+    static let editorClosedMessage = "A drive started, so the route editor was closed. Unsaved edits were not kept."
+
+    // MARK: Stop
+
+    enum StopAction: Equatable {
+        /// Save it, or discard it with the reason, right now.
+        case finishNow
+        /// Ask "Save anyway?".
+        case showOffer
+        /// Moving: do not open the dialog (its Discard would bypass the moving lock). Say "Pull over to stop".
+        case blockedMoving
+    }
+
+    static let pullOverToStopMessage = "Pull over to stop. Stopping here would not save a normal run."
+
+    /// A Stop that saves the run, or can only discard it, stays instant even while moving. Only the "Save anyway?" question
+    /// waits until the car has stopped.
+    static func stopAction(_ decision: StopDecision, moving: Bool) -> StopAction {
+        switch decision {
+        case .save, .discard: return .finishNow
+        case .offerSaveAnyway: return moving ? .blockedMoving : .showOffer
+        }
+    }
+}
+
+/// Why a saved run is not counted toward the ghost, best, average or predictions.
+enum NotCountedReason: Equatable {
+    /// Saved with "Save anyway" after stopping away from the destination.
+    case stoppedEarly
+    /// The app was away during the run.
+    case paused
+
+    /// nil when the run counts.
+    static func of(ghostEligible: Bool, savedAnyway: Bool) -> NotCountedReason? {
+        if savedAnyway { return .stoppedEarly }
+        return ghostEligible ? nil : .paused
+    }
+
+    var label: String {
+        switch self {
+        case .stoppedEarly: return "Not counted (stopped early)"
+        case .paused: return "Not counted (paused)"
+        }
+    }
+
+    /// Detail line for the drive screen.
+    var detail: String {
+        switch self {
+        case .stoppedEarly: return "You stopped before the destination, so this run can't be your ghost or best run and is not in your averages."
+        case .paused: return "Ghost Lane was away during this run, so it can't be your ghost or best run."
+        }
+    }
+
+    /// "(1 stopped early, 2 paused not counted)" for History, or nil if everything counts.
+    static func summary(stoppedEarly: Int, paused: Int) -> String? {
+        var parts: [String] = []
+        if stoppedEarly > 0 { parts.append("\(stoppedEarly) stopped early") }
+        if paused > 0 { parts.append("\(paused) paused") }
+        return parts.isEmpty ? nil : "(" + parts.joined(separator: ", ") + " not counted)"
+    }
 }
 
 /// Hero text for the live ghost delta.
 enum GhostDeltaStyle {
-    /// Seconds. Zero or negative means ahead of the ghost (or level).
-    static func isAhead(_ delta: TimeInterval) -> Bool { delta <= 0 }
+    enum State: Equatable { case ahead, even, behind }
+
+    /// Anything that displays as 0:00 (under half a second either way) is "even".
+    static func state(_ delta: TimeInterval) -> State {
+        if abs(delta) < 0.5 { return .even }
+        return delta < 0 ? .ahead : .behind
+    }
+
+    static func isAhead(_ delta: TimeInterval) -> Bool { state(delta) == .ahead }
 
     static func caption(_ delta: TimeInterval) -> String {
-        isAhead(delta) ? "ahead of ghost" : "behind ghost"
+        switch state(delta) {
+        case .ahead: return "ahead of ghost"
+        case .even: return "even with ghost"
+        case .behind: return "behind ghost"
+        }
     }
 
     /// Spoken form for VoiceOver.
     static func spoken(_ delta: TimeInterval) -> String {
-        "\(Int(abs(delta).rounded())) seconds \(isAhead(delta) ? "ahead of" : "behind") your ghost"
+        switch state(delta) {
+        case .even: return "Even with your ghost"
+        case .ahead: return "\(Int(abs(delta).rounded())) seconds ahead of your ghost"
+        case .behind: return "\(Int(abs(delta).rounded())) seconds behind your ghost"
+        }
     }
 
     /// Size of the delta number in points (scaled with Dynamic Type in the view).
@@ -87,6 +163,10 @@ struct ReportNotice: Equatable, Identifiable {
     static let workingMessage = "Getting a fresh GPS fix..."
     /// Said (VoiceOver) when a report is logged.
     static let loggedAnnouncement = "Police report logged. Double tap Undo to remove it."
+    /// A duplicate tap (the report WAS logged a moment ago) must not replace the "logged + Undo" snackbar or make
+    /// any haptic or announcement. Every other refusal is shown.
+    static func showsRefusal(_ decision: ReportPolicy.Decision) -> Bool { decision != .duplicate }
+
     static func refusedMessage(_ reason: String?) -> String {
         "Nothing logged. " + (reason ?? "Try again in a moment.")
     }

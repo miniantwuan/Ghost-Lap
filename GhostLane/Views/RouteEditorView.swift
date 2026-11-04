@@ -80,6 +80,9 @@ struct RouteEditorView: View {
                                 .disabled(query.trimmingCharacters(in: .whitespaces).isEmpty)
                         }
                     }
+                    Text(SearchPrivacy.note)
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
                     if let searchError {
                         Text(searchError).font(.caption).foregroundStyle(Theme.warning)
                     }
@@ -214,8 +217,11 @@ struct RouteEditorView: View {
         let request = MKLocalSearch.Request()
         request.naturalLanguageQuery = text
         if let loc = coordinator.lastLocation {
-            request.region = MKCoordinateRegion(center: loc.coordinate,
-                                                latitudinalMeters: 200_000, longitudinalMeters: 200_000)
+            // Only a rough area goes to Apple Maps, never the exact position (`SearchPrivacy`).
+            let rough = SearchPrivacy.coarsened(GeoPoint(loc.coordinate))
+            request.region = MKCoordinateRegion(center: rough.coordinate,
+                                                latitudinalMeters: SearchPrivacy.regionMeters,
+                                                longitudinalMeters: SearchPrivacy.regionMeters)
         }
         do {
             let response = try await MKLocalSearch(request: request).start()
