@@ -14,6 +14,8 @@ workflows:
     max_build_duration: 30
     environment:
       xcode: latest
+      # vars:
+      #   USE_XCODEGEN: "1"   # optional: regenerate the project from project.yml first (see ci/simulator_build_and_test.sh)
     triggering:
       events:
         - push

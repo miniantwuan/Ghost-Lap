@@ -1,0 +1,101 @@
+import Foundation
+
+// Location permission and geofence rules, kept free of CoreLocation so they can be unit tested.
+// Ghost Lane uses "When In Use" location only and tracks only while the app is open.
+
+enum LocationAuthState: Equatable {
+    case notDetermined, restricted, denied, whenInUse, always
+}
+
+enum PermissionAction: Equatable {
+    case requestWhenInUse
+    case openSettings
+    case nothing
+}
+
+enum LocationAccessPolicy {
+    /// Shown on the Drive tab at all times.
+    static let openAppNote = "Ghost Lane tracks your drive only while it is open on screen. If you switch apps or lock the phone, timing stops."
+
+    static func canTrack(_ state: LocationAuthState) -> Bool {
+        state == .whenInUse || state == .always
+    }
+
+    /// What the "Allow location" button does.
+    static func buttonAction(_ state: LocationAuthState) -> PermissionAction {
+        switch state {
+        case .notDetermined: return .requestWhenInUse
+        case .denied, .restricted: return .openSettings
+        case .whenInUse, .always: return .nothing
+        }
+    }
+
+    static func buttonTitle(_ state: LocationAuthState) -> String {
+        buttonAction(state) == .openSettings ? "Open Settings" : "Allow location"
+    }
+
+    static func permissionMessage(_ state: LocationAuthState) -> String {
+        switch state {
+        case .denied:
+            return "Location is turned off for Ghost Lane. Open Settings, tap Location, and choose While Using the App."
+        case .restricted:
+            return "Location is restricted on this phone (for example by Screen Time), so Ghost Lane cannot time drives."
+        default:
+            return "Ghost Lane needs location access to time your drives. Choose While Using the App."
+        }
+    }
+
+    static let monitoringUnavailableMessage = "Auto start and stop is not available on this device. Use the Start button."
+
+    /// Text for a location manager error code (CLError raw value), or nil if it is a harmless, temporary error.
+    static func message(forLocationErrorCode code: Int) -> String? {
+        switch code {
+        case 0, 6, 7:   // locationUnknown, region monitoring delayed: they sort themselves out
+            return nil
+        case 2:         // network: common in Airplane mode, clears by itself, GPS still works
+            return "No network right now (Airplane mode?). GPS timing still works; this clears on its own."
+        case 1:         // denied
+            return "Location access is off for Ghost Lane. Open Settings to turn it on."
+        default:
+            return "Location problem (code \(code)). Timing may be missing GPS points."
+        }
+    }
+
+    /// Text for a failed region (geofence) registration.
+    static func message(forMonitoringFailureCode code: Int, regionID: String?) -> String {
+        switch code {
+        case 4:
+            return "iOS refused auto start and stop for your routes. Check Location in Settings, then use the Start button."
+        case 5:
+            return "iOS could not watch one of your start or end points. It allows only \(GeofenceBudget.regionLimit) watched places in total (2 per route). Turn off auto-detect on a route you do not use, or use the Start button."
+        default:
+            return "Auto start and stop hit a problem (code \(code)). Use the Start button if a drive does not start by itself."
+        }
+    }
+}
+
+/// iOS lets an app watch at most 20 geofences. Each route with auto-detect uses 2 (start and end).
+enum GeofenceBudget {
+    static let regionLimit = 20
+    static let regionsPerRoute = 2
+
+    struct Plan: Equatable {
+        /// Routes that get geofences (the oldest first).
+        let monitored: Int
+        /// Routes left out because the limit is reached.
+        let skipped: Int
+    }
+
+    static func plan(autoDetectRoutes: Int, limit: Int = regionLimit) -> Plan {
+        let capacity = max(0, limit / regionsPerRoute)
+        let monitored = min(max(0, autoDetectRoutes), capacity)
+        return Plan(monitored: monitored, skipped: max(0, autoDetectRoutes) - monitored)
+    }
+
+    /// Visible warning, or nil when every route fits.
+    static func message(for plan: Plan) -> String? {
+        guard plan.skipped > 0 else { return nil }
+        let noun = plan.skipped == 1 ? "route is" : "routes are"
+        return "iOS allows only \(regionLimit) watched places, so auto start and stop works for \(plan.monitored) routes. \(plan.skipped) newer \(noun) left out. Turn off auto-detect on a route you do not use."
+    }
+}

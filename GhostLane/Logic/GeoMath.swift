@@ -40,9 +40,10 @@ struct BreadcrumbPoint: Codable, Hashable {
     var lat: Double
     var lon: Double
     var t: Double
-    var speed: Double
+    /// Meters per second, or nil when the GPS gave no valid speed (CoreLocation reports -1). Never stored as 0.
+    var speed: Double?
 
-    init(lat: Double, lon: Double, t: Double, speed: Double = 0) {
+    init(lat: Double, lon: Double, t: Double, speed: Double? = nil) {
         self.lat = lat
         self.lon = lon
         self.t = t
@@ -50,6 +51,18 @@ struct BreadcrumbPoint: Codable, Hashable {
     }
 
     var geo: GeoPoint { GeoPoint(latitude: lat, longitude: lon) }
+
+    /// A raw CoreLocation speed is valid only if it is finite and not negative (-1 means "unknown").
+    static func validSpeed(_ raw: Double) -> Double? {
+        raw.isFinite && raw >= 0 ? raw : nil
+    }
+}
+
+/// A stretch of a drive during which the app was away (locked, or another app in front) and nothing was tracked.
+/// Times are seconds since the drive started.
+struct DrivePause: Codable, Hashable {
+    var start: Double
+    var end: Double
 }
 
 enum Breadcrumbs {
@@ -62,12 +75,15 @@ enum Breadcrumbs {
         return (try? JSONDecoder().decode([BreadcrumbPoint].self, from: data)) ?? []
     }
 
-    /// Total path length in meters.
-    static func length(of points: [BreadcrumbPoint]) -> Double {
+    /// Total path length in meters. A segment that spans a pause is skipped, so no distance is credited
+    /// for the stretch where nothing was tracked.
+    static func length(of points: [BreadcrumbPoint], excluding pauses: [DrivePause] = []) -> Double {
         guard points.count > 1 else { return 0 }
         var total = 0.0
         for i in 1..<points.count {
-            total += points[i - 1].geo.distance(to: points[i].geo)
+            let a = points[i - 1], b = points[i]
+            if pauses.contains(where: { $0.start >= a.t && $0.start < b.t }) { continue }
+            total += a.geo.distance(to: b.geo)
         }
         return total
     }

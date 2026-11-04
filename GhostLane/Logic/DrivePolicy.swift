@@ -1,0 +1,288 @@
+import Foundation
+
+// Rules for when a drive in progress should be cancelled, and when a finished drive may be saved.
+// Pure Foundation so they are unit tested (GhostLaneTests/DrivePolicyTests.swift).
+//
+// Design: Ghost Lane tracks only while the app is open (When In Use location, no background mode).
+// So a drive can only be trusted if tracking never stopped for long, and it only counts if it
+// really went from the start area to the destination.
+
+/// Start, end and circle size of a route, as plain numbers.
+struct RouteGeometry: Equatable {
+    var start: GeoPoint
+    var end: GeoPoint
+    /// Geofence radius in meters (already clamped to the 100 m minimum).
+    var radius: Double
+
+    var straightLine: Double { start.distance(to: end) }
+}
+
+/// Why a drive in progress was thrown away.
+enum DriveCancelReason: Equatable {
+    case returnedToStart
+    case noProgress
+    case tooLong
+    /// The app was away (locked, another app in front, or closed) for more than `DrivePolicy.pauseLimitSeconds`.
+    case trackingGap
+
+    var message: String {
+        switch self {
+        case .returnedToStart:
+            return "Drive cancelled: you came back to the start, so it looked like a false start. Nothing was saved."
+        case .noProgress:
+            return "Drive cancelled: you never got far from the start. Nothing was saved."
+        case .tooLong:
+            return "Drive cancelled: it ran far longer than this route normally takes. Nothing was saved."
+        case .trackingGap:
+            return "Drive ended: Ghost Lane was away for more than 5 minutes, so the run has a hole in it. Nothing was saved. Keep Ghost Lane open on screen while you drive."
+        }
+    }
+}
+
+/// Why a finished drive was not saved.
+enum DriveRejectReason: Equatable {
+    case noTrack
+    case didNotReachDestination
+    case tooLittleDistance
+    case tooShort
+    case impossiblyFast
+
+    var message: String {
+        switch self {
+        case .noTrack:
+            return "Drive not saved: no GPS track was recorded."
+        case .didNotReachDestination:
+            return "Drive not saved: it did not reach the destination."
+        case .tooLittleDistance:
+            return "Drive not saved: it covered too little of the route."
+        case .tooShort:
+            return "Drive not saved: it was far shorter than this route normally takes."
+        case .impossiblyFast:
+            return "Drive not saved: the GPS track did not add up (too fast)."
+        }
+    }
+}
+
+enum DriveCompletion: Equatable {
+    /// Reached the destination and looks like a real run. Saved, and eligible to become the ghost.
+    case complete
+    case rejected(DriveRejectReason)
+}
+
+enum PauseVerdict: Equatable {
+    /// Away only briefly: carry on as if nothing happened.
+    case ignore
+    /// Away for a while: keep the drive, mark the gap, and it cannot become the ghost.
+    case pause
+    /// Away too long: end the drive without saving.
+    case end
+}
+
+enum DriveGuardVerdict: Equatable {
+    case keep
+    case cancel(DriveCancelReason)
+    /// Overdue, but the car is at the destination: finish and save the drive instead of deleting it.
+    case finishAtDestination
+}
+
+struct DrivePolicy {
+    // MARK: Saving a finished drive
+    /// Never accept a drive shorter than this, even on a tiny route.
+    var floorSeconds: Double = 20
+    /// A drive must take at least this fraction of the route's typical (median) time.
+    var minTypicalFraction: Double = 0.4
+    /// The GPS track must cover at least this fraction of the straight-line distance start to end.
+    var minDistanceFraction: Double = 0.6
+    /// The last GPS point must be within radius * this factor (but at least `minimumEndToleranceMeters`) of the destination.
+    var endToleranceFactor: Double = 1.5
+    var minimumEndToleranceMeters: Double = 150
+    /// Average speed above this is not a car (m/s, about 157 mph).
+    var maxPlausibleSpeed: Double = 70
+
+    // MARK: Watching a drive in progress
+    /// App away for less than this is ignored, as if it never left (seconds).
+    var pauseMinSeconds: Double = 15
+    /// App away longer than this ends the drive, and nothing is saved (seconds). In between, the drive is paused
+    /// and resumes on return, but it can never become the ghost.
+    var pauseLimitSeconds: Double = 300
+    /// "Back at the start" only counts after this much time, so GPS jitter right after leaving is ignored.
+    var returnMinSeconds: Double = 90
+    /// "Back at the start" means within radius * this factor of the start point.
+    var returnRadiusFactor: Double = 0.8
+    /// An auto-started drive that has not moved away by now is a false start (seconds).
+    var noProgressSeconds: Double = 600
+    /// "Moved away" means farther from the start than max(radius * this, straight line * `noProgressRouteFraction`).
+    var noProgressRadiusFactor: Double = 1.5
+    var noProgressRouteFraction: Double = 0.1
+    /// A drive may run this many times the typical time (or typical + `overdueExtraSeconds`, whichever is more).
+    var overdueFactor: Double = 2.5
+    var overdueExtraSeconds: Double = 1200
+    /// With no history: at least this long, or straight line / `noHistorySpeed`.
+    var noHistoryCapSeconds: Double = 5400
+    var noHistorySpeed: Double = 5
+    /// An overdue drive that is still moving (a new breadcrumb within this many seconds) is not cancelled for being long...
+    var stallSeconds: Double = 300
+    /// ...until it passes this hard ceiling: max(cap * `hardCapFactor`, `hardCapMinSeconds`).
+    var hardCapFactor: Double = 2
+    var hardCapMinSeconds: Double = 14400
+
+    // MARK: Loop routes (start and end in the same place)
+    /// A route whose start-to-end distance is under radius * this counts as a loop and needs real movement to be saved.
+    var loopStraightRadiusFactor: Double = 1
+    /// A loop must cover at least radius * this many meters of path...
+    var loopMinPathRadiusFactor: Double = 2
+    /// ...get at least radius * this far from the start...
+    var loopMinFarthestRadiusFactor: Double = 1
+    /// ...and spend at least this many seconds actually moving (speed of about 1 m/s or more).
+    var loopMinMovingSeconds: Double = 60
+
+    init() {}
+
+    // MARK: Helpers
+
+    /// Median of past drive durations, or nil with no history.
+    static func typicalDuration(of durations: [TimeInterval]) -> TimeInterval? {
+        let sorted = durations.filter { $0 > 0 }.sorted()
+        guard !sorted.isEmpty else { return nil }
+        let mid = sorted.count / 2
+        return sorted.count % 2 == 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+    }
+
+    /// The longest a drive on this route may run before it is cancelled.
+    func maxDuration(route: RouteGeometry, typical: TimeInterval?) -> TimeInterval {
+        if let typical {
+            return max(typical * overdueFactor, typical + overdueExtraSeconds)
+        }
+        return max(noHistoryCapSeconds, route.straightLine / max(noHistorySpeed, 0.1))
+    }
+
+    func hardCap(_ cap: TimeInterval) -> TimeInterval {
+        max(cap * hardCapFactor, hardCapMinSeconds)
+    }
+
+    /// True when start and end are (nearly) the same place, so "reached the destination" proves nothing by itself.
+    func isLoop(_ route: RouteGeometry) -> Bool {
+        route.straightLine < route.radius * loopStraightRadiusFactor
+    }
+
+    /// Seconds spent actually moving: sums gaps between breadcrumbs (each at most 2 minutes) with a speed of about 1 m/s or more.
+    static func movingSeconds(_ points: [BreadcrumbPoint]) -> Double {
+        var total = 0.0
+        for (a, b) in zip(points, points.dropFirst()) {
+            let dt = b.t - a.t
+            guard dt > 0, dt <= 120 else { continue }
+            if a.geo.distance(to: b.geo) / dt >= 1 { total += dt }
+        }
+        return total
+    }
+
+    /// What to do when the app comes back after being away for `away` seconds.
+    func pauseVerdict(away: TimeInterval) -> PauseVerdict {
+        if away > pauseLimitSeconds { return .end }
+        if away >= pauseMinSeconds { return .pause }
+        return .ignore
+    }
+
+    func trackingGapExceeded(_ gapSeconds: TimeInterval) -> Bool {
+        pauseVerdict(away: gapSeconds) == .end
+    }
+
+    /// A run may become the ghost only if it was never paused.
+    func isGhostEligible(pauses: [DrivePause]) -> Bool {
+        pauses.isEmpty
+    }
+
+    func endTolerance(route: RouteGeometry) -> Double {
+        max(route.radius * endToleranceFactor, minimumEndToleranceMeters)
+    }
+
+    // MARK: Running guard
+
+    /// Called while a drive is in progress (on every GPS fix and on a timer).
+    /// - Parameters:
+    ///   - points: breadcrumb recorded so far
+    ///   - current: latest known position, if any
+    func runningVerdict(elapsed: TimeInterval,
+                        autoStarted: Bool,
+                        route: RouteGeometry,
+                        points: [BreadcrumbPoint],
+                        current: GeoPoint?,
+                        typicalDuration: TimeInterval?) -> DriveGuardVerdict {
+        let cap = maxDuration(route: route, typical: typicalDuration)
+        if elapsed > cap {
+            // Overdue. Never delete a drive that is legitimately finishing: save it if the car is at the destination,
+            // and let it run if the car is still moving (accident, snow). Only a stalled or runaway drive is cancelled.
+            if let current, route.end.distance(to: current) <= endTolerance(route: route) {
+                return .finishAtDestination
+            }
+            let sinceMove = elapsed - (points.last?.t ?? 0)
+            if sinceMove >= stallSeconds || elapsed > hardCap(cap) {
+                return .cancel(.tooLong)
+            }
+        }
+        // Manual starts are the driver's own choice; only the overdue cap applies to them.
+        guard autoStarted else { return .keep }
+
+        // Back at the start: only meaningful when start and end are clearly apart.
+        if route.straightLine > route.radius * 2,
+           elapsed >= returnMinSeconds,
+           let current,
+           route.start.distance(to: current) <= route.radius * returnRadiusFactor {
+            return .cancel(.returnedToStart)
+        }
+
+        if elapsed >= noProgressSeconds {
+            var farthest = current.map { route.start.distance(to: $0) } ?? 0
+            for p in points { farthest = max(farthest, route.start.distance(to: p.geo)) }
+            let needed = max(route.radius * noProgressRadiusFactor, route.straightLine * noProgressRouteFraction)
+            if farthest < needed { return .cancel(.noProgress) }
+        }
+        return .keep
+    }
+
+    // MARK: Saving
+
+    /// Decides whether a finished drive is saved. Only `.complete` drives are saved,
+    /// and every saved drive may become the ghost.
+    func completion(duration: TimeInterval,
+                    points: [BreadcrumbPoint],
+                    route: RouteGeometry,
+                    typicalDuration: TimeInterval?) -> DriveCompletion {
+        guard points.count >= 2, let last = points.last else { return .rejected(.noTrack) }
+        guard route.end.distance(to: last.geo) <= endTolerance(route: route) else {
+            return .rejected(.didNotReachDestination)
+        }
+        let path = Breadcrumbs.length(of: points)
+        guard path >= route.straightLine * minDistanceFraction else { return .rejected(.tooLittleDistance) }
+        if isLoop(route) {
+            // Start equals end: arriving proves nothing, so require a real trip out and back.
+            let farthest = points.map { route.start.distance(to: $0.geo) }.max() ?? 0
+            guard path >= route.radius * loopMinPathRadiusFactor,
+                  farthest >= route.radius * loopMinFarthestRadiusFactor,
+                  Self.movingSeconds(points) >= loopMinMovingSeconds else { return .rejected(.tooLittleDistance) }
+        }
+        let minimum = max(floorSeconds, (typicalDuration ?? 0) * minTypicalFraction)
+        guard duration >= minimum else { return .rejected(.tooShort) }
+        guard path / max(duration, 1) <= maxPlausibleSpeed else { return .rejected(.impossiblyFast) }
+        return .complete
+    }
+
+    // MARK: Arrival
+
+    /// True when the car is inside the destination circle AND finishing now would save the drive
+    /// (long enough, far enough, not a false pass). There is no fixed 3-minute rule: a short route finishes as soon as it is
+    /// really done, and an early pass-by of a long route does not.
+    /// - Parameter elapsed: seconds from the drive's start to `current`'s fix.
+    func hasArrived(elapsed: TimeInterval,
+                    points: [BreadcrumbPoint],
+                    current: GeoPoint?,
+                    route: RouteGeometry,
+                    typicalDuration: TimeInterval?) -> Bool {
+        guard let current, route.end.distance(to: current) <= route.radius else { return false }
+        var pts = points
+        if pts.last.map({ $0.geo.distance(to: current) > 1 || $0.t < elapsed }) ?? true {
+            pts.append(BreadcrumbPoint(lat: current.latitude, lon: current.longitude, t: elapsed))
+        }
+        return completion(duration: elapsed, points: pts, route: route, typicalDuration: typicalDuration) == .complete
+    }
+}

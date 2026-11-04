@@ -2,17 +2,16 @@ import Foundation
 import CoreLocation
 import SwiftData
 import Observation
-import UserNotifications
+import AVFoundation
 import UIKit
 
-/// Persisted snapshot of a drive in progress, so a relaunch (e.g. by a geofence event) can resume it.
-struct ActiveDriveState: Codable {
-    var routeID: UUID
-    var routeName: String
-    var startedAt: Date
-    var autoStarted: Bool
-    var points: [BreadcrumbPoint]
-    var distanceMeters: Double
+/// What a tap on "Police ahead" did.
+enum ReportOutcome {
+    /// Logged right away (see `lastReportAt`).
+    case logged
+    /// Waiting up to a few seconds for a fresh GPS fix; it is logged (or refused with a message) when the fix arrives.
+    case pending
+    case refused
 }
 
 /// What the "drive finished" card shows.
@@ -28,11 +27,11 @@ struct DriveResult: Identifiable {
 
 /// Owns location updates, geofences, the drive in progress and police-pattern warnings.
 ///
-/// Created once at launch (see `GhostLaneApp`) so that geofence events that relaunch the app
-/// in the background are handled even before any view exists.
+/// Created once at launch (see `GhostLaneApp`). Ghost Lane uses "When In Use" location only: it tracks and
+/// reacts to geofences only while the app is open. Nothing runs in the background.
 @MainActor
 @Observable
-final class DriveCoordinator: NSObject, CLLocationManagerDelegate {
+final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynthesizerDelegate {
     static let shared = DriveCoordinator()
 
     // MARK: Observable state
@@ -47,6 +46,10 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate {
     private(set) var lastResult: DriveResult?
     private(set) var lastReportAt: Date?
     var statusMessage: String?
+    /// Auto start/stop could not be set up (region limit, monitoring refused). Shown on the Drive tab.
+    private(set) var geofenceIssue: String?
+    /// A location error worth telling the user about (not the harmless "no fix yet" kind).
+    private(set) var locationIssue: String?
 
     // MARK: Internals
 
@@ -58,24 +61,55 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate {
     @ObservationIgnored private var isForeground = false
     @ObservationIgnored private var pointsSincePersist = 0
     @ObservationIgnored private var analyzer = SightingAnalyzer()
+    @ObservationIgnored private var policy = DrivePolicy()
+    @ObservationIgnored private var backgroundedAt: Date?
+    @ObservationIgnored private var lastFixDate: Date?
+    @ObservationIgnored private var guardTask: Task<Void, Never>?
+    @ObservationIgnored private var startDetector = StartDetector()
+    @ObservationIgnored private var armedRoutes: [(id: UUID, geometry: RouteGeometry)] = []
+    @ObservationIgnored private var reportPolicy = ReportPolicy()
+    @ObservationIgnored private var lastReportPoint: GeoPoint?
+    /// A report tap is waiting for a one-shot fresh fix (`requestLocation`).
+    @ObservationIgnored private var pendingReport = false
+    @ObservationIgnored private var pendingReportTask: Task<Void, Never>?
+    @ObservationIgnored private var screenPolicy = ScreenAwakePolicy()
+    /// Last time the phone moved (or the app was opened). Drives the screen-awake timeout.
+    @ObservationIgnored private var lastMovementAt = Date()
+    @ObservationIgnored private var idleWatch: Task<Void, Never>?
+    @ObservationIgnored private var lastGeofenceSync: Date?
+    private let speech = AVSpeechSynthesizer()
 
     private static let startPrefix = "gl-start-"
     private static let endPrefix = "gl-end-"
     private static let stateKey = "ghostlane.activeDrive"
-    private static let minimumSavedDuration: TimeInterval = 60
-    private static let staleDriveAge: TimeInterval = 12 * 3600
+    /// How often the running guard re-checks a drive in progress even if no GPS fix arrives (seconds).
+    private static let guardInterval: UInt64 = 30_000_000_000
 
     var isAuthorized: Bool {
         authorization == .authorizedAlways || authorization == .authorizedWhenInUse
     }
 
-    var hasAlwaysAuthorization: Bool { authorization == .authorizedAlways }
+    /// Authorization in the terms of `Logic/LocationAccessPolicy`.
+    var authState: LocationAuthState {
+        switch authorization {
+        case .notDetermined: return .notDetermined
+        case .restricted: return .restricted
+        case .denied: return .denied
+        case .authorizedWhenInUse: return .whenInUse
+        case .authorizedAlways: return .always
+        @unknown default: return .denied
+        }
+    }
+
+    /// Messages for the Drive tab's warning card.
+    var issues: [String] { [geofenceIssue, locationIssue].compactMap { $0 } }
 
     // MARK: Setup
 
     override init() {
         super.init()
         manager.delegate = self
+        speech.delegate = self
         authorization = manager.authorizationStatus
     }
 
@@ -87,32 +121,98 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate {
         refreshPatterns()
         if active != nil {
             startTracking()
+            startGuardLoop()
         }
     }
 
+    /// Asks for "When In Use" location the first time (the only level the app uses).
     func requestPermissions() {
-        switch manager.authorizationStatus {
-        case .notDetermined:
+        if manager.authorizationStatus == .notDetermined {
             manager.requestWhenInUseAuthorization()
-        case .authorizedWhenInUse:
-            // Geofences that wake the app in the background need "Always".
-            manager.requestAlwaysAuthorization()
-        default:
+        }
+        // No notification permission is requested: with foreground-only tracking nothing is delivered as a notification.
+    }
+
+    /// The "Allow location" button: asks the first time, opens the Settings app after a denial
+    /// (iOS will not show the prompt a second time).
+    func allowLocationTapped() {
+        switch LocationAccessPolicy.buttonAction(authState) {
+        case .requestWhenInUse:
+            manager.requestWhenInUseAuthorization()
+        case .openSettings:
+            if let url = URL(string: UIApplication.openSettingsURLString) {
+                UIApplication.shared.open(url)
+            }
+        case .nothing:
             break
         }
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
-    /// The scene became active / inactive.
+    /// The scene is on screen (active or inactive) or in the background.
+    /// With no background location mode, iOS suspends the app in the background, so tracking stops.
+    /// What happens to a drive in progress when the app comes back (`DrivePolicy.pauseVerdict`):
+    /// away under 15 s: ignored; up to 5 min: the drive is paused (gap marked, no distance credited across it) and
+    /// resumes, but it can never become the ghost; over 5 min: the drive ends and nothing is saved.
     func setForeground(_ foreground: Bool) {
         isForeground = foreground
         if foreground {
             authorization = manager.authorizationStatus
+            if active != nil, let away = backgroundedAt {
+                applyReturn(from: away)
+            }
+            backgroundedAt = nil
+            lastMovementAt = Date()   // opening the app restarts the screen-awake timeout
             if isAuthorized { startTracking() }
             refreshPatterns()
-            syncGeofences()
-        } else if active == nil {
-            stopTrackingIfIdle()
+            syncGeofencesIfStale()
+            runGuard()
+        } else {
+            if active != nil {
+                backgroundedAt = backgroundedAt ?? Date()
+                persistActiveDrive()
+            }
+            manager.stopUpdatingLocation()
+        }
+        updateIdleTimer()
+    }
+
+    /// The app is back after being away since `away` (returned to the screen, or relaunched).
+    private func applyReturn(from away: Date, now: Date = Date()) {
+        guard var state = active else { return }
+        let gap = now.timeIntervalSince(away)
+        switch policy.pauseVerdict(away: gap) {
+        case .ignore:
+            break
+        case .end:
+            cancelDrive(reason: .trackingGap)
+        case .pause:
+            let start = max(0, away.timeIntervalSince(state.startedAt))
+            state.pauses.append(DrivePause(start: start, end: start + gap))
+            active = state
+            statusMessage = "Ghost Lane was away for \(TimeUtils.durationString(gap)). Timing carried on, but this run can no longer become your ghost."
+            persistActiveDrive()
+        }
+    }
+
+    /// Keep the screen awake while a drive is running, and while the app is open and waiting to auto-start
+    /// (a route start is within 3 km), but only until nothing has moved for 12 minutes (`ScreenAwakePolicy`).
+    /// After that the normal Auto-Lock applies again; moving or reopening the app restarts the clock.
+    private func updateIdleTimer() {
+        idleWatch?.cancel()
+        idleWatch = nil
+        let here = lastLocation.map { GeoPoint($0.coordinate) }
+        let armed = isAuthorized && startDetector.isArmed(routes: armedRoutes.map { $0.geometry }, position: here)
+        let since = Date().timeIntervalSince(lastMovementAt)
+        let keep = isForeground && screenPolicy.shouldKeepAwake(driveActive: active != nil, armed: armed, secondsSinceMovement: since)
+        UIApplication.shared.isIdleTimerDisabled = keep
+        if keep, active == nil {
+            // No fixes arrive while parked, so re-check when the timeout is due.
+            let wait = screenPolicy.secondsUntilSleep(secondsSinceMovement: since) + 1
+            idleWatch = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                if Task.isCancelled { return }
+                self?.updateIdleTimer()
+            }
         }
     }
 
@@ -124,33 +224,56 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate {
         manager.activityType = .automotiveNavigation
         manager.distanceFilter = 10
         manager.pausesLocationUpdatesAutomatically = false
-        // Requires the "location" entry in UIBackgroundModes (set in Info.plist).
-        manager.allowsBackgroundLocationUpdates = true
-        manager.showsBackgroundLocationIndicator = true
+        // Foreground only: the app has no background location mode, so updates stop when it is suspended.
         manager.startUpdatingLocation()
     }
 
     private func stopTrackingIfIdle() {
         guard active == nil, !isForeground else { return }
         manager.stopUpdatingLocation()
-        manager.allowsBackgroundLocationUpdates = false
     }
 
     // MARK: Geofences
 
     /// Rebuild the start/end geofences for every route with auto-detect on.
-    /// Call after saving, editing or deleting routes.
+    /// Call after saving, editing or deleting routes (this always rebuilds).
     func syncGeofences() {
+        rebuildGeofences(resetDetector: true)
+    }
+
+    /// Coming back to the screen: rebuild only if the last rebuild is over a minute old and no drive is running.
+    /// Does not reset the start detector.
+    private func syncGeofencesIfStale() {
+        guard active == nil else { return }
+        if let last = lastGeofenceSync, Date().timeIntervalSince(last) < 60 { return }
+        rebuildGeofences(resetDetector: false)
+    }
+
+    private func rebuildGeofences(resetDetector: Bool) {
+        lastGeofenceSync = Date()
         for region in manager.monitoredRegions {
             if region.identifier.hasPrefix(Self.startPrefix) || region.identifier.hasPrefix(Self.endPrefix) {
                 manager.stopMonitoring(for: region)
             }
         }
-        guard let container, isAuthorized,
-              CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self) else { return }
+        geofenceIssue = nil
+        armedRoutes = []
+        if resetDetector { startDetector.reset() }
+        defer { updateIdleTimer() }
+        guard let container, isAuthorized else { return }
+        let all = (try? container.mainContext.fetch(FetchDescriptor<SavedRoute>())) ?? []
+        let routes = all.filter { $0.autoDetect }.sorted { $0.createdAt < $1.createdAt }
+        // Backup start detection from GPS while the app is open. Not limited by the 20-region budget.
+        armedRoutes = routes.map { (id: $0.id, geometry: $0.geometry) }
+        guard CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self) else {
+            geofenceIssue = LocationAccessPolicy.monitoringUnavailableMessage
+            return
+        }
+        // iOS allows 20 regions per app; each route needs 2. Watch the oldest routes and say so if some are left out.
+        let plan = GeofenceBudget.plan(autoDetectRoutes: routes.count)
+        geofenceIssue = GeofenceBudget.message(for: plan)
 
-        let routes = (try? container.mainContext.fetch(FetchDescriptor<SavedRoute>())) ?? []
-        for route in routes where route.autoDetect {
+        for route in routes.prefix(plan.monitored) {
             let radius = min(max(route.geofenceRadius, 100), manager.maximumRegionMonitoringDistance)
 
             let start = CLCircularRegion(center: route.start.coordinate, radius: radius,
@@ -181,9 +304,12 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate {
                                      autoStarted: auto, points: [], distanceMeters: 0)
         if let loc = lastLocation, abs(loc.timestamp.timeIntervalSince(date)) < 30 {
             state.points.append(BreadcrumbPoint(lat: loc.coordinate.latitude, lon: loc.coordinate.longitude,
-                                                t: 0, speed: max(0, loc.speed)))
+                                                t: 0, speed: BreadcrumbPoint.validSpeed(loc.speed)))
         }
         active = state
+        // However this drive started (button, geofence exit, GPS), the start circle counts as already left,
+        // so the first fix at the destination later cannot look like a new start.
+        startDetector.markStarted(routeID: route.id)
         lastResult = nil
         ghostDelta = nil
         lastWarned = [:]
@@ -191,67 +317,125 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate {
         refreshPatterns()
         persistActiveDrive()
         startTracking()
-        UIApplication.shared.isIdleTimerDisabled = true
-        if auto {
-            notify(title: "Ghost Lane started", body: "Timing \(route.name). Left the start area.")
-        }
+        startGuardLoop()
+        updateIdleTimer()
     }
 
-    /// Stop timing. Saves the drive unless it was too short.
+    /// Stop timing. The drive is saved only if `DrivePolicy.completion` says it really reached the
+    /// destination and looks like a real run; anything else is thrown away with a message.
     func finishDrive(arrival: Date = Date(), reason: String? = nil) {
         guard let state = active else { return }
         defer {
-            active = nil
-            ghost = nil
-            ghostDelta = nil
-            ghostTotalDuration = nil
-            UserDefaults.standard.removeObject(forKey: Self.stateKey)
-            UIApplication.shared.isIdleTimerDisabled = false
+            endActiveDriveState()
             stopTrackingIfIdle()
         }
 
-        let duration = arrival.timeIntervalSince(state.startedAt)
-        guard duration >= Self.minimumSavedDuration else {
-            statusMessage = "Drive discarded (shorter than a minute)."
-            return
-        }
         guard let container, let route = fetchRoute(id: state.routeID) else {
             statusMessage = "Route no longer exists; drive discarded."
             return
         }
 
+        let duration = arrival.timeIntervalSince(state.startedAt)
+        let points = trackWithLastFix(state, duration: duration)
+
+        let priorStats = route.stats
+        let verdict = policy.completion(duration: duration, points: points, route: route.geometry,
+                                        typicalDuration: typicalDuration(of: route))
+        if case .rejected(let why) = verdict {
+            statusMessage = why.message
+            return
+        }
+
+        // No distance is credited across a pause, and a paused run can never become the ghost.
+        let distance = Breadcrumbs.length(of: points, excluding: state.pauses)
+        let drive = Drive(departure: state.startedAt, arrival: arrival, breadcrumbs: points,
+                          distanceMeters: distance, wasAutoStarted: state.autoStarted, route: route,
+                          ghostEligible: policy.isGhostEligible(pauses: state.pauses))
+        container.mainContext.insert(drive)
+        try? container.mainContext.save()
+
+        let wasBest = drive.ghostEligible && (priorStats == nil || duration < (priorStats?.best ?? .infinity))
+        lastResult = DriveResult(routeName: route.name, duration: duration, wasBest: wasBest,
+                                 previousBest: priorStats?.best, average: priorStats?.average,
+                                 autoStarted: state.autoStarted)
+        if let reason { statusMessage = reason }
+    }
+
+    /// The breadcrumb track plus the latest fix (a parked car sends no further fixes, so the last one may not be in the track yet).
+    private func trackWithLastFix(_ state: ActiveDriveState, duration: TimeInterval) -> [BreadcrumbPoint] {
         var points = state.points
         if let loc = lastLocation, loc.timestamp > state.startedAt {
             let t = max(points.last?.t ?? 0, min(duration, loc.timestamp.timeIntervalSince(state.startedAt)))
             points.append(BreadcrumbPoint(lat: loc.coordinate.latitude, lon: loc.coordinate.longitude,
-                                          t: t, speed: max(0, loc.speed)))
+                                          t: t, speed: BreadcrumbPoint.validSpeed(loc.speed)))
         }
-        let distance = Breadcrumbs.length(of: points)
-
-        let priorStats = route.stats
-        let drive = Drive(departure: state.startedAt, arrival: arrival, breadcrumbs: points,
-                          distanceMeters: distance, wasAutoStarted: state.autoStarted, route: route)
-        container.mainContext.insert(drive)
-        try? container.mainContext.save()
-
-        let wasBest = priorStats == nil || duration < (priorStats?.best ?? .infinity)
-        lastResult = DriveResult(routeName: route.name, duration: duration, wasBest: wasBest,
-                                 previousBest: priorStats?.best, average: priorStats?.average,
-                                 autoStarted: state.autoStarted)
-        let body = wasBest ? "New best: \(TimeUtils.durationString(duration))!" : "Took \(TimeUtils.durationString(duration))."
-        notify(title: "Drive saved", body: "\(route.name). \(body)")
-        if let reason { statusMessage = reason }
+        return points
     }
 
-    func cancelDrive() {
+    /// Median duration of the route's clean runs (paused runs are excluded, like everywhere else).
+    private func typicalDuration(of route: SavedRoute) -> TimeInterval? {
+        DrivePolicy.typicalDuration(of: route.records.map { $0.duration })
+    }
+
+    /// Throw the drive away without saving. Frees auto start for the next commute.
+    func cancelDrive(reason: DriveCancelReason? = nil) {
         guard active != nil else { return }
+        endActiveDriveState()
+        if let reason { statusMessage = reason.message }
+        stopTrackingIfIdle()
+    }
+
+    /// Clears everything about the drive in progress (shared by save and cancel).
+    private func endActiveDriveState() {
+        guardTask?.cancel()
+        guardTask = nil
+        backgroundedAt = nil
         active = nil
         ghost = nil
         ghostDelta = nil
         ghostTotalDuration = nil
         UserDefaults.standard.removeObject(forKey: Self.stateKey)
-        UIApplication.shared.isIdleTimerDisabled = false
-        stopTrackingIfIdle()
+        updateIdleTimer()
+    }
+
+    // MARK: Running guard (cancels false starts and runaway drives while the app is open)
+
+    private func startGuardLoop() {
+        guardTask?.cancel()
+        guardTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: Self.guardInterval)
+                if Task.isCancelled { return }
+                self?.runGuard()
+            }
+        }
+    }
+
+    /// Asks `DrivePolicy` whether the drive in progress is finished, should be cancelled, or should carry on.
+    private func runGuard() {
+        guard let state = active, let route = fetchRoute(id: state.routeID) else { return }
+        let now = Date()
+        let typical = typicalDuration(of: route)
+        let here = lastLocation.map { GeoPoint($0.coordinate) }
+        // A parked car sends no new fixes, so the arrival fix may be the last one we ever get: finish here too.
+        let fixTime = lastFixDate ?? now
+        if policy.hasArrived(elapsed: max(0, fixTime.timeIntervalSince(state.startedAt)), points: state.points,
+                             current: here, route: route.geometry, typicalDuration: typical) {
+            finishDrive(arrival: fixTime)
+            return
+        }
+        let verdict = policy.runningVerdict(
+            elapsed: now.timeIntervalSince(state.startedAt),
+            autoStarted: state.autoStarted,
+            route: route.geometry,
+            points: state.points,
+            current: here,
+            typicalDuration: typical)
+        switch verdict {
+        case .keep: break
+        case .cancel(let why): cancelDrive(reason: why)
+        case .finishAtDestination: finishDrive(arrival: fixTime)   // overdue but at the destination: save, do not delete
+        }
     }
 
     func dismissResult() { lastResult = nil }
@@ -259,7 +443,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate {
     private func prepareGhost(for route: SavedRoute) {
         ghost = nil
         ghostTotalDuration = nil
-        guard let best = route.drives.min(by: { $0.duration < $1.duration }) else { return }
+        guard let best = route.ghostDrive else { return }
         let points = best.breadcrumbs
         guard points.count > 2 else { return }
         ghost = GhostComparer(points: points)
@@ -269,7 +453,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate {
     // MARK: Persistence of the drive in progress
 
     private func persistActiveDrive() {
-        guard let state = active, let data = try? JSONEncoder().encode(state) else { return }
+        guard var state = active else { return }
+        state.lastFixAt = lastFixDate
+        guard let data = try? JSONEncoder().encode(state) else { return }
         UserDefaults.standard.set(data, forKey: Self.stateKey)
         pointsSincePersist = 0
     }
@@ -278,30 +464,87 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate {
         guard active == nil,
               let data = UserDefaults.standard.data(forKey: Self.stateKey),
               let state = try? JSONDecoder().decode(ActiveDriveState.self, from: data) else { return }
-        if Date().timeIntervalSince(state.startedAt) > Self.staleDriveAge || fetchRoute(id: state.routeID) == nil {
+        // The app cannot track in the background, so a snapshot whose last GPS fix is old means the run
+        // has a hole in it (the app was closed or suspended). Do not resume it.
+        let silence = Date().timeIntervalSince(state.lastFixAt ?? state.startedAt)
+        if fetchRoute(id: state.routeID) == nil {
             UserDefaults.standard.removeObject(forKey: Self.stateKey)
             return
         }
+        if policy.trackingGapExceeded(silence) {
+            UserDefaults.standard.removeObject(forKey: Self.stateKey)
+            statusMessage = DriveCancelReason.trackingGap.message
+            return
+        }
+        // (A shorter absence is handled by `applyReturn` below.)
         active = state
         if let route = fetchRoute(id: state.routeID) { prepareGhost(for: route) }
-        UIApplication.shared.isIdleTimerDisabled = true
+        // The app was closed since the last fix: treat it like coming back from being away (pause, or end if too long).
+        applyReturn(from: state.lastFixAt ?? state.startedAt)
+        updateIdleTimer()
     }
 
     // MARK: Police reports
 
-    /// Log a sighting at the current location. Returns false if there is no location yet.
+    /// Log a sighting at the current location (`ReportPolicy`: debounce, and a usable GPS fix).
+    /// A fix up to 15 s old is used, or up to 2 minutes old if the phone is standing still (no new fixes arrive
+    /// while parked). Otherwise one fresh fix is requested and the report is logged when it arrives (`.pending`),
+    /// or refused with a message after 4 seconds. The report stays on this phone.
     @discardableResult
-    func reportPolice() -> Bool {
-        guard let container, let loc = lastLocation ?? manager.location else {
-            statusMessage = "No GPS fix yet."
-            return false
+    func reportPolice(allowFreshFix: Bool = true) -> ReportOutcome {
+        guard let container else { return .refused }
+        let now = Date()
+        let fixLocation = lastLocation ?? manager.location
+        let previous: (point: GeoPoint, time: Date)? = {
+            guard let p = lastReportPoint, let t = lastReportAt else { return nil }
+            return (point: p, time: t)
+        }()
+        let decision = reportPolicy.decide(
+            now: now,
+            fix: fixLocation.map { (point: GeoPoint($0.coordinate), time: $0.timestamp) },
+            speed: fixLocation.flatMap { BreadcrumbPoint.validSpeed($0.speed) },
+            lastReport: previous)
+        if decision.needsFreshFix, allowFreshFix, isAuthorized {
+            requestFreshFixForReport()
+            return .pending
         }
-        let sighting = PoliceSighting(location: GeoPoint(loc.coordinate), timestamp: Date())
+        if let text = decision.message {
+            statusMessage = text
+            return .refused
+        }
+        guard let loc = fixLocation else { return .refused }
+        let sighting = PoliceSighting(location: GeoPoint(loc.coordinate), timestamp: now)
         container.mainContext.insert(sighting)
         try? container.mainContext.save()
         lastReportAt = sighting.timestamp
+        lastReportPoint = GeoPoint(loc.coordinate)
+        statusMessage = nil
         refreshPatterns()
-        return true
+        return .logged
+    }
+
+    /// One-shot fresh fix for a report tap, with a short timeout.
+    private func requestFreshFixForReport() {
+        guard !pendingReport else { return }
+        pendingReport = true
+        statusMessage = "Getting a fresh GPS fix..."
+        manager.requestLocation()
+        pendingReportTask?.cancel()
+        pendingReportTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            if Task.isCancelled { return }
+            self?.finishPendingReport()
+        }
+    }
+
+    /// The fresh fix arrived (or the wait timed out): decide the report with whatever fix we have now.
+    private func finishPendingReport() {
+        guard pendingReport else { return }
+        pendingReport = false
+        pendingReportTask?.cancel()
+        pendingReportTask = nil
+        statusMessage = nil
+        reportPolice(allowFreshFix: false)
     }
 
     func refreshPatterns() {
@@ -319,13 +562,26 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate {
         let now = Date()
         let matches = analyzer.warnings(for: cachedPatterns, near: GeoPoint(loc.coordinate), at: now)
         warnings = matches
+        var spoke = false
         for m in matches where m.distanceMeters < 2000 {
             let key = m.pattern.id
             if let last = lastWarned[key], now.timeIntervalSince(last) < 20 * 60 { continue }
             lastWarned[key] = now
-            let text = analyzer.summary(for: m.pattern)
-            notify(title: "Police reported ahead? (\(Int(m.distanceMeters / 100) * 100) m)", body: text)
+            // The app is always open on screen now, so a notification would never show. Say it out loud instead.
+            if !spoke {
+                speak(WarningCue.spokenText)
+                spoke = true
+            }
         }
+    }
+
+    /// Short spoken cue while the app is open. Uses the playback audio category so it is heard with the
+    /// silent switch on, and lowers other audio (music, navigation) while it speaks.
+    private func speak(_ text: String) {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .voicePrompt, options: [.duckOthers])
+        try? session.setActive(true)
+        speech.speak(AVSpeechUtterance(string: text))
     }
 
     // MARK: Location handling
@@ -333,19 +589,39 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate {
     private func handle(locations: [CLLocation]) {
         let good = locations.filter { $0.horizontalAccuracy >= 0 && $0.horizontalAccuracy <= 100 }
         guard let latest = good.last else { return }
+        if let previous = lastLocation {
+            if previous.distance(from: latest) >= 20 { lastMovementAt = Date() }
+        } else {
+            lastMovementAt = Date()
+        }
         lastLocation = latest
+        lastFixDate = latest.timestamp
+        if pendingReport { finishPendingReport() }
+        if locationIssue != nil { locationIssue = nil }
+
+        // Backup for the start geofence while the app is open: leaving a route's start circle starts a drive.
+        // The detector is fed on EVERY fix, also during a drive (the result is ignored then), so it always knows the
+        // car has left the start circle and cannot fire "just left" at the destination once the drive ends.
+        if isForeground {
+            let here = GeoPoint(latest.coordinate)
+            var startedRoute: UUID?
+            for r in armedRoutes {
+                if startDetector.update(routeID: r.id, route: r.geometry, position: here), startedRoute == nil {
+                    startedRoute = r.id
+                }
+            }
+            if active == nil, let id = startedRoute, let route = fetchRoute(id: id) {
+                startDrive(route: route, auto: true)
+            }
+        }
+        updateIdleTimer()
 
         if var state = active {
             for loc in good {
-                let t = max(0, loc.timestamp.timeIntervalSince(state.startedAt))
-                let geo = GeoPoint(loc.coordinate)
-                if let last = state.points.last {
-                    let moved = last.geo.distance(to: geo)
-                    guard moved >= 20 else { continue }
-                    state.distanceMeters += moved
+                if state.appendFix(latitude: loc.coordinate.latitude, longitude: loc.coordinate.longitude,
+                                   rawSpeed: loc.speed, at: loc.timestamp) {
+                    pointsSincePersist += 1
                 }
-                state.points.append(BreadcrumbPoint(lat: geo.latitude, lon: geo.longitude, t: t, speed: max(0, loc.speed)))
-                pointsSincePersist += 1
             }
             active = state
 
@@ -355,14 +631,17 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate {
 
             if pointsSincePersist >= 15 { persistActiveDrive() }
 
-            // GPS-based arrival check (the geofence event is a slower fallback).
-            if let route = fetchRoute(id: state.routeID), elapsed > 180 {
-                let radius = max(route.geofenceRadius, 100)
-                if route.end.distance(to: here) <= radius {
-                    finishDrive(arrival: latest.timestamp)
-                    return
-                }
+            // GPS-based arrival check (the geofence event is a slower fallback). No fixed minimum time:
+            // `DrivePolicy.hasArrived` finishes as soon as saving the drive would pass the validity rules.
+            if let route = fetchRoute(id: state.routeID),
+               policy.hasArrived(elapsed: elapsed, points: state.points, current: here,
+                                 route: route.geometry, typicalDuration: typicalDuration(of: route)) {
+                finishDrive(arrival: latest.timestamp)
+                return
             }
+
+            // Cancel false starts and runaway drives (also re-checked every 30 s by the guard loop).
+            runGuard()
         }
         updateWarnings()
     }
@@ -379,29 +658,33 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate {
               let state = active,
               let id = UUID(uuidString: String(regionID.dropFirst(Self.endPrefix.count))),
               id == state.routeID,
-              Date().timeIntervalSince(state.startedAt) > 180 else { return }
-        finishDrive(arrival: Date())
+              let route = fetchRoute(id: id) else { return }
+        // Finish only if saving would pass the validity rules (an early pass-by of a long route does not finish it).
+        let now = Date()
+        let duration = now.timeIntervalSince(state.startedAt)
+        let points = trackWithLastFix(state, duration: duration)
+        if policy.completion(duration: duration, points: points, route: route.geometry,
+                             typicalDuration: typicalDuration(of: route)) == .complete {
+            finishDrive(arrival: now)
+        }
     }
 
     private func handleAuthorizationChange() {
         authorization = manager.authorizationStatus
         if isAuthorized {
-            syncGeofences()
+            rebuildGeofences(resetDetector: true)
             if isForeground || active != nil { startTracking() }
+        } else {
+            geofenceIssue = nil
         }
     }
 
-    // MARK: Notifications
+    private func handleLocationError(code: Int) {
+        if let text = LocationAccessPolicy.message(forLocationErrorCode: code) { locationIssue = text }
+    }
 
-    private func notify(title: String, body: String) {
-        // Skip while the app is visible; the UI already shows it.
-        if UIApplication.shared.applicationState == .active { return }
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = body
-        content.sound = .default
-        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request)
+    private func handleMonitoringFailure(code: Int, regionID: String?) {
+        geofenceIssue = LocationAccessPolicy.message(forMonitoringFailureCode: code, regionID: regionID)
     }
 
     // MARK: CLLocationManagerDelegate (called on the main thread; hop onto the main actor)
@@ -426,6 +709,13 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate {
         }
     }
 
+    /// Spoken warning finished: give the audio back to music or navigation.
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        Task { @MainActor in
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+    }
+
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         Task { @MainActor in
             self.handleAuthorizationChange()
@@ -433,6 +723,19 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate {
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        // Transient location errors (e.g. no fix in a tunnel) are expected; keep going.
+        // "No fix yet" style errors are filtered out by the policy; real ones (for example denied) are shown.
+        let code = (error as? CLError)?.code.rawValue ?? -1
+        Task { @MainActor in
+            self.handleLocationError(code: code)
+        }
+    }
+
+    /// A start or end geofence could not be registered (for example the 20-region limit).
+    nonisolated func locationManager(_ manager: CLLocationManager, monitoringDidFailFor region: CLRegion?, withError error: Error) {
+        let code = (error as? CLError)?.code.rawValue ?? -1
+        let id = region?.identifier
+        Task { @MainActor in
+            self.handleMonitoringFailure(code: code, regionID: id)
+        }
     }
 }

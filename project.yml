@@ -33,12 +33,9 @@ targets:
         CFBundleDisplayName: Ghost Lane
         ITSAppUsesNonExemptEncryption: false
         LSRequiresIPhoneOS: true
-        NSLocationWhenInUseUsageDescription: Ghost Lane uses your location to time your drive, show it on the map, and log police reports where you are.
-        NSLocationAlwaysAndWhenInUseUsageDescription: Ghost Lane uses your location in the background to notice when you leave your start point and arrive at your destination, record your route, and warn you about spots where you have reported police before.
+        NSLocationWhenInUseUsageDescription: Ghost Lane uses your location only while the app is open, to time your drives, draw them on the map, and place the police reports you log.
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
-        UIBackgroundModes:
-          - location
         UILaunchScreen:
           UIColorName: LaunchBackground
         UIRequiredDeviceCapabilities:

@@ -1,0 +1,62 @@
+import Foundation
+
+/// Rules for the one-tap police report: use only a fresh GPS fix, and ignore double taps.
+/// Reports never leave the phone; this only decides whether a tap is logged.
+struct ReportPolicy {
+    /// A GPS fix older than this is not used for a report (seconds).
+    var maxFixAgeSeconds: Double = 15
+    /// A phone that is not moving gets no new fixes (the location manager only reports every 10 m), so an older fix is fine
+    /// if the last speed was about zero and it is not older than this many seconds.
+    var stationaryMaxFixAgeSeconds: Double = 120
+    /// "About zero" speed, in m/s.
+    var stationarySpeedMax: Double = 1
+    /// A second tap within this many seconds at about the same spot is ignored.
+    var debounceSeconds: Double = 10
+    /// "About the same spot" in meters.
+    var sameSpotMeters: Double = 150
+
+    init() {}
+
+    enum Decision: Equatable {
+        case accept
+        case noFix
+        case staleFix
+        case duplicate
+
+        /// True when asking the GPS for one fresh fix could turn this refusal into an accept.
+        var needsFreshFix: Bool { self == .noFix || self == .staleFix }
+
+        var message: String? {
+            switch self {
+            case .accept: return nil
+            case .noFix: return "No GPS fix yet. Try again in a moment."
+            case .staleFix: return "GPS fix is out of date. Try again in a moment."
+            case .duplicate: return "Already logged a moment ago."
+            }
+        }
+    }
+
+    func decide(now: Date,
+                fix: (point: GeoPoint, time: Date)?,
+                speed: Double? = nil,
+                lastReport: (point: GeoPoint, time: Date)?) -> Decision {
+        guard let fix else { return .noFix }
+        let age = now.timeIntervalSince(fix.time)
+        if age > maxFixAgeSeconds {
+            // Old fix: still usable only if the phone was standing still when it was taken.
+            let stationary = (speed ?? .infinity) <= stationarySpeedMax
+            if !(stationary && age <= stationaryMaxFixAgeSeconds) { return .staleFix }
+        }
+        if let last = lastReport,
+           now.timeIntervalSince(last.time) < debounceSeconds,
+           last.point.distance(to: fix.point) <= sameSpotMeters {
+            return .duplicate
+        }
+        return .accept
+    }
+}
+
+/// What is said out loud when a saved police spot is near and the app is open. Short on purpose: the driver must not look at the phone.
+enum WarningCue {
+    static let spokenText = "Heads up. Police reported near here before."
+}

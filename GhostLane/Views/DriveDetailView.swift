@@ -64,6 +64,11 @@ struct DriveDetailView: View {
                 Text(drive.wasAutoStarted ? "Started automatically by the start geofence." : "Started manually.")
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
+                if !drive.ghostEligible {
+                    Text("Ghost Lane was away during this run, so it can't be your ghost or best run.")
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                }
             }
             .padding(16)
         }
@@ -73,7 +78,7 @@ struct DriveDetailView: View {
         .task {
             points = drive.breadcrumbs
             if let route = drive.route,
-               let best = route.drives.min(by: { $0.duration < $1.duration }),
+               let best = route.ghostDrive,
                best.id != drive.id {
                 ghostPoints = best.breadcrumbs
             }

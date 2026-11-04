@@ -56,7 +56,7 @@ struct HistoryView: View {
                     }
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
-                    Text("\(stats.count) drive\(stats.count == 1 ? "" : "s") logged")
+                    Text("\(stats.count) drive\(stats.count == 1 ? "" : "s") counted" + (stats.excludedCount > 0 ? " (\(stats.excludedCount) paused run\(stats.excludedCount == 1 ? "" : "s") not counted)" : ""))
                         .font(.footnote)
                         .foregroundStyle(Theme.textSecondary)
                         .listRowBackground(Color.clear)
@@ -70,7 +70,7 @@ struct HistoryView: View {
                     .pickerStyle(.segmented)
                     .listRowBackground(Color.clear)
 
-                    DurationChart(drives: drives, mode: chartMode, bestID: stats.bestID)
+                    DurationChart(drives: drives.filter { $0.ghostEligible }, mode: chartMode, bestID: stats.bestID)
                         .frame(height: 240)
                         .listRowBackground(Color.clear)
                 }

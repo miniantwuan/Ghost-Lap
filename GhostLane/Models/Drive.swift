@@ -17,13 +17,16 @@ final class Drive {
     @Attribute(.externalStorage)
     var breadcrumbData: Data = Data()
     var route: SavedRoute?
+    /// False for a run that was paused (app away). It still counts as a drive but can never be the best run or the ghost.
+    var ghostEligible: Bool = true
 
     init(departure: Date,
          arrival: Date,
          breadcrumbs: [BreadcrumbPoint],
          distanceMeters: Double,
          wasAutoStarted: Bool,
-         route: SavedRoute?) {
+         route: SavedRoute?,
+         ghostEligible: Bool = true) {
         self.id = UUID()
         self.departure = departure
         self.arrival = arrival
@@ -33,10 +36,11 @@ final class Drive {
         self.wasAutoStarted = wasAutoStarted
         self.breadcrumbData = Breadcrumbs.encode(breadcrumbs)
         self.route = route
+        self.ghostEligible = ghostEligible
     }
 
     var record: DriveRecord {
-        DriveRecord(id: id, departure: departure, duration: duration)
+        DriveRecord(id: id, departure: departure, duration: duration, ghostEligible: ghostEligible)
     }
 
     var breadcrumbs: [BreadcrumbPoint] {

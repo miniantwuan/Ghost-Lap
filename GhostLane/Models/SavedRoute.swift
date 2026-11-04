@@ -51,6 +51,18 @@ final class SavedRoute {
         set { endLatitude = newValue.latitude; endLongitude = newValue.longitude }
     }
 
-    var records: [DriveRecord] { drives.map { $0.record } }
-    var stats: RouteStats? { RouteStats(drives: records) }
+    /// Start, end and (clamped) circle radius for the drive rules in `Logic/DrivePolicy.swift`.
+    var geometry: RouteGeometry {
+        RouteGeometry(start: start, end: end, radius: max(geofenceRadius, 100))
+    }
+
+    /// The run to race against: the quickest run that was never paused.
+    var ghostDrive: Drive? {
+        drives.filter { $0.ghostEligible }.min(by: { $0.duration < $1.duration })
+    }
+
+    /// Clean runs only (paused runs are excluded via the shared `DriveRecord.countable` filter): used for predictions,
+    /// typical time, average, best, worst and the ghost, so they all agree.
+    var records: [DriveRecord] { DriveRecord.countable(drives.map { $0.record }) }
+    var stats: RouteStats? { RouteStats(drives: drives.map { $0.record }) }
 }

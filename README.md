@@ -30,10 +30,9 @@ before, on the days and times you reported them.
    predicted arrival by departure minute. During a drive it also shows how far ahead/behind your ghost you are.
 4. **Police sighting reports** – a one-tap button logs location + time. Reports are clustered within ~300 m;
    patterns such as "Reported near here on 3 of the last 4 Tuesdays, usually 7:00 AM – 8:00 AM" are detected per
-   weekday, shown on a map, and trigger an on-screen warning (and a local notification if the app is in the
-   background) when you approach a matching spot on a matching day/time. The Police tab says clearly that this is
+   weekday, shown on a map, and trigger an on-screen warning and a short spoken cue (the app is always open on screen) when you approach a matching spot on a matching day/time. The Police tab says clearly that this is
    based only on your own reports.
-5. **UI** – dark ghost theme, `Info.plist` location strings, background location mode.
+5. **UI** – dark ghost theme, `Info.plist` location string. Location is **While Using only**: Ghost Lane tracks only while it is open on screen.
 
 Tuning knobs live in `PredictionConfig` (`Logic/PredictionEngine.swift`) and `SightingAnalyzer`
 (`Logic/SightingAnalyzer.swift`).
@@ -51,8 +50,8 @@ Tuning knobs live in `PredictionConfig` (`Logic/PredictionEngine.swift`) and `Si
 5. Plug in your iPhone, pick it as the run destination, press **Run** (Cmd+R). On the phone, trust the developer
    profile under *Settings > General > VPN & Device Management* if asked, and turn on Developer Mode
    (*Settings > Privacy & Security*) the first time.
-6. When iOS asks for location, choose **While Using**, then later **Always Allow** (the app asks a second
-   time). "Always" is required for drives to start/stop automatically with the app closed.
+6. When iOS asks for location, choose **While Using the App**. Ghost Lane asks for nothing beyond that and has no
+   background tracking: keep it open on screen while you drive (it keeps the screen awake for you).
 7. Run tests with Cmd+U.
 
 If you ever prefer to regenerate the project from the folders on disk instead of using the checked-in
@@ -110,7 +109,7 @@ A simulator build cannot run on a phone. For a real iPhone without a Mac you nee
    (checked 28 Oct 2026). Enroll at developer.apple.com/programs/enroll.
 2. **Register the bundle ID.** Pick your own, e.g. `com.yourname.ghostlane`, and register it as an explicit App ID at
    developer.apple.com > Certificates, Identifiers & Profiles > Identifiers. No special capabilities are needed
-   (background location is only an `Info.plist` setting).
+   (no capabilities, no background modes).
 3. **Create the app record** in App Store Connect (My Apps > + > New App) using that bundle ID. Codemagic needs
    it to exist before it can upload. Then copy the app's numeric **Apple ID** (App Information).
 4. **Create an App Store Connect API key**: App Store Connect > Users and Access > Integrations > App Store
@@ -122,7 +121,11 @@ A simulator build cannot run on a phone. For a real iPhone without a Mac you nee
    identities > iOS certificates > *Generate certificate*, type **Apple Distribution**, choose your API key, then
    **download it and upload it again** (Codemagic shows the password once). Alternatively let Codemagic fetch
    an existing one. Apple allows at most 3 Distribution certificates per team.
-   Provisioning profiles for the bundle ID are fetched/created automatically from the `ios_signing` block.
+   Note: the `ios_signing` block only picks up certificates and profiles that are already stored in Codemagic.
+   Also fetch the **App Store** provisioning profile for your bundle ID there (Code signing identities > iOS
+   provisioning profiles > *Fetch profiles*, give it a reference name), or add an
+   `app-store-connect fetch-signing-files "$BUNDLE_ID" --type IOS_APP_STORE --create` step to the `testflight`
+   workflow. See `docs/build-readiness.md`.
 7. **Edit three placeholders in `codemagic.yaml`** (all marked `PLACEHOLDER`), commit and push:
    * `integrations.app_store_connect:` the key name from step 5
    * `ios_signing.bundle_identifier:` your bundle id (and set the same value as
@@ -135,7 +138,7 @@ A simulator build cannot run on a phone. For a real iPhone without a Mac you nee
    group and yourself), and open the build in TestFlight > Install. Internal testers need no beta review. (Set
    `submit_to_testflight: true` in `codemagic.yaml` only if you want external testers/public links, which need
    Apple's beta review.)
-10. Launch it, allow location "While Using", then "Always".
+10. Launch it and allow location "While Using the App".
 
 **Changing the bundle ID in the project**: the project ships with the placeholder `com.example.ghostlane`.
 Either edit `BUNDLE_ID` at the top of `tools/generate_xcodeproj.py` and run it, or do a find-and-replace of
@@ -157,7 +160,7 @@ GhostLane/
 ├── tools/generate_xcodeproj.py     Regenerates project.pbxproj from the files on disk (stdlib only)
 ├── GhostLane/                      App target
 │   ├── GhostLaneApp.swift          @main; creates the SwiftData container and the DriveCoordinator at launch
-│   ├── Info.plist                  Location usage strings, UIBackgroundModes = location, dark style
+│   ├── Info.plist                  Location usage string (When In Use only), dark style
 │   ├── Assets.xcassets/            App icon, accent color, launch background
 │   ├── Logic/                      Pure Swift (Foundation only), unit tested
 │   │   ├── GeoMath.swift           GeoPoint, haversine distance, BreadcrumbPoint + (de)serialization
@@ -194,15 +197,18 @@ GhostLane/
 ## How auto-detection works (and its limits)
 
 * For every route with *auto-detect* on, the app registers two circular geofences: **exit** from the start
-  circle starts a drive, **entry** to the destination circle ends it. iOS wakes the app in the background for
-  these. This needs **Always** location permission.
-* While a drive is running the app records GPS (best accuracy, background location mode) and ends the drive as
-  soon as a fix is inside the destination circle (the geofence event is the fallback). A drive in progress is
-  saved to `UserDefaults` every few points so it survives the app being killed.
-* The auto-detected departure time is when iOS reports leaving the start circle, a little after you actually leave.
-  Use a small radius (100 to 250 m) for the most consistent times; manual Start gives exact times.
-* Drives shorter than a minute are discarded. Use "Create return trip" (long-press a route) for the evening
-  commute so it gets its own ghost and predictions.
+  circle starts a drive, **entry** to the destination circle ends it. They are delivered only while the app is
+  open. As a backup, the app also watches GPS and starts a drive when you leave the start circle.
+* While a drive is running the app records GPS (best accuracy, screen kept awake) and ends the drive as
+  soon as a fix is inside the destination circle (the geofence event is the fallback).
+* **Only while the app is open.** If you lock the phone or switch apps, timing stops. Back within 15 seconds:
+  nothing happens. Away up to 5 minutes: the drive carries on but is marked as paused and can never be the ghost
+  or best run. Away longer (or the app closed): the drive is ended and not saved.
+* A drive is saved only if it reached the destination, covered most of the route and took a believable time.
+  A false start (back at the start, never got far, or far longer than normal) is cancelled and not saved.
+* The auto-detected departure time is when the app sees you leave the start circle, a little after you actually
+  leave. Use a small radius (100 to 250 m) for the most consistent times; manual Start gives exact times.
+* Use "Create return trip" (long-press a route) for the evening commute so it gets its own ghost and predictions.
 
 ## Police reports: scope and caution
 
@@ -219,4 +225,10 @@ sighting clustering, weekday/time patterns and warning matching. In Xcode press 
 ./ci/simulator_build_and_test.sh
 ```
 
-The `Logic/` folder only imports Foundation, so those tests also run under plain `swift test` on Linux.
+The `Logic/` folder only imports Foundation, so those tests also run on Linux or any Swift toolchain:
+
+```bash
+cd ci/logic-tests && swift test
+```
+
+(`ci/logic-tests/Package.swift` reuses `GhostLane/Logic` and `GhostLaneTests` through symlinks; nothing is copied.)

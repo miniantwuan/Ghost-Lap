@@ -65,7 +65,7 @@ struct PredictionEngine {
     init(drives: [DriveRecord], calendar: Calendar = .current, config: PredictionConfig = PredictionConfig()) {
         self.config = config
         self.calendar = calendar
-        self.samples = drives.filter { $0.duration > 0 }.map { d in
+        self.samples = DriveRecord.countable(drives).filter { $0.duration > 0 }.map { d in
             Sample(
                 minuteOfDay: TimeUtils.minuteOfDay(d.departure, calendar: calendar),
                 weekday: calendar.component(.weekday, from: d.departure),

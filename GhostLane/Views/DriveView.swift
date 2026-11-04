@@ -19,8 +19,15 @@ struct DriveView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     header
+                    Text(LocationAccessPolicy.openAppNote)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     if !coordinator.isAuthorized {
                         permissionCard
+                    }
+                    ForEach(coordinator.issues, id: \.self) { issue in
+                        issueCard(issue)
                     }
                     if routes.isEmpty {
                         EmptyStateView(
@@ -85,13 +92,21 @@ struct DriveView: View {
     private var permissionCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionTitle("Location access")
-            Text("Ghost Lane needs location access to time your drives. Choose \"Always\" so it can detect when you leave and arrive, even with the app closed.")
+            Text(LocationAccessPolicy.permissionMessage(coordinator.authState))
                 .font(.subheadline)
                 .foregroundStyle(Theme.textPrimary)
-            Button("Allow location") { coordinator.requestPermissions() }
+            Button(LocationAccessPolicy.buttonTitle(coordinator.authState)) { coordinator.allowLocationTapped() }
                 .buttonStyle(.borderedProminent)
         }
         .ghostCard(tint: Theme.warning.opacity(0.5))
+    }
+
+    private func issueCard(_ text: String) -> some View {
+        Label(text, systemImage: "exclamationmark.triangle.fill")
+            .font(.footnote)
+            .foregroundStyle(Theme.textPrimary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .ghostCard(tint: Theme.warning.opacity(0.5))
     }
 
     private func idleCard(_ route: SavedRoute) -> some View {
@@ -124,7 +139,7 @@ struct DriveView: View {
             }
             .buttonStyle(.borderedProminent)
             if route.autoDetect {
-                Text("Auto-detect is on: timing starts when you leave \(route.startLabel.isEmpty ? "the start area" : route.startLabel).")
+                Text("Auto-detect is on: timing starts when you leave \(route.startLabel.isEmpty ? "the start area" : route.startLabel), as long as Ghost Lane is open.")
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
             }
@@ -221,15 +236,8 @@ struct DriveView: View {
 
     private var reportButton: some View {
         Button {
-            let ok = coordinator.reportPolice()
-            if ok {
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-                withAnimation { showReportToast = true }
-                Task {
-                    try? await Task.sleep(nanoseconds: 1_800_000_000)
-                    withAnimation { showReportToast = false }
-                }
-            } else {
+            // Logged reports (immediate, or after a fresh GPS fix arrives) show the toast via onChange below.
+            if coordinator.reportPolice() == .refused {
                 UINotificationFeedbackGenerator().notificationOccurred(.error)
             }
         } label: {
@@ -253,5 +261,14 @@ struct DriveView: View {
         .buttonStyle(.plain)
         .disabled(!coordinator.isAuthorized)
         .opacity(coordinator.isAuthorized ? 1 : 0.4)
+        .onChange(of: coordinator.lastReportAt) { _, newValue in
+            guard newValue != nil else { return }
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            withAnimation { showReportToast = true }
+            Task {
+                try? await Task.sleep(nanoseconds: 1_800_000_000)
+                withAnimation { showReportToast = false }
+            }
+        }
     }
 }

@@ -19,10 +19,10 @@ struct RootView: View {
                 .tabItem { Label("Routes", systemImage: "map.fill") }
         }
         .onAppear {
-            coordinator.setForeground(scenePhase == .active)
+            coordinator.setForeground(scenePhase != .background)
         }
         .onChange(of: scenePhase) { _, newPhase in
-            coordinator.setForeground(newPhase == .active)
+            coordinator.setForeground(newPhase != .background)
         }
     }
 }
