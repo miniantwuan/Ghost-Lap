@@ -151,6 +151,11 @@ struct RouteEditorView: View {
             }
             .scrollContentBackground(.hidden)
             .background(Theme.background.ignoresSafeArea())
+            // Routes are locked while a drive is timed (typing while driving): close the editor if a drive starts.
+            .onAppear { if !DriveSafety.canEditRoutes(driveActive: coordinator.active != nil) { dismiss() } }
+            .onChange(of: coordinator.active != nil) { _, driving in
+                if !DriveSafety.canEditRoutes(driveActive: driving) { dismiss() }
+            }
             .navigationTitle(route == nil ? "New route" : "Edit route")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

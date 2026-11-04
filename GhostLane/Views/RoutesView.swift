@@ -10,6 +10,9 @@ struct RoutesView: View {
     @State private var editing: SavedRoute?
     @State private var showingNew = false
 
+    /// No adding, editing, deleting or copying routes while a drive is being timed (typing while driving).
+    private var locked: Bool { !DriveSafety.canEditRoutes(driveActive: coordinator.active != nil) }
+
     var body: some View {
         NavigationStack {
             List {
@@ -32,21 +35,26 @@ struct RoutesView: View {
                         } label: {
                             Label("Delete", systemImage: "trash")
                         }
+                        .disabled(locked)
                         Button {
                             editing = route
                         } label: {
                             Label("Edit", systemImage: "pencil")
                         }
                         .tint(Theme.ghost)
+                        .disabled(locked)
                     }
                     .contextMenu {
                         Button { editing = route } label: { Label("Edit", systemImage: "pencil") }
+                            .disabled(locked)
                         Button { createReturn(of: route) } label: {
                             Label("Create return trip", systemImage: "arrow.uturn.backward")
                         }
+                        .disabled(locked)
                         Button(role: .destructive) { delete(route) } label: {
                             Label("Delete", systemImage: "trash")
                         }
+                        .disabled(locked)
                     }
                 }
             }
@@ -60,6 +68,8 @@ struct RoutesView: View {
                     } label: {
                         Image(systemName: "plus")
                     }
+                    .disabled(locked)
+                    .accessibilityLabel("Add route")
                 }
             }
             .sheet(isPresented: $showingNew) {
@@ -70,6 +80,16 @@ struct RoutesView: View {
                 set: { if !$0 { editing = nil } }
             )) {
                 RouteEditorView(route: editing)
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if locked {
+                    Text(DriveSafety.routesLockedMessage)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Theme.card)
+                }
             }
             .safeAreaInset(edge: .bottom) {
                 Text("Tip: long-press a route to create the return trip, so your evening commute gets its own ghost.")
@@ -112,13 +132,14 @@ struct RoutesView: View {
     }
 
     private func delete(_ route: SavedRoute) {
-        if coordinator.active?.routeID == route.id { coordinator.cancelDrive() }
+        guard !locked else { return }
         modelContext.delete(route)
         try? modelContext.save()
         coordinator.syncGeofences()
     }
 
     private func createReturn(of route: SavedRoute) {
+        guard !locked else { return }
         let reverse = SavedRoute(name: "\(route.name) (return)",
                                  startLabel: route.endLabel,
                                  endLabel: route.startLabel,

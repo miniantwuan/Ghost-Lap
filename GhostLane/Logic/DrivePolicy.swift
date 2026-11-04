@@ -63,6 +63,27 @@ enum DriveRejectReason: Equatable {
     }
 }
 
+extension DriveRejectReason {
+    /// Title of the "Save anyway?" question after a manual Stop.
+    var offerTitle: String {
+        switch self {
+        case .didNotReachDestination: return "You stopped before the destination."
+        case .tooLittleDistance: return "This run covered too little of the route."
+        default: return message
+        }
+    }
+}
+
+/// What a manual Stop does.
+enum StopDecision: Equatable {
+    /// Looks like a real run: save it normally.
+    case save
+    /// Stopped away from the destination (or on a clearly partial run): ask "Save anyway?". A drive saved that way is never the ghost.
+    case offerSaveAnyway(DriveRejectReason)
+    /// Cannot be saved at all (no track, impossible speed, ...): discard with the reason.
+    case discard(DriveRejectReason)
+}
+
 enum DriveCompletion: Equatable {
     /// Reached the destination and looks like a real run. Saved, and eligible to become the ghost.
     case complete
@@ -120,8 +141,9 @@ struct DrivePolicy {
     /// With no history: at least this long, or straight line / `noHistorySpeed`.
     var noHistoryCapSeconds: Double = 5400
     var noHistorySpeed: Double = 5
-    /// An overdue drive that is still moving (a new breadcrumb within this many seconds) is not cancelled for being long...
-    var stallSeconds: Double = 300
+    /// An overdue drive is not cancelled for being long while the car moved within this many seconds (a breadcrumb needs 20 m of movement).
+    /// 30 minutes, so a standstill jam, a rail crossing or a gas stop does not delete a real run...
+    var stallSeconds: Double = 1800
     /// ...until it passes this hard ceiling: max(cap * `hardCapFactor`, `hardCapMinSeconds`).
     var hardCapFactor: Double = 2
     var hardCapMinSeconds: Double = 14400
@@ -265,6 +287,22 @@ struct DrivePolicy {
         guard duration >= minimum else { return .rejected(.tooShort) }
         guard path / max(duration, 1) <= maxPlausibleSpeed else { return .rejected(.impossiblyFast) }
         return .complete
+    }
+
+    // MARK: Manual stop
+
+    /// Only reasons that mean "the run was real but incomplete" may be saved anyway.
+    static func canSaveAnyway(_ reason: DriveRejectReason) -> Bool {
+        reason == .didNotReachDestination || reason == .tooLittleDistance
+    }
+
+    static let saveAnywayNote = "Saved, but not counted: this run did not reach the destination, so it can't be your ghost or change your averages."
+
+    func stopDecision(_ completion: DriveCompletion) -> StopDecision {
+        switch completion {
+        case .complete: return .save
+        case .rejected(let why): return Self.canSaveAnyway(why) ? .offerSaveAnyway(why) : .discard(why)
+        }
     }
 
     // MARK: Arrival

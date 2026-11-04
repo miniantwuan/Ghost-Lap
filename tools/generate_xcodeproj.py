@@ -6,6 +6,25 @@ Only needed if you add/remove Swift files and prefer not to add them in Xcode's 
 """
 import hashlib, os, sys
 
+USAGE = """Usage: python3 tools/generate_xcodeproj.py
+
+Regenerates GhostLane.xcodeproj/project.pbxproj (and the shared scheme) from the Swift files
+under GhostLane/ and GhostLaneTests/. Run it from anywhere; it finds the repository root itself.
+The output is deterministic: running it twice gives identical files.
+
+Options:
+  -h, --help   show this help and exit without writing anything
+
+Any other argument is an error (nothing is written).
+"""
+
+if len(sys.argv) > 1:
+    if sys.argv[1:] in (["-h"], ["--help"]):
+        print(USAGE)
+        sys.exit(0)
+    sys.stderr.write("generate_xcodeproj.py: unknown argument(s): %s\n\n%s\n" % (" ".join(sys.argv[1:]), USAGE))
+    sys.exit(2)
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = "GhostLane"
 TESTS = "GhostLaneTests"

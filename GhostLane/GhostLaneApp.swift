@@ -19,7 +19,7 @@ struct GhostLaneApp: App {
         // the app is open. Ghost Lane has no background tracking.
         let coordinator = DriveCoordinator.shared
         if let container = opened.container {
-            coordinator.configure(container: container)
+            coordinator.configure(container: container, storeIsTemporary: opened.problem != nil)
         }
         _coordinator = State(initialValue: coordinator)
     }
@@ -27,7 +27,7 @@ struct GhostLaneApp: App {
     /// Recovery path, never a crash:
     /// 1. the saved store, through the versioned schema and migration plan;
     /// 2. if that fails, a temporary in-memory store (the files on disk are NOT touched, so a fixed build can still open them)
-    ///    plus a visible warning that this session's data will not be kept;
+    ///    plus a visible warning (routes and history look empty, nothing recorded is kept) and new drives are blocked;
     /// 3. if even that fails, an error screen.
     private static func openStore() -> (container: ModelContainer?, problem: String?) {
         let schema = Schema(GhostLaneSchemaV1.models, version: GhostLaneSchemaV1.versionIdentifier)
@@ -35,7 +35,7 @@ struct GhostLaneApp: App {
             let saved = try ModelContainer(for: schema, migrationPlan: GhostLaneMigrationPlan.self)
             return (saved, nil)
         } catch {
-            let reason = "Ghost Lane could not open its saved data, so this session is temporary: drives and reports you record now will be lost when the app closes. Your saved data was left untouched. Updating the app may fix this."
+            let reason = StoreRecoveryPolicy.bannerText
             do {
                 let memory = try ModelContainer(for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
                 return (memory, reason)

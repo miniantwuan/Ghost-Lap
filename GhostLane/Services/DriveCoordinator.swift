@@ -23,6 +23,15 @@ struct DriveResult: Identifiable {
     let previousBest: TimeInterval?
     let average: TimeInterval?
     let autoStarted: Bool
+    /// Set when the run was saved but cannot count (saved with "Save anyway").
+    var note: String? = nil
+}
+
+/// A manual Stop away from the destination: waiting for the driver to choose "Save anyway", "Discard" or "Keep driving".
+struct StopOffer: Equatable {
+    /// The moment Stop was tapped (the drive's end time if saved).
+    let arrival: Date
+    let reason: DriveRejectReason
 }
 
 /// Owns location updates, geofences, the drive in progress and police-pattern warnings.
@@ -45,6 +54,12 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     private(set) var warnings: [PatternWarning] = []
     private(set) var lastResult: DriveResult?
     private(set) var lastReportAt: Date?
+    /// What the snackbar above the report button shows (working, logged with Undo, or refused).
+    private(set) var reportNotice: ReportNotice?
+    /// Set after a manual Stop that did not reach the destination.
+    private(set) var stopOffer: StopOffer?
+    /// True when the saved data could not be opened and this session uses a temporary store. New drives are blocked.
+    private(set) var storeIsTemporary = false
     var statusMessage: String?
     /// Auto start/stop could not be set up (region limit, monitoring refused). Shown on the Drive tab.
     private(set) var geofenceIssue: String?
@@ -69,6 +84,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     @ObservationIgnored private var armedRoutes: [(id: UUID, geometry: RouteGeometry)] = []
     @ObservationIgnored private var reportPolicy = ReportPolicy()
     @ObservationIgnored private var lastReportPoint: GeoPoint?
+    @ObservationIgnored private var lastReportID: UUID?
     /// A report tap is waiting for a one-shot fresh fix (`requestLocation`).
     @ObservationIgnored private var pendingReport = false
     @ObservationIgnored private var pendingReportTask: Task<Void, Never>?
@@ -114,8 +130,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     }
 
     /// Call once, as early as possible after the model container exists.
-    func configure(container: ModelContainer) {
+    func configure(container: ModelContainer, storeIsTemporary: Bool = false) {
         self.container = container
+        self.storeIsTemporary = storeIsTemporary
         restoreActiveDrive()
         syncGeofences()
         refreshPatterns()
@@ -300,6 +317,10 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
 
     func startDrive(route: SavedRoute, auto: Bool, at date: Date = Date()) {
         guard active == nil else { return }
+        guard StoreRecoveryPolicy.canStartDrive(storeIsTemporary: storeIsTemporary) else {
+            statusMessage = StoreRecoveryPolicy.cannotStartMessage
+            return
+        }
         var state = ActiveDriveState(routeID: route.id, routeName: route.name, startedAt: date,
                                      autoStarted: auto, points: [], distanceMeters: 0)
         if let loc = lastLocation, abs(loc.timestamp.timeIntervalSince(date)) < 30 {
@@ -323,7 +344,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
 
     /// Stop timing. The drive is saved only if `DrivePolicy.completion` says it really reached the
     /// destination and looks like a real run; anything else is thrown away with a message.
-    func finishDrive(arrival: Date = Date(), reason: String? = nil) {
+    /// - Parameter forceSave: the driver chose "Save anyway" after stopping away from the destination. Such a run is saved
+    ///   but is never ghost-eligible (so it counts in no average, best, worst or prediction).
+    func finishDrive(arrival: Date = Date(), reason: String? = nil, forceSave: Bool = false) {
         guard let state = active else { return }
         defer {
             endActiveDriveState()
@@ -341,23 +364,28 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         let priorStats = route.stats
         let verdict = policy.completion(duration: duration, points: points, route: route.geometry,
                                         typicalDuration: typicalDuration(of: route))
+        var savedAnyway = false
         if case .rejected(let why) = verdict {
-            statusMessage = why.message
-            return
+            guard forceSave, DrivePolicy.canSaveAnyway(why) else {
+                statusMessage = why.message
+                return
+            }
+            savedAnyway = true
         }
 
         // No distance is credited across a pause, and a paused run can never become the ghost.
         let distance = Breadcrumbs.length(of: points, excluding: state.pauses)
         let drive = Drive(departure: state.startedAt, arrival: arrival, breadcrumbs: points,
                           distanceMeters: distance, wasAutoStarted: state.autoStarted, route: route,
-                          ghostEligible: policy.isGhostEligible(pauses: state.pauses))
+                          ghostEligible: !savedAnyway && policy.isGhostEligible(pauses: state.pauses))
         container.mainContext.insert(drive)
         try? container.mainContext.save()
 
         let wasBest = drive.ghostEligible && (priorStats == nil || duration < (priorStats?.best ?? .infinity))
         lastResult = DriveResult(routeName: route.name, duration: duration, wasBest: wasBest,
                                  previousBest: priorStats?.best, average: priorStats?.average,
-                                 autoStarted: state.autoStarted)
+                                 autoStarted: state.autoStarted,
+                                 note: savedAnyway ? DrivePolicy.saveAnywayNote : nil)
         if let reason { statusMessage = reason }
     }
 
@@ -377,6 +405,42 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         DrivePolicy.typicalDuration(of: route.records.map { $0.duration })
     }
 
+    /// The Stop button. A drive that looks real is saved; one stopped away from the destination asks first
+    /// (`stopOffer`: Save anyway / Discard / Keep driving); one that cannot be saved is discarded with the reason.
+    func requestStop() {
+        guard let state = active, let route = fetchRoute(id: state.routeID) else {
+            finishDrive()
+            return
+        }
+        let now = Date()
+        let duration = now.timeIntervalSince(state.startedAt)
+        let completion = policy.completion(duration: duration, points: trackWithLastFix(state, duration: duration),
+                                           route: route.geometry, typicalDuration: typicalDuration(of: route))
+        switch policy.stopDecision(completion) {
+        case .save, .discard:
+            finishDrive(arrival: now)
+        case .offerSaveAnyway(let why):
+            stopOffer = StopOffer(arrival: now, reason: why)
+        }
+    }
+
+    /// "Save anyway (not a ghost)".
+    func saveStopOfferAnyway(_ offer: StopOffer) {
+        guard active != nil else { return }
+        stopOffer = nil
+        finishDrive(arrival: offer.arrival, forceSave: true)
+    }
+
+    /// "Keep driving": drop the offer, the drive carries on.
+    func dismissStopOffer() { stopOffer = nil }
+
+    /// True when a fresh fix shows the car moving. Discarding a drive is blocked then (`DriveSafety`).
+    var isMovingNow: Bool {
+        guard let loc = lastLocation else { return false }
+        return DriveSafety.isMoving(speed: BreadcrumbPoint.validSpeed(loc.speed),
+                                    fixAge: Date().timeIntervalSince(loc.timestamp))
+    }
+
     /// Throw the drive away without saving. Frees auto start for the next commute.
     func cancelDrive(reason: DriveCancelReason? = nil) {
         guard active != nil else { return }
@@ -390,6 +454,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         guardTask?.cancel()
         guardTask = nil
         backgroundedAt = nil
+        stopOffer = nil
         active = nil
         ghost = nil
         ghostDelta = nil
@@ -489,7 +554,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     /// Log a sighting at the current location (`ReportPolicy`: debounce, and a usable GPS fix).
     /// A fix up to 15 s old is used, or up to 2 minutes old if the phone is standing still (no new fixes arrive
     /// while parked). Otherwise one fresh fix is requested and the report is logged when it arrives (`.pending`),
-    /// or refused with a message after 4 seconds. The report stays on this phone.
+    /// or refused after 4 seconds. Every result shows in `reportNotice` (logged with Undo, or refused with the reason).
+    /// The report stays on this phone.
     @discardableResult
     func reportPolice(allowFreshFix: Bool = true) -> ReportOutcome {
         guard let container else { return .refused }
@@ -508,8 +574,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             requestFreshFixForReport()
             return .pending
         }
-        if let text = decision.message {
-            statusMessage = text
+        if decision != .accept {
+            reportNotice = ReportNotice(kind: .refused, message: ReportNotice.refusedMessage(decision.message))
             return .refused
         }
         guard let loc = fixLocation else { return .refused }
@@ -518,16 +584,37 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         try? container.mainContext.save()
         lastReportAt = sighting.timestamp
         lastReportPoint = GeoPoint(loc.coordinate)
-        statusMessage = nil
+        lastReportID = sighting.id
+        reportNotice = ReportNotice(kind: .logged, message: ReportNotice.loggedMessage)
         refreshPatterns()
         return .logged
+    }
+
+    /// Undo for the report just logged: deletes it and clears the debounce so the driver can report again right away.
+    func undoLastReport() {
+        guard let container, let id = lastReportID else { return }
+        let descriptor = FetchDescriptor<PoliceSighting>(predicate: #Predicate<PoliceSighting> { $0.id == id })
+        if let sighting = (try? container.mainContext.fetch(descriptor))?.first {
+            container.mainContext.delete(sighting)
+            try? container.mainContext.save()
+        }
+        lastReportID = nil
+        lastReportAt = nil
+        lastReportPoint = nil
+        reportNotice = nil
+        refreshPatterns()
+    }
+
+    /// Hide the snackbar (the view calls this after its timer, only if it still shows the same notice).
+    func clearReportNotice(id: UUID) {
+        if reportNotice?.id == id { reportNotice = nil }
     }
 
     /// One-shot fresh fix for a report tap, with a short timeout.
     private func requestFreshFixForReport() {
         guard !pendingReport else { return }
         pendingReport = true
-        statusMessage = "Getting a fresh GPS fix..."
+        reportNotice = ReportNotice(kind: .working, message: ReportNotice.workingMessage)
         manager.requestLocation()
         pendingReportTask?.cancel()
         pendingReportTask = Task { [weak self] in
@@ -543,8 +630,10 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         pendingReport = false
         pendingReportTask?.cancel()
         pendingReportTask = nil
-        statusMessage = nil
+        reportNotice = nil
         reportPolice(allowFreshFix: false)
+        // Make sure continuous updates carry on after the one-shot request (some setups stop them).
+        if isAuthorized, isForeground || active != nil { startTracking() }
     }
 
     func refreshPatterns() {
