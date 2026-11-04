@@ -24,6 +24,8 @@ targets:
     platform: iOS
     deploymentTarget: "17.0"
     sources:
+      # Everything under GhostLane/ is a source, including GhostLane/PrivacyInfo.xcprivacy, which XcodeGen bundles
+      # as a resource automatically (the privacy manifest must stay in this folder).
       - path: GhostLane
         excludes:
           - Info.plist

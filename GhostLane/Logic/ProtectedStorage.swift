@@ -36,6 +36,26 @@ struct ProtectedStorage {
         var excludedFromBackup = false
         /// Always false off iOS (the simulator and Linux ignore file protection).
         var completeProtection = false
+        /// How many items inside the directory (any depth) a failed protection or exclusion call touched.
+        var failedItems = 0
+
+        /// True when the folder may be used. On a real iPhone BOTH complete protection and the backup exclusion must have
+        /// worked (and none of the files inside failed); otherwise the app falls back to the in-memory store and says so
+        /// (R4-L2). The simulator and Linux have no file protection, and Linux no backup flag, so they only need the folder.
+        var isSecure: Bool {
+            guard directoryExists, failedItems == 0 else { return false }
+            #if os(iOS)
+            #if targetEnvironment(simulator)
+            return excludedFromBackup
+            #else
+            return completeProtection && excludedFromBackup
+            #endif
+            #elseif canImport(Darwin)
+            return excludedFromBackup
+            #else
+            return true
+            #endif
+        }
     }
 
     /// Creates the directory, applies complete protection and the backup exclusion, and re-applies both to the files
@@ -47,19 +67,30 @@ struct ProtectedStorage {
         report.directoryExists = true
         report.completeProtection = Self.applyProtection(to: directory, fileManager: fileManager)
         report.excludedFromBackup = Self.excludeFromBackup(directory)
-        for url in (try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [] {
-            _ = Self.applyProtection(to: url, fileManager: fileManager)
-            _ = Self.excludeFromBackup(url)
-        }
+        report.failedItems = reapply(fileManager: fileManager).failed
         return report
     }
 
-    /// Call after the store has been opened: SQLite creates its files lazily.
-    func reapply(fileManager: FileManager = .default) {
-        for url in (try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [] {
-            _ = Self.applyProtection(to: url, fileManager: fileManager)
-            _ = Self.excludeFromBackup(url)
+    /// Applies protection and the backup exclusion to everything inside the directory, at ANY depth. SwiftData keeps
+    /// large values in `.GhostLane_SUPPORT/_EXTERNAL_DATA/` next to the store, so a flat listing is not enough (R4-L2).
+    /// Call after the store has been opened (SQLite creates its files lazily) and again after saves (throttled by the caller).
+    /// - Returns: items visited and items where a call failed (a failure is reported, not hidden).
+    @discardableResult
+    func reapply(fileManager: FileManager = .default) -> (visited: Int, failed: Int) {
+        var visited = 0, failed = 0
+        let items = fileManager.enumerator(at: directory, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? []
+        for url in items {
+            visited += 1
+            var ok = true
+            #if os(iOS)
+            ok = Self.applyProtection(to: url, fileManager: fileManager) && ok
+            #endif
+            #if canImport(Darwin)
+            ok = Self.excludeFromBackup(url) && ok
+            #endif
+            if !ok { failed += 1 }
         }
+        return (visited, failed)
     }
 
     func isExcludedFromBackup(_ url: URL? = nil) -> Bool {
@@ -92,6 +123,29 @@ struct ProtectedStorage {
     static func removeLegacyDefaults(_ defaults: UserDefaults = .standard) {
         defaults.removeObject(forKey: legacyActiveDriveDefaultsKey)
     }
+
+    // MARK: Old default store (defensive cleanup, R4-M4)
+
+    /// Names of the files and folder SwiftData's DEFAULT configuration creates in Application Support.
+    /// An early build (never installed on a phone) opened the store there before it moved into `GhostLane/`.
+    static let legacyDefaultStoreNames = ["default.store", "default.store-wal", "default.store-shm", ".default_SUPPORT"]
+
+    /// Deletes the old default store files in `base` (Application Support). Call ONLY after the new store opened fine,
+    /// so a failure never costs data that could still be read. Defensive: no released build ever wrote there.
+    /// - Returns: the names that were removed.
+    @discardableResult
+    static func removeLegacyDefaultStore(in base: URL, fileManager: FileManager = .default) -> [String] {
+        var removed: [String] = []
+        for name in legacyDefaultStoreNames {
+            let url = base.appendingPathComponent(name)
+            guard fileManager.fileExists(atPath: url.path) else { continue }
+            if (try? fileManager.removeItem(at: url)) != nil { removed.append(name) }
+        }
+        return removed
+    }
+
+    /// The folder that holds `GhostLane/` (Application Support).
+    var baseDirectory: URL { directory.deletingLastPathComponent() }
 
     // MARK: Platform pieces
 
@@ -129,7 +183,7 @@ enum SearchPrivacy {
     /// Grid step in degrees (0.25 degrees is about 28 km of latitude).
     static let gridDegrees: Double = 0.25
     static let regionMeters: Double = 200_000
-    static let note = "Search sends what you type and a rough area (about 25 km, not your exact position) to Apple Maps."
+    static let note = "Search sends what you type and a rough area (about 25 km, not your exact position) to Apple Maps. The map itself loads its tiles from Apple, which sees the area you are viewing."
 
     /// Rounds a coordinate to the nearest grid line. Never returns the original point unless it is on the grid.
     static func coarsened(_ point: GeoPoint, step: Double = gridDegrees) -> GeoPoint {

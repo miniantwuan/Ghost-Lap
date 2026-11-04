@@ -75,6 +75,13 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     @ObservationIgnored private var lastWarned: [String: Date] = [:]
     @ObservationIgnored private var isForeground = false
     @ObservationIgnored private var pointsSincePersist = 0
+    /// A finish that was asked for while the phone was locked; run as soon as protected data is available (R4-M1).
+    @ObservationIgnored private var pendingFinish: PendingFinish?
+    /// The last GPS fix at the moment the finish was first asked for (a later fix may be somewhere else).
+    @ObservationIgnored private var pendingFinishFix: CLLocation?
+    /// Something that needed the store (geofence rebuild, pattern refresh) was skipped because the phone was locked (R4-L3).
+    @ObservationIgnored private var needsRefreshAfterUnlock = false
+    @ObservationIgnored private var lastProtectionReapply: Date?
     @ObservationIgnored private var analyzer = SightingAnalyzer()
     @ObservationIgnored private var policy = DrivePolicy()
     @ObservationIgnored private var backgroundedAt: Date?
@@ -118,8 +125,11 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         }
     }
 
+    /// Set when re-applying file protection or the backup exclusion failed for some saved-data files (R4-L2).
+    private(set) var protectionIssue: String?
+
     /// Messages for the Drive tab's warning card.
-    var issues: [String] { [geofenceIssue, locationIssue].compactMap { $0 } }
+    var issues: [String] { [geofenceIssue, locationIssue, protectionIssue].compactMap { $0 } }
 
     // MARK: Setup
 
@@ -133,6 +143,38 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
                                                object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.persistActiveDrive() }
         }
+        // SQLite creates its -wal, -shm and external-data files lazily, so protection is re-applied after saves (throttled, R4-L2).
+        _ = NotificationCenter.default.addObserver(forName: ModelContext.didSave, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.reapplyProtectionIfDue() }
+        }
+        // After an unlock: finish a drive that arrived while the phone was locked FIRST, then catch up on what was skipped.
+        _ = NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.protectedDataBecameAvailable() }
+        }
+    }
+
+    private var protectedDataAvailable: Bool { UIApplication.shared.isProtectedDataAvailable }
+
+    /// Runs a finish that had to wait for the unlock (R4-M1). Always called BEFORE `applyReturn`, so the time the app spent
+    /// locked or away after the arrival can never pause or cancel a run that really arrived.
+    private func runPendingFinish() {
+        guard PendingFinish.shouldRun(pending: pendingFinish, protectedDataAvailable: protectedDataAvailable,
+                                      driveActive: active != nil), let pending = pendingFinish else {
+            if active == nil { pendingFinish = nil; pendingFinishFix = nil }
+            return
+        }
+        finishDrive(arrival: pending.arrival, reason: pending.reason, forceSave: pending.forceSave)
+    }
+
+    private func protectedDataBecameAvailable() {
+        runPendingFinish()
+        persistActiveDrive()
+        if needsRefreshAfterUnlock, active == nil {
+            needsRefreshAfterUnlock = false
+            rebuildGeofences(resetDetector: false)
+        }
+        refreshPatterns()
     }
 
     /// Call once, as early as possible after the model container exists.
@@ -140,8 +182,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         self.container = container
         self.storeIsTemporary = storeIsTemporary
         self.storage = storage
-        // GPS points used to be kept in UserDefaults. Delete that copy on every launch.
-        ProtectedStorage.removeLegacyDefaults()
+        // (The old UserDefaults GPS copy is deleted once at launch by `AppStore.init`, whichever store opens.)
         restoreActiveDrive()
         syncGeofences()
         refreshPatterns()
@@ -183,7 +224,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         isForeground = foreground
         if foreground {
             authorization = manager.authorizationStatus
-            if active != nil, let away = backgroundedAt {
+            // First: a drive that already arrived while the phone was locked is finished, not paused or cancelled.
+            runPendingFinish()
+            if active != nil, pendingFinish == nil, let away = backgroundedAt {
                 applyReturn(from: away)
             }
             backgroundedAt = nil
@@ -204,7 +247,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
 
     /// The app is back after being away since `away` (returned to the screen, or relaunched).
     private func applyReturn(from away: Date, now: Date = Date()) {
-        guard var state = active else { return }
+        guard var state = active, pendingFinish == nil else { return }
         let gap = now.timeIntervalSince(away)
         switch policy.pauseVerdict(away: gap) {
         case .ignore:
@@ -276,6 +319,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     }
 
     private func rebuildGeofences(resetDetector: Bool) {
+        // Locked phone: the store cannot be read, and a failed read must not look like "no routes" (it would stop all
+        // monitoring). Do it after the unlock (R4-L3).
+        guard protectedDataAvailable else { needsRefreshAfterUnlock = true; return }
         lastGeofenceSync = Date()
         for region in manager.monitoredRegions {
             if region.identifier.hasPrefix(Self.startPrefix) || region.identifier.hasPrefix(Self.endPrefix) {
@@ -357,9 +403,18 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     ///   but is never ghost-eligible (so it counts in no average, best, worst or prediction).
     func finishDrive(arrival: Date = Date(), reason: String? = nil, forceSave: Bool = false) {
         guard let state = active else { return }
-        // The store is complete-protected: it cannot be written while the phone is locked. Leave the drive running;
-        // the guard (or the return to the screen) finishes it with the last fix time once the phone is unlocked.
-        guard UIApplication.shared.isProtectedDataAvailable else { return }
+        // The store is complete-protected: it cannot be written while the phone is locked. Remember the arrival time and the
+        // last fix and leave the drive open; it is finished from this record when protected data is available again
+        // (before any "away" handling), see `runPendingFinish` (R4-M1).
+        guard protectedDataAvailable else {
+            let new = PendingFinish(arrival: arrival, forceSave: forceSave, reason: reason)
+            if pendingFinish == nil { pendingFinishFix = lastLocation }
+            pendingFinish = PendingFinish.merged(existing: pendingFinish, new: new)
+            return
+        }
+        let arrivalFix = pendingFinish != nil ? pendingFinishFix : lastLocation
+        pendingFinish = nil
+        pendingFinishFix = nil
         defer {
             endActiveDriveState()
             stopTrackingIfIdle()
@@ -371,7 +426,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         }
 
         let duration = arrival.timeIntervalSince(state.startedAt)
-        let points = trackWithLastFix(state, duration: duration)
+        let points = trackWithLastFix(state, duration: duration, fix: arrivalFix)
 
         let priorStats = route.stats
         let verdict = policy.completion(duration: duration, points: points, route: route.geometry,
@@ -387,11 +442,13 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             savedAnyway = true
         }
 
-        // No distance is credited across a pause, and a paused run can never become the ghost.
-        let distance = Breadcrumbs.length(of: points, excluding: state.pauses)
+        // No distance is credited across a pause, and a paused run can never become the ghost. Pauses that began after the
+        // arrival (the app was away while the finish waited for the unlock) are not part of the drive (R4-M1).
+        let pauses = DrivePolicy.pausesBefore(arrivalOffset: duration, state.pauses)
+        let distance = Breadcrumbs.length(of: points, excluding: pauses)
         let drive = Drive(departure: state.startedAt, arrival: arrival, breadcrumbs: points,
                           distanceMeters: distance, wasAutoStarted: state.autoStarted, route: route,
-                          ghostEligible: !savedAnyway && policy.isGhostEligible(pauses: state.pauses),
+                          ghostEligible: !savedAnyway && policy.isGhostEligible(pauses: pauses),
                           savedAnyway: savedAnyway)
         container.mainContext.insert(drive)
         try? container.mainContext.save()
@@ -405,9 +462,10 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     }
 
     /// The breadcrumb track plus the latest fix (a parked car sends no further fixes, so the last one may not be in the track yet).
-    private func trackWithLastFix(_ state: ActiveDriveState, duration: TimeInterval) -> [BreadcrumbPoint] {
-        var points = state.points
-        if let loc = lastLocation, loc.timestamp > state.startedAt {
+    private func trackWithLastFix(_ state: ActiveDriveState, duration: TimeInterval, fix: CLLocation?) -> [BreadcrumbPoint] {
+        // Points recorded after the arrival (fixes that kept coming while the finish waited) are not part of the run.
+        var points = PendingFinish.points(state.points, upTo: duration)
+        if let loc = fix, loc.timestamp > state.startedAt {
             let t = max(points.last?.t ?? 0, min(duration, loc.timestamp.timeIntervalSince(state.startedAt)))
             points.append(BreadcrumbPoint(lat: loc.coordinate.latitude, lon: loc.coordinate.longitude,
                                           t: t, speed: BreadcrumbPoint.validSpeed(loc.speed)))
@@ -429,7 +487,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         }
         let now = Date()
         let duration = now.timeIntervalSince(state.startedAt)
-        let completion = policy.completion(duration: duration, points: trackWithLastFix(state, duration: duration),
+        let completion = policy.completion(duration: duration, points: trackWithLastFix(state, duration: duration, fix: lastLocation),
                                            route: route.geometry, typicalDuration: typicalDuration(of: route))
         let decision = policy.stopDecision(completion)
         switch DriveSafety.stopAction(decision, moving: isMovingNow) {
@@ -461,11 +519,22 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     }
 
     /// Throw the drive away without saving. Frees auto start for the next commute.
-    func cancelDrive(reason: DriveCancelReason? = nil) {
-        guard active != nil else { return }
+    /// - Parameter byUser: the driver chose Discard. That is refused while a fresh fix shows the car moving (the same
+    ///   `DriveSafety` rule as the Drive tab), so the lock holds even if a dialog was already open or the screen is a
+    ///   moment out of date (R4-M2). The app's own cancels (false start, tracking gap, ...) are never refused.
+    /// - Returns: false when the discard was refused.
+    @discardableResult
+    func cancelDrive(reason: DriveCancelReason? = nil, byUser: Bool = false) -> Bool {
+        guard active != nil else { return true }
+        if byUser, isMovingNow {
+            stopOffer = nil
+            reportNotice = ReportNotice(kind: .refused, message: DriveSafety.pullOverToDiscardMessage)
+            return false
+        }
         endActiveDriveState()
         if let reason { statusMessage = reason.message }
         stopTrackingIfIdle()
+        return true
     }
 
     /// Clears everything about the drive in progress (shared by save and cancel).
@@ -474,6 +543,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         guardTask = nil
         backgroundedAt = nil
         stopOffer = nil
+        pendingFinish = nil
+        pendingFinishFix = nil
         active = nil
         ghost = nil
         ghostDelta = nil
@@ -497,6 +568,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
 
     /// Asks `DrivePolicy` whether the drive in progress is finished, should be cancelled, or should carry on.
     private func runGuard() {
+        // A finish is waiting for the unlock: the drive already arrived, so no other verdict applies (R4-M1).
+        if pendingFinish != nil { runPendingFinish(); return }
         guard let state = active, let route = fetchRoute(id: state.routeID) else { return }
         let now = Date()
         let typical = typicalDuration(of: route)
@@ -541,10 +614,27 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     private func persistActiveDrive() {
         guard var state = active else { return }
         state.lastFixAt = lastFixDate
-        pointsSincePersist = 0
-        guard UIApplication.shared.isProtectedDataAvailable, let storage,
+        // Only a write that really happened resets the counter: a skipped one (locked phone) is retried on the next fix
+        // and on the unlock (R4-L3).
+        guard protectedDataAvailable, let storage,
               let data = try? JSONEncoder().encode(state) else { return }
-        try? storage.writeActiveDrive(data)
+        do {
+            try storage.writeActiveDrive(data)
+            pointsSincePersist = 0
+        } catch {
+            // Keep the counter: the next fix tries again.
+        }
+    }
+
+    /// Re-applies file protection and the backup exclusion to everything in the store folder (the SQLite and external-data
+    /// files appear lazily), at most once a minute (R4-L2). A failure is shown on the Drive tab, not hidden.
+    private func reapplyProtectionIfDue(now: Date = Date()) {
+        guard let storage, Throttle.isDue(last: lastProtectionReapply, now: now, interval: 60) else { return }
+        lastProtectionReapply = now
+        let result = storage.reapply()
+        protectionIssue = result.failed > 0
+            ? "Ghost Lane could not protect \(result.failed) of its saved-data files. They may be less private than intended."
+            : nil
     }
 
     private func restoreActiveDrive() {
@@ -600,6 +690,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             // A duplicate tap means the report WAS logged moments ago: leave the "logged + Undo" snackbar alone, silently.
             if ReportNotice.showsRefusal(decision) {
                 reportNotice = ReportNotice(kind: .refused, message: ReportNotice.refusedMessage(decision.message))
+            } else if let quiet = ReportNotice.duplicateNotice(current: reportNotice) {
+                // The Undo snackbar is gone (6 s) but the 10 s duplicate window is still open: say so quietly.
+                reportNotice = quiet
             }
             return .refused
         }
@@ -663,6 +756,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
 
     func refreshPatterns() {
         guard let container else { return }
+        // Locked: keep the patterns we have rather than replacing them with an empty list from a failed read (R4-L3).
+        guard protectedDataAvailable else { needsRefreshAfterUnlock = true; return }
         let sightings = (try? container.mainContext.fetch(FetchDescriptor<PoliceSighting>())) ?? []
         cachedPatterns = analyzer.patterns(for: sightings.map { $0.record }, now: Date())
         updateWarnings()
@@ -776,7 +871,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         // Finish only if saving would pass the validity rules (an early pass-by of a long route does not finish it).
         let now = Date()
         let duration = now.timeIntervalSince(state.startedAt)
-        let points = trackWithLastFix(state, duration: duration)
+        let points = trackWithLastFix(state, duration: duration, fix: lastLocation)
         if policy.completion(duration: duration, points: points, route: route.geometry,
                              typicalDuration: typicalDuration(of: route)) == .complete {
             finishDrive(arrival: now)

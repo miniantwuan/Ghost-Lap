@@ -23,7 +23,7 @@ final class ProtectedStorageTests: XCTestCase {
         let report = try s.prepare()
         XCTAssertTrue(report.directoryExists)
         XCTAssertTrue(FileManager.default.fileExists(atPath: s.directory.path))
-        #if os(iOS)
+        #if os(iOS) && !targetEnvironment(simulator)
         XCTAssertTrue(report.completeProtection)
         #endif
         #if canImport(Darwin)

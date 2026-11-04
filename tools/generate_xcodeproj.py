@@ -41,7 +41,16 @@ def swift_files(folder):
                 out.append(os.path.relpath(os.path.join(dp, f), ROOT))
     return sorted(out)
 
+def resource_files(folder):
+    """Privacy manifests in the app folder root are bundled as resources."""
+    out = []
+    for f in sorted(os.listdir(os.path.join(ROOT, folder))):
+        if f.endswith(".xcprivacy"):
+            out.append(os.path.join(folder, f))
+    return out
+
 app_sources = swift_files(APP)
+app_resources = resource_files(APP)
 test_sources = swift_files(TESTS)
 
 objs = []  # (id, comment, body)
@@ -61,6 +70,7 @@ def file_type(path):
     if path.endswith(".swift"): return "sourcecode.swift"
     if path.endswith(".plist"): return "text.plist.xml"
     if path.endswith(".xcassets"): return "folder.assetcatalog"
+    if path.endswith(".xcprivacy"): return "text.xml"
     return "text"
 
 def q(s):
@@ -78,7 +88,7 @@ def build_tree(paths):
         node[parts[-1]] = None
     return tree
 
-app_paths = app_sources + [APP + "/Info.plist", APP + "/Assets.xcassets"]
+app_paths = app_sources + [APP + "/Info.plist", APP + "/Assets.xcassets"] + app_resources
 tree = build_tree(app_paths + test_sources)
 
 group_ids = {}
@@ -128,7 +138,7 @@ def phase(kind, key, files, comment):
     return pid
 
 app_src_phase = phase("PBXSourcesBuildPhase", "app-src", app_sources, "Sources")
-app_res_phase = phase("PBXResourcesBuildPhase", "app-res", [APP + "/Assets.xcassets"], "Resources")
+app_res_phase = phase("PBXResourcesBuildPhase", "app-res", [APP + "/Assets.xcassets"] + app_resources, "Resources")
 app_fw_phase = phase("PBXFrameworksBuildPhase", "app-fw", [], "Frameworks")
 test_src_phase = phase("PBXSourcesBuildPhase", "test-src", test_sources, "Sources")
 test_res_phase = phase("PBXResourcesBuildPhase", "test-res", [], "Resources")

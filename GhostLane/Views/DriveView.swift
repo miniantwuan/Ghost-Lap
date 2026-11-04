@@ -70,9 +70,20 @@ struct DriveView: View {
             .navigationTitle("Ghost Lane")
             .navigationBarTitleDisplayMode(coordinator.active == nil ? .large : .inline)
             .onReceive(clock) { now = $0 }
-            .onReceive(movingClock) { _ in
-                let value = coordinator.isMovingNow
-                if value != moving { moving = value }
+            // The moving flag is only for a drive in progress: no timer work otherwise (R4-L6), and it is reset when the drive
+            // ends. It starts from the real state when the tab appears, not from false (R4-M2).
+            .onAppear { refreshMoving() }
+            .onReceive(movingClock) { _ in refreshMoving() }
+            .onChange(of: coordinator.active == nil) { _, ended in
+                if ended { refreshMoving() }
+            }
+            // The car started moving: close an open Discard or "Save anyway?" dialog right away. (The coordinator also
+            // refuses the discard itself, in case a tap lands before this runs.)
+            .onChange(of: moving) { _, isMoving in
+                if isMoving {
+                    confirmDiscard = false
+                    coordinator.dismissStopOffer()
+                }
             }
             // The report button never moves: it is pinned above the tab bar, with its snackbar right above it.
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -169,7 +180,7 @@ struct DriveView: View {
                 discardMenu
             }
             .confirmationDialog("Discard this drive?", isPresented: $confirmDiscard, titleVisibility: .visible) {
-                Button("Discard drive", role: .destructive) { coordinator.cancelDrive() }
+                Button("Discard drive", role: .destructive) { coordinator.cancelDrive(byUser: true) }
                 Button("Keep driving", role: .cancel) {}
             } message: {
                 Text("Nothing will be saved.")
@@ -220,13 +231,19 @@ struct DriveView: View {
                 presenting: coordinator.stopOffer
             ) { offer in
                 Button("Save anyway (not a ghost)") { coordinator.saveStopOfferAnyway(offer) }
-                Button("Discard drive", role: .destructive) { coordinator.cancelDrive() }
+                Button("Discard drive", role: .destructive) { coordinator.cancelDrive(byUser: true) }
                 Button("Keep driving", role: .cancel) {}
             } message: { _ in
                 Text("A run saved anyway is kept in History but never counts toward your ghost, best, average or predictions.")
             }
         }
         .ghostCard(tint: Theme.accent.opacity(0.5))
+    }
+
+    /// Updates `moving` from the latest fix, only while a drive is in progress.
+    private func refreshMoving() {
+        let value = coordinator.active != nil && coordinator.isMovingNow
+        if value != moving { moving = value }
     }
 
     /// Discard lives in a small menu away from Stop, needs a confirmation, and is disabled while the car is moving.
@@ -360,6 +377,8 @@ struct DriveView: View {
             case .refused:
                 UINotificationFeedbackGenerator().notificationOccurred(.error)
                 AccessibilityNotification.Announcement(notice.message).post()
+            case .info:
+                break   // "Already logged": quiet, no haptic and no announcement
             }
         }
     }

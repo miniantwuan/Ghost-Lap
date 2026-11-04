@@ -150,12 +150,15 @@ final class DriveSafetyTests: XCTestCase {
         XCTAssertEqual(GhostDeltaStyle.state(-0.5), .ahead)
     }
 
-    func testStopWhileMovingNeverOpensSaveAnywayButSavesAndDiscardsStayInstant() {
+    func testStopWhileMovingOnlyASaveIsInstant() {
         let offer = StopDecision.offerSaveAnyway(.didNotReachDestination)
         XCTAssertEqual(DriveSafety.stopAction(offer, moving: true), .blockedMoving)
         XCTAssertEqual(DriveSafety.stopAction(offer, moving: false), .showOffer)
         XCTAssertEqual(DriveSafety.stopAction(.save, moving: true), .finishNow)
-        XCTAssertEqual(DriveSafety.stopAction(.discard(.noTrack), moving: true), .finishNow)
+        XCTAssertEqual(DriveSafety.stopAction(.discard(.noTrack), moving: true), .blockedMoving)   // R4-L5
+        XCTAssertEqual(DriveSafety.stopAction(.discard(.impossiblyFast), moving: true), .blockedMoving)
+        XCTAssertEqual(DriveSafety.stopAction(.discard(.tooShort), moving: true), .blockedMoving)
+        XCTAssertEqual(DriveSafety.stopAction(.discard(.tooShort), moving: false), .finishNow)
         XCTAssertTrue(DriveSafety.pullOverToStopMessage.hasPrefix("Pull over"))
     }
 

@@ -41,12 +41,19 @@ enum DriveSafety {
 
     /// A Stop that saves the run, or can only discard it, stays instant even while moving. Only the "Save anyway?" question
     /// waits until the car has stopped.
+    /// Only a Stop that SAVES the run stays instant while moving. Every other outcome (the "Save anyway?" question or a
+    /// discard, including "impossibly fast" and "too short") waits until the car has stopped, because a discard throws
+    /// the run away and must never happen from a glance at the screen while driving (R4-L5).
     static func stopAction(_ decision: StopDecision, moving: Bool) -> StopAction {
         switch decision {
-        case .save, .discard: return .finishNow
+        case .save: return .finishNow
+        case .discard: return moving ? .blockedMoving : .finishNow
         case .offerSaveAnyway: return moving ? .blockedMoving : .showOffer
         }
     }
+
+    /// Shown when the driver tries to discard a drive while the car is moving (coordinator and UI share it).
+    static let pullOverToDiscardMessage = "Pull over to discard this drive."
 }
 
 /// Why a saved run is not counted toward the ghost, best, average or predictions.
@@ -124,6 +131,9 @@ enum StoreRecoveryPolicy {
     static let bannerText = "Ghost Lane could not open its saved data. Your routes and history will look empty, and nothing you record now will be kept. Your saved data was left untouched. Updating the app may fix this."
     static let cannotStartMessage = "Drives cannot be started while Ghost Lane is running without its saved data: nothing would be kept."
 
+    /// Shown (with the in-memory store) when the saved-data folder could not be protected or excluded from backups.
+    static let insecureBannerText = "Ghost Lane could not protect its saved data on this phone (file protection or backup exclusion failed), so it is running without it. Your routes and history will look empty, and nothing you record now will be kept. Your saved data was left untouched. Updating the app may fix this."
+
     static func canStartDrive(storeIsTemporary: Bool) -> Bool { !storeIsTemporary }
 }
 
@@ -136,6 +146,9 @@ struct ReportNotice: Equatable, Identifiable {
         case logged
         /// Nothing was logged.
         case refused
+        /// "Already logged": a tap just after the 6 s Undo snackbar went away, still inside the 10 s duplicate window.
+        /// Quiet: no haptic, no VoiceOver announcement, no Undo.
+        case info
     }
 
     let id: UUID
@@ -154,6 +167,7 @@ struct ReportNotice: Equatable, Identifiable {
         case .working: return nil
         case .logged: return 6
         case .refused: return 5
+        case .info: return 2.5
         }
     }
 
@@ -166,6 +180,16 @@ struct ReportNotice: Equatable, Identifiable {
     /// A duplicate tap (the report WAS logged a moment ago) must not replace the "logged + Undo" snackbar or make
     /// any haptic or announcement. Every other refusal is shown.
     static func showsRefusal(_ decision: ReportPolicy.Decision) -> Bool { decision != .duplicate }
+
+    static let alreadyLoggedMessage = "Already logged"
+    /// What a duplicate tap shows: nothing while a "logged + Undo" (or any) snackbar is still up, and the quiet
+    /// "Already logged" once it has gone (taps 6 to 10 s after the report).
+    static func duplicateNotice(current: ReportNotice?) -> ReportNotice? {
+        current == nil ? ReportNotice(kind: .info, message: alreadyLoggedMessage) : nil
+    }
+
+    /// Only these kinds get a haptic and a VoiceOver announcement.
+    var isQuiet: Bool { kind == .info }
 
     static func refusedMessage(_ reason: String?) -> String {
         "Nothing logged. " + (reason ?? "Try again in a moment.")

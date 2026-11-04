@@ -189,3 +189,102 @@ SC3 note (group d, not in this scope): "geofence" is still user-visible in `Driv
 1. Developer: R4-M1 and R4-M2 first (both are small, and M1 needs a pure-logic rule plus a test); R4-M3 before any build reaches a phone at the new path; R4-M4 after Anthony confirms whether an earlier build was ever installed; R4-L items optional except R4-L8(b), which can break the Codemagic run.
 2. Add `PrivacyInfo.xcprivacy` and the generator change (Gate 1, SC4).
 3. I re-run `swift test` (expect 106 plus new tests), SC1/SC2, the pbxproj file comparison and the generator check in a /tmp copy, and re-read the changed code. Anthony pushes to Codemagic; a clean compile plus the checks in section 6 move this to PASS.
+
+---
+
+# R4 re-check (Wednesday Nov 4, 2026, America/New_York)
+
+Scope: the R4 work (uncommitted) on top of group (c) `bba7566`. Fresh copy in `/tmp/gl-copy` (deleted and re-copied) for tests and for the generator; nothing was run in the repo.
+
+## Verdict: CONDITIONAL PASS
+
+No blockers and no mediums. Every R4-M1..M4 and R4-L1..L8 claim holds in code and in the 120 logic tests. The condition: the items under "Pending" (a real Xcode compile of the SwiftData schema and the views, plus device checks) have to pass before this is called done. They cannot be proven on Linux. Eight new Low findings (R5-L1..L8) are listed below. None blocks the next group.
+
+## 1. Tests
+- `swift test` (Swift 6.2 toolchain, Linux, package `ci/logic-tests`): **120 of 120 pass, 0 failures** (106 existing + 14 new in `R4FixesTests.swift`). Built clean in Swift 5 and Swift 6 language mode.
+- Diff against `29e68c1` (the 24 original tests): **zero changed lines. The 24 originals are untouched.**
+- Diff against `bba7566`: only 2 existing tests changed. Every removed or changed line:
+
+| # | File | Change | Judgement |
+|---|------|--------|-----------|
+| 1 | `DriveSafetyTests.swift` | test renamed `testStopWhileMovingNeverOpensSaveAnywayButSavesAndDiscardsStayInstant` to `testStopWhileMovingOnlyASaveIsInstant` | Legitimate. The old name described the old behaviour. Nothing refers to it. |
+| 2 | `DriveSafetyTests.swift` | `stopAction(.discard(.noTrack), moving: true)` expected `.finishNow`, now `.blockedMoving`; 3 assertions added | Legitimate and stricter. It is the deliberate R4-L5 change: a Stop that would discard is refused while moving. The new asserts cover the other discard reasons and the not-moving case (still `.finishNow`). |
+| 3 | `ProtectedStorageTests.swift` | guard `#if os(iOS)` became `#if os(iOS) && !targetEnvironment(simulator)` (line 26) | Legitimate (the simulator ignores file protection, so the assertion was a false fail), but it **narrows** the check. See R5-L6: the `.complete` assertion now runs on no CI target. |
+
+- No assertion deleted. No `XCTSkip` or `XCTExpectFailure` added. No weakened tolerance.
+- Quality of the 14 new tests: pure-logic tests are good (PendingFinish merge, `pausesBefore`, `canDiscard`, legacy-store removal scope, recursive `reapply`, `Throttle`, `isSecure`). Two are shallow (R5-L6): `testAwayAfterArrival...` only tests `shouldRun` and not the order inside `setForeground`, and `testDiscardIsRefused...` tests the pre-existing `canDiscard`, not `cancelDrive(byUser:)`.
+
+## 2. Typecheck and project file
+- My own stubs (`/tmp/rc-tc`, with the real nested `GhostLaneSchemaV1` structure, typealiases and `GhostLaneCurrentSchema`, not the Developer's fake enum): Logic + Models + `DriveCoordinator` + `AppStore` typecheck **clean in Swift 5 and Swift 6 mode**. The earlier Swift 6 complaint about `versionIdentifier` was my stub's non-Sendable `Schema.Version`. It is gone once the stub is Sendable (the real type is). `@Model`/`@Query`/`#Predicate` macros, SwiftUI views and `GhostLaneApp` are NOT compiled (no SDK); stubs only prove names, types and concurrency.
+- Generator run in `/tmp/gl-copy` only: "31 app sources, 9 test sources". Output is byte-identical (`cmp`) to the checked-in pbxproj, and identical again on a second run. `--bogus` exits 2. Repo pbxproj unchanged.
+- File list vs disk: 31 and 9 match exactly, none missing or extra, tests in the test target, app files in the app target.
+- `PrivacyInfo.xcprivacy`: PBXFileReference (`text.xml`), in the app group, and in the app target's **Resources** phase (lines 11, 91, 218, 321). The Resources phase holds `Assets.xcassets` and `PrivacyInfo.xcprivacy`.
+- XcodeGen `project.yml`: the `GhostLane` folder source includes the manifest, and XcodeGen puts unknown file types in Resources. This is only a fallback path (primary is the checked-in pbxproj). Unverified here (no xcodegen).
+
+## 3. Medium fixes
+**R4-M1 PendingFinish: PASS in code.**
+- `runPendingFinish()` runs first in `setForeground(true)` (DriveCoordinator.swift:171), in `protectedDataBecameAvailable`, and in `runGuard` (line 572, which returns right after). `applyReturn` (line 230) runs only when `pendingFinish == nil`, so an arrived drive is never judged by the away rule.
+- Pauses starting at or after the arrival are ignored (`DrivePolicy.pausesBefore`, `<` so exactly-at-arrival counts as after; a pause spanning the arrival still counts). Points after the arrival are dropped (`PendingFinish.points(upTo:)`). Tested.
+- Double finish: foreground and `protectedDataDidBecomeAvailable` back to back cannot double-finish. Everything is `@MainActor`, the first run clears `pendingFinish`, the second sees `shouldRun` false (`driveActive` false). The deferred branch returns before the `defer` that ends the drive.
+- Kill: the pending finish is **not** persisted (no field in the snapshot). See R5-L1.
+- Stale pending plus a fresh finish while unlocked: arrival, `forceSave` and `reason` are not merged on that path. See R5-L2.
+
+**R4-M2 `cancelDrive(reason:byUser:)`: PASS.**
+- Refuses when speed >= 2 m/s on a fix at most 10 s old (`DriveSafety.canDiscard`, "fresh" = 10 s). A stale or missing fix allows the discard (tunnel or no signal: the person is not provably moving). Documented trade-off, see R5-L8.
+- All user discards go through it: the Discard buttons use `byUser: true` (DriveView, both dialogs), and `stopAction` returns `.blockedMoving` instead of discarding (R4-L5). The automatic cancels in `runGuard`/`applyReturn` correctly bypass it (not a user action).
+- `refreshMoving()` runs on appear (DriveView.swift:244) and on a 2 s clock. The Save-anyway/Discard dialogs close when moving starts (`onChange(of: moving)`).
+- Remaining unguarded path: `requestStop()` with a route that no longer exists calls `finishDrive()` (DriveCoordinator.swift:484 to 486), which is not a discard by the user and cannot be reached by an ordinary tap. See R5-L8.
+
+**R4-M3 schema: CONDITIONAL (needs a real compile).**
+- `GhostLaneSchemaV1` lists all three models (`SavedRoute`, `Drive`, `PoliceSighting`). Models are nested via `extension GhostLaneSchemaV1 { @Model final class ... }`. Typealiases in `GhostLaneCurrentSchema` resolve for every use: `#Predicate` (DriveCoordinator 369, 714), `FetchDescriptor` (336, 761), `@Query` (Plan/Drive/Routes/History/Sightings views) and relationship key paths (my stub typechecks `\Drive.route` and `\SavedRoute.drives` in nested context). The container is opened with `Schema(versionedSchema: GhostLaneCurrentSchema.self)`.
+- Web research: nesting `@Model` classes inside a `VersionedSchema` enum is the documented pattern in WWDC23/24 sessions and in community write-ups, usually shown with the class body inline. The "declare in an extension of the enum" form is also used in community samples, plus typealiases to the latest version (Hacking with Swift and forum posts). Apple's docs do not state it explicitly, so treat as valid but unproven for this project until Xcode compiles it. Known risk areas to watch: macro expansion in an extension of an enum, `#Predicate` through a typealias, and the entity name (`GhostLaneSchemaV1.SavedRoute` vs `SavedRoute`; entity names are the unqualified type names, so the store should be fine).
+
+**R4-M4 legacy store: PASS.**
+- `removeLegacyDefaultStore(in:)` runs only inside `if storage.reapply().failed == 0` after the new container opened (AppStore.swift:60 to 62). It removes only `default.store`, `-wal`, `-shm` and `.default_SUPPORT` in Application Support, and the new store lives in `Application Support/GhostLane/GhostLane.store`, a different folder and file name, so it cannot be reached. Tested (new store and an unrelated file survive; second call removes nothing).
+- It is an irreversible delete with no migration. Fine if no build with real data was ever installed (the Developer says none). See R5-L7.
+
+## 4. Lows and privacy finding 5
+- L1 quiet "Already logged": PASS (`.info` kind, `duplicateNotice` returns nil while a snackbar is up, no haptic, auto-clears). The `switch notice.kind` in DriveView handles `.info`.
+- L2 recursive `reapply`: PASS (enumerator at any depth, hidden files included, returns visited/failed; `isSecure` needs complete protection AND backup exclusion on device; AppStore falls back to the in-memory store with a banner). Caveats R5-L3 and R5-L4.
+- L3 counters reset after a successful write, reads skipped while locked: PASS.
+- L4 AppStore waits for protected data: PASS (`.waitingForUnlock` phase, observer, store opened once).
+- L5 `stopAction` blocked while moving: PASS (see test change 2).
+- L6 timer only during a drive: PASS in effect. The 2 s `Timer.publish` is still created, but `refreshMoving` does nothing without an active drive.
+- L7 legacy-key cleanup in init: PASS (`AppStore.init` runs it on every launch).
+- L8 note mentions map tiles: PASS (`SearchPrivacy.note`), and the test guard is fixed (but see test change 3).
+- Privacy finding 5, manifest: valid plist (parsed with `plistlib`), `NSPrivacyTracking` false, no tracking domains, precise location not linked and not tracking, purpose App Functionality, UserDefaults `CA92.1` (correct for `@AppStorage`/`UserDefaults` of the app's own data).
+- Other required-reason APIs: grep of `GhostLane/` finds no file timestamp APIs (`creationDate`, `modificationDate`, `attributesOfItem`, `stat`), no `systemUptime`/`mach_absolute_time`, no disk-space keys, no `UIDevice`/keyboard APIs. The new recursive `reapply` passes `includingPropertiesForKeys: nil` and reads only `isExcludedFromBackup`, which is not a required-reason API. So UserDefaults is the only category needed. Apple frameworks (SwiftData, MapKit) declare their own.
+
+## 5. Regressions
+- SC1 (no Always, no background modes, no `requestAlways`, `allowsBackgroundLocationUpdates`): still PASS. `Info.plist` has only `NSLocationWhenInUseUsageDescription`.
+- SC2 (no network, share, export, notification, geocoder, CloudKit APIs): still PASS. The only network use is Apple Maps search/tiles, as documented.
+- New code that writes to the store or snapshot while locked: none found. Active-drive persistence, geofence rebuild and pattern refresh are all guarded by `protectedDataAvailable`. The only unguarded new activity is the file-attribute pass in `reapplyProtectionIfDue` (R5-L4). Forward note for group (e): any App Intent / Siri report path writes with `reportPolice`, which has no lock guard, so it must be given one first.
+
+## New findings (all Low)
+**R5-L1 Pending finish is lost if the app is killed before it runs.** `PendingFinish` is memory only; `restoreActiveDrive` (DriveCoordinator.swift:640 to 660) then treats the old snapshot as a return from away (`applyReturn(from:)`, line 660) and can cancel a drive that had already arrived. Needs lock at arrival, a kill, and a later launch. Fix: persist `arrival` (and `forceSave`) in the active-drive snapshot once unlocked, or on restore check the last fix against the destination before applying the away rule.
+
+**R5-L2 Stale pending finish plus a new finish while unlocked does not merge.** DriveCoordinator.swift:404 to 418: the unlocked branch uses `pendingFinishFix` but the `arrival` parameter (later), and `forceSave`/`reason` of the first request are dropped. Fix: run `PendingFinish.merged(existing:new:)` on this path too and use the merged arrival.
+
+**R5-L3 One transient failure causes a false in-memory fallback.** AppStore.swift:60: any `failed > 0` from `reapply()` discards the container that opened fine. The item list is taken before the attribute calls, so a `-wal`/`-shm` file SQLite removes in between counts as failed. Fix: do not count items that no longer exist, retry once before falling back.
+
+**R5-L4 Re-apply throttle has no trailing run and no lock check.** DriveCoordinator.swift:631: a save within 60 s of the previous re-apply (for example a report, then a drive finish) is skipped and nothing runs afterwards that session, so a new external-data file waits until the next launch (it inherits the folder class, so the exposure is small). Also `reapplyProtectionIfDue` does not check `protectedDataAvailable`; a lock between the save and the pass would produce failures and a spurious `protectionIssue`. Fix: schedule one deferred re-apply when throttled, skip while locked, and do the walk off the main thread.
+
+**R5-L5 Manifest declares precise location as collected.** PrivacyInfo.xcprivacy:9 to 20. Nothing leaves the phone except coarse search text to Apple Maps, so by Apple's definition the app collects nothing. Declaring it conflicts with an App Store Connect label of "Data Not Collected". Fix (decision for Anthony): use an empty `NSPrivacyCollectedDataTypes` array and the matching "Data Not Collected" label, or keep both consistent the other way. Keep the manifest and the label identical.
+
+**R5-L6 Test coverage gaps.** R4FixesTests.swift:37 to 43 does not test the order of `runPendingFinish`/`applyReturn`, and `byUser` refusal in `cancelDrive` has no test. ProtectedStorageTests.swift:26 now never runs the `.complete` assertion anywhere (neither CI simulator nor Linux). Fix: extract the foreground ordering into a pure function (like `stopAction`) and test it; add one device test or a manual device-check line for protection class.
+
+**R5-L7 Irreversible legacy-store deletion.** AppStore.swift:62 deletes `default.store` and its siblings with no backup. Safe only if no build with real data was ever installed. Fix: Anthony confirms that once (open question from round 3, answer not on record), or move the files to `GhostLane-old` for one release.
+
+**R5-L8 Discard allowed with a stale or missing fix.** `canDiscard(speed:fixAge:)` returns true when the last fix is older than 10 s. A user in a tunnel with a moving phone can discard. It is the documented trade-off, and the alternative traps people with no GPS. Also `requestStop()` with a missing route calls `finishDrive()` at DriveCoordinator.swift:484. Fix: optional, leave as is and keep the note, or treat a fix up to 30 s old as fresh.
+
+## Pending for Codemagic and device (not counted as passes)
+1. A real Xcode build of the app and test targets (macros `@Model`, `#Predicate`, `@Query`, views, `GhostLaneApp`, `AppStore` against the real SwiftData API: `ModelContainer(for:migrationPlan:configurations:)`, `ModelConfiguration(schema:url:cloudKitDatabase:)`, `ModelContext.didSave`). Swift 6 mode concurrency warnings in the views.
+2. Nested-`@Model`-in-extension compiles, and a fresh install creates the store and fetches work.
+3. `PrivacyInfo.xcprivacy` appears in the built `.app` (check the archive).
+4. Device: store files have `NSFileProtectionComplete` (`.store`, `-wal`, `-shm`, `_EXTERNAL_DATA`) and are excluded from backup; the in-memory fallback banner appears if protection fails; the app shows "waiting for unlock" on launch after reboot before first unlock.
+5. Device: lock the phone at arrival, then unlock: the drive saves with the right arrival time and no pause is recorded. Repeat with a force-kill in between (R5-L1).
+6. Device: the Discard button and Stop are refused while driving (simulate with a location replay at 10 m/s) and work when stopped.
+7. Xcode Privacy Report on the archive (Xcode > Product > Archive > Generate Privacy Report) matches the App Store Connect label (R5-L5).
+
+## Git status at the end of this re-check
+Only `docs/recheck-group-c.md` was written by me. All other modified and untracked files predate this re-check (the Developer's R4 work). No commits, no pushes, generator run only in `/tmp/gl-copy`.

@@ -1,68 +1,73 @@
 import Foundation
 import SwiftData
 
-/// A route the user drives repeatedly (e.g. home -> work).
-@Model
-final class SavedRoute {
-    var id: UUID = UUID()
-    var name: String = ""
-    var startLabel: String = ""
-    var endLabel: String = ""
-    var startLatitude: Double = 0
-    var startLongitude: Double = 0
-    var endLatitude: Double = 0
-    var endLongitude: Double = 0
-    /// Radius (meters) of the start/end geofences.
-    var geofenceRadius: Double = 250
-    /// Auto-detect drive start (leaving start geofence) and end (arriving at destination).
-    var autoDetect: Bool = true
-    var createdAt: Date = Date()
+extension GhostLaneSchemaV1 {
+    /// A route the user drives repeatedly (e.g. home -> work).
+    @Model
+    final class SavedRoute {
+        var id: UUID = UUID()
+        var name: String = ""
+        var startLabel: String = ""
+        var endLabel: String = ""
+        var startLatitude: Double = 0
+        var startLongitude: Double = 0
+        var endLatitude: Double = 0
+        var endLongitude: Double = 0
+        /// Radius (meters) of the start/end geofences.
+        var geofenceRadius: Double = 250
+        /// Auto-detect drive start (leaving start geofence) and end (arriving at destination).
+        var autoDetect: Bool = true
+        var createdAt: Date = Date()
 
-    @Relationship(deleteRule: .cascade, inverse: \Drive.route)
-    var drives: [Drive] = []
+        @Relationship(deleteRule: .cascade, inverse: \Drive.route)
+        var drives: [Drive] = []
 
-    init(name: String,
-         startLabel: String = "",
-         endLabel: String = "",
-         start: GeoPoint,
-         end: GeoPoint,
-         geofenceRadius: Double = 250,
-         autoDetect: Bool = true) {
-        self.id = UUID()
-        self.name = name
-        self.startLabel = startLabel
-        self.endLabel = endLabel
-        self.startLatitude = start.latitude
-        self.startLongitude = start.longitude
-        self.endLatitude = end.latitude
-        self.endLongitude = end.longitude
-        self.geofenceRadius = geofenceRadius
-        self.autoDetect = autoDetect
-        self.createdAt = Date()
+        init(name: String,
+             startLabel: String = "",
+             endLabel: String = "",
+             start: GeoPoint,
+             end: GeoPoint,
+             geofenceRadius: Double = 250,
+             autoDetect: Bool = true) {
+            self.id = UUID()
+            self.name = name
+            self.startLabel = startLabel
+            self.endLabel = endLabel
+            self.startLatitude = start.latitude
+            self.startLongitude = start.longitude
+            self.endLatitude = end.latitude
+            self.endLongitude = end.longitude
+            self.geofenceRadius = geofenceRadius
+            self.autoDetect = autoDetect
+            self.createdAt = Date()
+        }
+
+        var start: GeoPoint {
+            get { GeoPoint(latitude: startLatitude, longitude: startLongitude) }
+            set { startLatitude = newValue.latitude; startLongitude = newValue.longitude }
+        }
+
+        var end: GeoPoint {
+            get { GeoPoint(latitude: endLatitude, longitude: endLongitude) }
+            set { endLatitude = newValue.latitude; endLongitude = newValue.longitude }
+        }
+
+        /// Start, end and (clamped) circle radius for the drive rules in `Logic/DrivePolicy.swift`.
+        var geometry: RouteGeometry {
+            RouteGeometry(start: start, end: end, radius: max(geofenceRadius, 100))
+        }
+
+        /// The run to race against: the quickest run that was never paused.
+        var ghostDrive: Drive? {
+            drives.filter { $0.ghostEligible }.min(by: { $0.duration < $1.duration })
+        }
+
+        /// Clean runs only (paused runs are excluded via the shared `DriveRecord.countable` filter): used for predictions,
+        /// typical time, average, best, worst and the ghost, so they all agree.
+        var records: [DriveRecord] { DriveRecord.countable(drives.map { $0.record }) }
+        var stats: RouteStats? { RouteStats(drives: drives.map { $0.record }) }
     }
-
-    var start: GeoPoint {
-        get { GeoPoint(latitude: startLatitude, longitude: startLongitude) }
-        set { startLatitude = newValue.latitude; startLongitude = newValue.longitude }
-    }
-
-    var end: GeoPoint {
-        get { GeoPoint(latitude: endLatitude, longitude: endLongitude) }
-        set { endLatitude = newValue.latitude; endLongitude = newValue.longitude }
-    }
-
-    /// Start, end and (clamped) circle radius for the drive rules in `Logic/DrivePolicy.swift`.
-    var geometry: RouteGeometry {
-        RouteGeometry(start: start, end: end, radius: max(geofenceRadius, 100))
-    }
-
-    /// The run to race against: the quickest run that was never paused.
-    var ghostDrive: Drive? {
-        drives.filter { $0.ghostEligible }.min(by: { $0.duration < $1.duration })
-    }
-
-    /// Clean runs only (paused runs are excluded via the shared `DriveRecord.countable` filter): used for predictions,
-    /// typical time, average, best, worst and the ghost, so they all agree.
-    var records: [DriveRecord] { DriveRecord.countable(drives.map { $0.record }) }
-    var stats: RouteStats? { RouteStats(drives: drives.map { $0.record }) }
 }
+
+/// The app's `SavedRoute` is the one in the CURRENT schema version (see GhostLaneSchema.swift).
+typealias SavedRoute = GhostLaneCurrentSchema.SavedRoute

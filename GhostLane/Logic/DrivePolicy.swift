@@ -214,6 +214,19 @@ struct DrivePolicy {
         pauses.isEmpty
     }
 
+    /// The pauses that belong to a drive that arrived `arrivalOffset` seconds after it started: only those that began
+    /// BEFORE the arrival. A pause that starts after the car arrived (the phone locked at the destination, the app was
+    /// away while the finish waited for the unlock) is not part of the drive and must not make it ineligible or cut
+    /// distance from it. A pause that began before the arrival and ran past it still counts (the track has a gap).
+    static func pausesBefore(arrivalOffset: TimeInterval, _ pauses: [DrivePause]) -> [DrivePause] {
+        pauses.filter { $0.start < arrivalOffset }
+    }
+
+    /// Eligibility for a drive that finished at `arrivalOffset`; see `pausesBefore`.
+    func isGhostEligible(pauses: [DrivePause], arrivalOffset: TimeInterval) -> Bool {
+        isGhostEligible(pauses: Self.pausesBefore(arrivalOffset: arrivalOffset, pauses))
+    }
+
     func endTolerance(route: RouteGeometry) -> Double {
         max(route.radius * endToleranceFactor, minimumEndToleranceMeters)
     }
