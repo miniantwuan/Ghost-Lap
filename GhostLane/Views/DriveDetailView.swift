@@ -2,7 +2,7 @@ import SwiftUI
 import SwiftData
 import MapKit
 
-/// One drive: the breadcrumb on a map, timing facts, and an optional overlay of the best run (the ghost).
+/// One drive: the breadcrumb on a map, timing facts, and an optional overlay of the ghost.
 struct DriveDetailView: View {
     let drive: Drive
     @State private var points: [BreadcrumbPoint] = []
@@ -47,7 +47,7 @@ struct DriveDetailView: View {
                 }
 
                 if (drive.route?.drives.count ?? 0) > 1 && !isBest {
-                    Toggle("Show ghost (best run) on map", isOn: $showGhost)
+                    Toggle("Show ghost on map", isOn: $showGhost)
                         .tint(Theme.ghost)
                         .ghostCard()
                 }

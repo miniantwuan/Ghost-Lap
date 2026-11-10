@@ -48,7 +48,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     private(set) var authorization: CLAuthorizationStatus = .notDetermined
     private(set) var lastLocation: CLLocation?
     private(set) var active: ActiveDriveState?
-    /// Seconds behind (+) or ahead (-) of the best past run on this route.
+    /// Seconds behind (+) or ahead (-) of the ghost on this route.
     private(set) var ghostDelta: TimeInterval?
     private(set) var ghostTotalDuration: TimeInterval?
     private(set) var warnings: [PatternWarning] = []
@@ -400,7 +400,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     /// Stop timing. The drive is saved only if `DrivePolicy.completion` says it really reached the
     /// destination and looks like a real run; anything else is thrown away with a message.
     /// - Parameter forceSave: the driver chose "Save anyway" after stopping away from the destination. Such a run is saved
-    ///   but is never ghost-eligible (so it counts in no average, best, worst or prediction).
+    ///   but is never ghost-eligible (so it counts in no average, ghost, worst or prediction).
     func finishDrive(arrival: Date = Date(), reason: String? = nil, forceSave: Bool = false) {
         guard let state = active else { return }
         // The store is complete-protected: it cannot be written while the phone is locked. Remember the arrival time and the
@@ -411,6 +411,12 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             if pendingFinish == nil { pendingFinishFix = lastLocation }
             pendingFinish = PendingFinish.merged(existing: pendingFinish, new: new)
             return
+        }
+        // A finish that waited for the unlock and a new request merge: earliest arrival, Save anyway if either asked (R5-L2).
+        var arrival = arrival, reason = reason, forceSave = forceSave
+        if let waiting = pendingFinish {
+            let merged = PendingFinish.merged(existing: waiting, new: PendingFinish(arrival: arrival, forceSave: forceSave, reason: reason))
+            arrival = merged.arrival; reason = merged.reason; forceSave = merged.forceSave
         }
         let arrivalFix = pendingFinish != nil ? pendingFinishFix : lastLocation
         pendingFinish = nil

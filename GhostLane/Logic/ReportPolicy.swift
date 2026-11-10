@@ -59,4 +59,9 @@ struct ReportPolicy {
 /// What is said out loud when a saved police spot is near and the app is open. Short on purpose: the driver must not look at the phone.
 enum WarningCue {
     static let spokenText = "Heads up. Police reported near here before."
+
+    /// Headline of the warning card: "Police spot ~400 m". The distance is rounded down to 100 m, never below 100.
+    static func headline(distanceMeters: Double) -> String {
+        "Police spot ~\(max(100, Int(distanceMeters / 100) * 100)) m"
+    }
 }

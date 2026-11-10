@@ -18,7 +18,7 @@ extension GhostLaneSchemaV1 {
         @Attribute(.externalStorage)
         var breadcrumbData: Data = Data()
         var route: SavedRoute?
-        /// False for a run that was paused (app away). It still counts as a drive but can never be the best run or the ghost.
+        /// False for a run that was paused (app away). It still counts as a drive but can never be the ghost.
         var ghostEligible: Bool = true
         /// True when the driver stopped away from the destination and chose "Save anyway". (Default value, so older stores migrate.)
         var savedAnyway: Bool = false

@@ -129,7 +129,7 @@ struct RoutesView: View {
                 HStack(spacing: 10) {
                     Text("\(route.drives.count) drive\(route.drives.count == 1 ? "" : "s")")
                     if let best = route.stats?.best {
-                        Text("Best \(TimeUtils.durationString(best))")
+                        Text("Ghost \(TimeUtils.durationString(best))")
                     }
                     Text(String(format: "%.0f mi straight-line", route.start.distance(to: route.end) / 1609.344))
                 }

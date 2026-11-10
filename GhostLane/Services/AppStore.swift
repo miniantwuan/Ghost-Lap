@@ -58,7 +58,7 @@ final class AppStore {
                     let saved = try ModelContainer(for: schema, migrationPlan: GhostLaneMigrationPlan.self, configurations: config)
                     // SQLite creates its -wal and -shm (and external-data) files lazily: protect and exclude them too.
                     if storage.reapply().failed == 0 {
-                        // Defensive (R4-M4): remove the old default.store files, now that the new store opened. No release ever wrote them.
+                        // Defensive (R4-M4): remove the old default.store files, now that the new store opened. No build was ever installed on a device (Anthony confirmed, 2026-11-10), so nothing to migrate.
                         ProtectedStorage.removeLegacyDefaultStore(in: storage.baseDirectory)
                         DriveCoordinator.shared.configure(container: saved, storeIsTemporary: false, storage: storage)
                         phase = .ready(saved, problem: nil)

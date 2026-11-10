@@ -57,13 +57,13 @@ extension GhostLaneSchemaV1 {
             RouteGeometry(start: start, end: end, radius: max(geofenceRadius, 100))
         }
 
-        /// The run to race against: the quickest run that was never paused.
+        /// The ghost: the quickest run that was never paused.
         var ghostDrive: Drive? {
             drives.filter { $0.ghostEligible }.min(by: { $0.duration < $1.duration })
         }
 
         /// Clean runs only (paused runs are excluded via the shared `DriveRecord.countable` filter): used for predictions,
-        /// typical time, average, best, worst and the ghost, so they all agree.
+        /// typical time, average, ghost, worst, so they all agree.
         var records: [DriveRecord] { DriveRecord.countable(drives.map { $0.record }) }
         var stats: RouteStats? { RouteStats(drives: drives.map { $0.record }) }
     }

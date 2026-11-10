@@ -1,7 +1,7 @@
 # Ghost Lane
 
 A dark, ghost-themed iOS app for people who drive the same route every day. It times each run, keeps the
-best one as your **ghost** to race against, predicts how long the drive will take if you leave now (or a bit
+best one as your **ghost** to beat, predicts how long the drive will take if you leave now (or a bit
 later), and lets you log police sightings with one tap so it can warn you about spots you have reported
 before, on the days and times you reported them.
 
@@ -21,8 +21,8 @@ before, on the days and times you reported them.
    auto-detects the start of a drive when you leave the start geofence and the end when you arrive at the
    destination geofence, plus a manual Start/Stop button. Each drive stores a GPS breadcrumb, departure time,
    arrival time, duration and weekday.
-2. **History** – best / average / worst per route, Swift Charts of duration vs. departure time of day (and vs.
-   date), a list of all drives, and a map of each drive with the best run drawn as a "ghost" line.
+2. **History** – ghost / average / worst per route, Swift Charts of duration vs. departure time of day (and vs.
+   date), a list of all drives, and a map of each drive with the ghost drawn as a line.
 3. **Leave-time prediction** – kernel-weighted average over departure time of day (Gaussian, 25 min bandwidth),
    only using drives of the same day type (weekday/weekend), with 2.5x weight for the same weekday. Shows
    "If you leave now it usually takes X", "Leave in N minutes and you'll typically arrive at about the same
@@ -165,9 +165,9 @@ GhostLane/
 │   ├── Logic/                      Pure Swift (Foundation only), unit tested
 │   │   ├── GeoMath.swift           GeoPoint, haversine distance, BreadcrumbPoint + (de)serialization
 │   │   ├── TimeUtils.swift         Weekday/weekend, time-of-day math, duration/clock formatting
-│   │   ├── RouteStats.swift        DriveRecord value type; best / average / worst
+│   │   ├── RouteStats.swift        DriveRecord value type; ghost / average / worst
 │   │   ├── PredictionEngine.swift  Kernel-weighted duration prediction, arrival timeline, "leave in N min" advice
-│   │   ├── GhostComparer.swift     Live ahead/behind-the-ghost delta from the best run's breadcrumb
+│   │   ├── GhostComparer.swift     Live ahead/behind-the-ghost delta from the ghost's breadcrumb
 │   │   └── SightingAnalyzer.swift  ~300 m clustering, weekday/time patterns, approach warnings, summary text
 │   ├── Models/                     SwiftData @Model types
 │   │   ├── SavedRoute.swift        Route: name, start/end coordinates, geofence radius, auto-detect flag
@@ -202,8 +202,8 @@ GhostLane/
 * While a drive is running the app records GPS (best accuracy, screen kept awake) and ends the drive as
   soon as a fix is inside the destination circle (the geofence event is the fallback).
 * **Only while the app is open.** If you lock the phone or switch apps, timing stops. Back within 15 seconds:
-  nothing happens. Away up to 5 minutes: the drive carries on but is marked as paused and can never be the ghost
-  or best run. Away longer (or the app closed): the drive is ended and not saved.
+  nothing happens. Away up to 5 minutes: the drive carries on but is marked as paused and can never be the ghost.
+  Away longer (or the app closed): the drive is ended and not saved.
 * A drive is saved only if it reached the destination, covered most of the route and took a believable time.
   A false start (back at the start, never got far, or far longer than normal) is cancelled and not saved.
 * The auto-detected departure time is when the app sees you leave the start circle, a little after you actually

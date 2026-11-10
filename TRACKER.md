@@ -32,10 +32,10 @@ Owner of this file: Ghost Lane Project Manager. Last updated: Nov 4, 2026, 12:26
 ## Phase 2 (CEO approved Nov 4; local edits by the Developer; the Test Engineer re-checks each group)
 | Group | Work | Owner | Status |
 |---|---|---|---|
-| a | Test Engineer's 3 blockers + finding 19 (remove Always and background) | Developer | Re-check FAILED (docs/recheck-group-a.md): 64/64 logic tests pass, Always removed. Fixing B1 (phantom drive from the GPS start backup) and B2 (fix-age blocks reports while stopped) plus 4 Highs (overdue cap, 25 s loop ghost, paused runs in predictions, fatalError recovery). Then a re-check |
-| b | UI P0s | Developer | Queued |
-| c | Privacy Mediums | Developer | Queued |
-| d | Slop Highs ('ghost' is the one name) | Developer | Queued |
+| a | Test Engineer's 3 blockers + finding 19 (remove Always and background) | Developer | Done (conditional pass), committed f8302d5 |
+| b | UI P0s | Developer | Done (conditional pass), committed 299a01d |
+| c | Privacy Mediums + privacy manifest | Developer | Done (conditional pass), committed bba7566 and 284c592 |
+| d | Slop Highs, 'ghost' name, 'beat your best' copy, no data collected | Developer | Light re-check PASSED Nov 10 (5/5, 124/124); Developer committing locally |
 | a-d+ | Anthony's decisions: When In Use only, no Always, track only while the app is open; Info.plist strings; 'beat your best' copy | Developer | Location part done in (a) |
 | - | Mark compliance-review.md and privacy-review.md as superseded by When In Use | Compliance, Security | Asked (held) |
 | e | Hands-free Siri reporting (App Intents), then a Compliance check against ORC 4511.204 | Developer, then Compliance | Queued after d |
@@ -50,3 +50,9 @@ Old queue notes:
 ## Done
 - Phase 1 reviews complete (Nov 4): all 6 tasks.
 - RepairOdds shut down (Nov 4); the team moved to Ghost Lane.
+
+
+## Status notes
+- Nov 4: work paused for usage. Nov 10, 9:18 AM ET: resumed in low-usage mode (one task and one agent at a time). CEO said go: the Test Engineer is doing a light re-check of group d, then the Developer commits it, then I report to the CEO before (e). Old-store cleanup is on hold until Anthony answers.
+- Conditions on groups a to c: the Codemagic compile, then simulator and device checks.
+- Answered (per the CEO, Nov 10): Ghost Lane was never installed on Anthony's phone, so the old-store cleanup is safe. Decided Nov 4: the privacy manifest declares location as not collected.

@@ -2,7 +2,7 @@ import SwiftUI
 import SwiftData
 import Charts
 
-/// History tab: best / average / worst, charts of duration vs departure time, and the list of drives.
+/// History tab: ghost / average / worst, charts of duration vs departure time, and the list of drives.
 struct HistoryView: View {
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \SavedRoute.createdAt) private var routes: [SavedRoute]
@@ -50,7 +50,7 @@ struct HistoryView: View {
             if let stats {
                 Section {
                     HStack(spacing: 10) {
-                        StatTile(title: "Best", value: TimeUtils.durationString(stats.best), color: Theme.good)
+                        StatTile(title: "Ghost", value: TimeUtils.durationString(stats.best), color: Theme.good)
                         StatTile(title: "Average", value: TimeUtils.durationString(stats.average))
                         StatTile(title: "Worst", value: TimeUtils.durationString(stats.worst), color: Theme.warning)
                     }
@@ -132,7 +132,7 @@ struct DriveRow: View {
                     .font(.system(.body, design: .rounded).weight(.bold))
                     .foregroundStyle(isBest ? Theme.good : Theme.textPrimary)
                 if isBest {
-                    Text("BEST")
+                    Text("GHOST")
                         .font(.caption2.weight(.heavy))
                         .foregroundStyle(Theme.good)
                 }

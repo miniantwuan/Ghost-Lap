@@ -40,7 +40,7 @@ struct DriveView: View {
                         EmptyStateView(
                             systemImage: "map",
                             title: "No route yet",
-                            message: "Add your commute on the Routes tab. Ghost Lane will time every run and race your best one.")
+                            message: "Add your commute on the Routes tab. Every drive gets timed, and your fastest becomes the ghost to beat.")
                             .ghostCard()
                     } else {
                         if coordinator.active == nil {
@@ -107,7 +107,7 @@ struct DriveView: View {
             GhostShape()
                 .fill(Theme.accent)
                 .frame(width: 24, height: 28)
-            Text("Race your best run.")
+            Text("Beat your best.")
                 .font(.subheadline)
                 .foregroundStyle(Theme.textSecondary)
             Spacer()
@@ -144,12 +144,12 @@ struct DriveView: View {
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(Theme.textPrimary)
                 if let best = route.stats?.best {
-                    Text("Your ghost (best run): \(TimeUtils.durationString(best))")
+                    Text("Your ghost: \(TimeUtils.durationString(best))")
                         .font(.subheadline)
                         .foregroundStyle(Theme.ghost)
                 }
             } else {
-                Text("No drives on this route yet. Start one and Ghost Lane will learn your commute.")
+                Text("No drives yet. Start one to set your first ghost.")
                     .font(.subheadline)
                     .foregroundStyle(Theme.textSecondary)
             }
@@ -175,7 +175,16 @@ struct DriveView: View {
     private func activeCard(_ state: ActiveDriveState) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                SectionTitle(state.autoStarted ? "Driving (auto-started)" : "Driving")
+                SectionTitle("Driving")
+                if state.autoStarted {
+                    Text("Auto")
+                        .font(.caption2.weight(.heavy))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Theme.accent.opacity(0.2), in: Capsule())
+                        .foregroundStyle(Theme.accent)
+                        .accessibilityLabel("Started automatically")
+                }
                 Spacer()
                 discardMenu
             }
@@ -234,7 +243,7 @@ struct DriveView: View {
                 Button("Discard drive", role: .destructive) { coordinator.cancelDrive(byUser: true) }
                 Button("Keep driving", role: .cancel) {}
             } message: { _ in
-                Text("A run saved anyway is kept in History but never counts toward your ghost, best, average or predictions.")
+                Text("A run saved anyway is kept in History but never counts toward your ghost, average or predictions.")
             }
         }
         .ghostCard(tint: Theme.accent.opacity(0.5))
@@ -289,7 +298,7 @@ struct DriveView: View {
     private func resultCard(_ result: DriveResult) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                SectionTitle(result.wasBest ? "New personal best" : "Drive saved")
+                SectionTitle(result.wasBest ? "New ghost" : "Drive saved")
                 Spacer()
                 Button {
                     coordinator.dismissResult()
@@ -306,7 +315,7 @@ struct DriveView: View {
                     .foregroundStyle(Theme.warning)
             }
             if let best = result.previousBest {
-                Text("Previous best \(TimeUtils.durationString(best))")
+                Text("Previous ghost \(TimeUtils.durationString(best))")
                     .font(.footnote)
                     .foregroundStyle(Theme.textSecondary)
             }
@@ -322,15 +331,13 @@ struct DriveView: View {
     private func warningCard(_ warning: PatternWarning) -> some View {
         let analyzer = SightingAnalyzer()
         return VStack(alignment: .leading, spacing: 6) {
-            Label("Heads up: ~\(Int(warning.distanceMeters / 100) * 100) m ahead", systemImage: "exclamationmark.triangle.fill")
+            Label(WarningCue.headline(distanceMeters: warning.distanceMeters), systemImage: "exclamationmark.triangle.fill")
                 .font(.headline)
                 .foregroundStyle(Theme.warning)
-            Text(analyzer.summary(for: warning.pattern))
+            // Two short lines while driving. The "based only on your own reports" note lives on the Police tab.
+            Text(analyzer.shortSummary(for: warning.pattern))
                 .font(.subheadline)
                 .foregroundStyle(Theme.textPrimary)
-            Text("Based only on your own reports.")
-                .font(.caption)
-                .foregroundStyle(Theme.textSecondary)
         }
         .ghostCard(tint: Theme.warning.opacity(0.6))
     }
@@ -347,7 +354,7 @@ struct DriveView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Report police")
                         .font(.title3.weight(.bold))
-                    Text("Logs your location and the time")
+                    Text("Saves spot + time")
                         .font(.caption)
                         .opacity(0.85)
                 }

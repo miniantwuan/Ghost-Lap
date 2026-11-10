@@ -6,10 +6,10 @@ struct DriveRecord: Hashable, Identifiable {
     let id: UUID
     let departure: Date
     let duration: TimeInterval
-    /// False for a run that had a pause (app left the screen). It still counts as a drive, but can never be the best or the ghost.
+    /// False for a run that had a pause (app left the screen). It still counts as a drive, but can never be the ghost.
     let ghostEligible: Bool
 
-    /// THE shared filter: only clean runs (never paused) feed predictions, averages, best, worst and the ghost.
+    /// THE shared filter: only clean runs (never paused) feed predictions, averages, worst and the ghost.
     static func countable(_ drives: [DriveRecord]) -> [DriveRecord] {
         drives.filter { $0.ghostEligible }
     }

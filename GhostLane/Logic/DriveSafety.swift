@@ -56,7 +56,7 @@ enum DriveSafety {
     static let pullOverToDiscardMessage = "Pull over to discard this drive."
 }
 
-/// Why a saved run is not counted toward the ghost, best, average or predictions.
+/// Why a saved run is not counted toward the ghost, average or predictions.
 enum NotCountedReason: Equatable {
     /// Saved with "Save anyway" after stopping away from the destination.
     case stoppedEarly
@@ -79,8 +79,8 @@ enum NotCountedReason: Equatable {
     /// Detail line for the drive screen.
     var detail: String {
         switch self {
-        case .stoppedEarly: return "You stopped before the destination, so this run can't be your ghost or best run and is not in your averages."
-        case .paused: return "Ghost Lane was away during this run, so it can't be your ghost or best run."
+        case .stoppedEarly: return "You stopped before the destination, so this run can't be your ghost and is not in your averages."
+        case .paused: return "Ghost Lane was away during this run, so it can't be your ghost."
         }
     }
 

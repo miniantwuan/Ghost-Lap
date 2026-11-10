@@ -221,6 +221,11 @@ struct SightingAnalyzer {
         return "Reported \(place) on \(pattern.hits) of the last \(pattern.outOf) \(name)s, usually \(TimeUtils.clockString(minuteOfDay: start)) – \(TimeUtils.clockString(minuteOfDay: end))."
     }
 
+    /// Glance version for the Drive tab while driving: "3 of last 4 Tue".
+    func shortSummary(for pattern: SightingPattern) -> String {
+        "\(pattern.hits) of last \(pattern.outOf) \(weekdayName(pattern.weekday).prefix(3))"
+    }
+
     private static let weekdayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 
     func weekdayName(_ weekday: Int) -> String {
