@@ -6,6 +6,8 @@
 - Scope: static read of `/workspace/GhostLane` only. No code was changed, nothing was run, nothing was sent.
 - Apple's App Review Guidelines were fetched live on Nov 4, 2026 from <https://developer.apple.com/app-store/review/guidelines/> (page says "Last Updated: October 16, 2026"). Quotes below are copied from that page. Quotes from Apple's developer docs come from the page's own content feed at developer.apple.com. Where I paraphrase, I say so.
 
+> **Update, Nov 10, 2026 (ET):** Anthony picked Option A. The app is now When In Use only and foreground-only. Always, `requestAlwaysAuthorization` and the background location mode are removed, so the Always and background findings in sections 1, 2 and 4 (F2, Option B, and the advice to keep `UIBackgroundModes: location`) are superseded. The new `NSLocationWhenInUseUsageDescription` ("Ghost Lane uses your location only while the app is open, to time your drives, draw them on the map, and place the police reports you log.") matches what the app does and passes 5.1.1. Police reports stay private, the copy becomes "beat your best", and the hands-free Siri intent ("Report police in Ghost Lane", group (e)) was checked against ORC 4511.204 and passes. The voice path falls under (B)(11). The caveat is that typing a passcode on a locked phone while driving is manual entry of numbers, which (B)(8)(a) excludes, so unlock with Face ID on a mounted phone or pull over first. Not legal advice.
+
 ## 1. Short version
 
 1. **Today (personal use only):** low App Review risk, because Apple never reviews a personal build. The real-world risks are **distraction** and the **"racing" wording**, not App Store policy.

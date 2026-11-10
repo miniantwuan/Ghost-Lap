@@ -676,7 +676,15 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     /// The report stays on this phone.
     @discardableResult
     func reportPolice(allowFreshFix: Bool = true) -> ReportOutcome {
-        guard let container else { return .refused }
+        // Complete file protection: a write while locked would fail or silently drop. Refuse with a reason (group e).
+        guard ReportIntentSpeech.canWrite(protectedDataAvailable: protectedDataAvailable) else {
+            reportNotice = ReportNotice(kind: .refused, message: ReportNotice.refusedMessage(ReportIntentSpeech.lockedMessage))
+            return .refused
+        }
+        guard let container else {
+            reportNotice = ReportNotice(kind: .refused, message: ReportNotice.refusedMessage(ReportIntentSpeech.notReadyMessage))
+            return .refused
+        }
         let now = Date()
         let fixLocation = lastLocation ?? manager.location
         let previous: (point: GeoPoint, time: Date)? = {
@@ -712,6 +720,20 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         reportNotice = ReportNotice(kind: .logged, message: ReportNotice.loggedMessage)
         refreshPatterns()
         return .logged
+    }
+
+    /// Siri / App Intent path: same `reportPolice` rules, then wait out a pending fresh-fix so the spoken result
+    /// is a confirmation or a refusal (not "getting a fix"). A report already waiting on GPS is left to finish
+    /// (`requestFreshFixForReport` will not start a second one).
+    func performReportPoliceIntent() async -> String {
+        _ = reportPolice()
+        if pendingReport {
+            let deadline = Date().addingTimeInterval(5)
+            while pendingReport, Date() < deadline {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+        }
+        return ReportIntentSpeech.spoken(protectedDataAvailable: protectedDataAvailable, notice: reportNotice)
     }
 
     /// Undo for the report just logged: deletes it and clears the debounce so the driver can report again right away.
