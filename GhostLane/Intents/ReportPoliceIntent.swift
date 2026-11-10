@@ -23,15 +23,13 @@ struct ReportPoliceIntent: AppIntent {
 
 struct GhostLaneShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
-        [
-            AppShortcut(
-                intent: ReportPoliceIntent(),
-                phrases: [
-                    "Report police in \(.applicationName)"
-                ],
-                shortTitle: "Report police",
-                systemImageName: "exclamationmark.shield.fill"
-            )
-        ]
+        AppShortcut(
+            intent: ReportPoliceIntent(),
+            phrases: [
+                "Report police in \(.applicationName)"
+            ],
+            shortTitle: "Report police",
+            systemImageName: "exclamationmark.shield.fill"
+        )
     }
 }
