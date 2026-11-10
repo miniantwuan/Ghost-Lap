@@ -35,10 +35,10 @@ Owner of this file: Ghost Lane Project Manager. Last updated: Nov 4, 2026, 12:26
 | a | Test Engineer's 3 blockers + finding 19 (remove Always and background) | Developer | Done (conditional pass), committed f8302d5 |
 | b | UI P0s | Developer | Done (conditional pass), committed 299a01d |
 | c | Privacy Mediums + privacy manifest | Developer | Done (conditional pass), committed bba7566 and 284c592 |
-| d | Slop Highs, 'ghost' name, 'beat your best' copy, no data collected | Developer | Light re-check PASSED Nov 10 (5/5, 124/124); Developer committing locally |
+| d | Slop Highs, 'ghost' name, 'beat your best' copy, no data collected | Developer | Done (light re-check passed Nov 10), committed 726fc60 |
 | a-d+ | Anthony's decisions: When In Use only, no Always, track only while the app is open; Info.plist strings; 'beat your best' copy | Developer | Location part done in (a) |
 | - | Mark compliance-review.md and privacy-review.md as superseded by When In Use | Compliance, Security | Asked (held) |
-| e | Hands-free Siri reporting (App Intents), then a Compliance check against ORC 4511.204 | Developer, then Compliance | Queued after d |
+| e | Hands-free Siri reporting: one App Intent, a lock guard on reportPolice, no 'Heads up' in the spoken cue; then a Compliance check against ORC 4511.204; a light Test Engineer check only if needed; then a local commit | Developer, then Compliance | In progress (Nov 10, CEO approved) |
 | - | Update the test plan for open-app-only tracking and Siri | Test Engineer | Done: v2, 107 tests (45 P0), 29 need no car, gate 4 for Siri. New blocker, finding 19: the code still runs in the background and still asks for Always; it goes into group (a). 7 open questions for the Developer (pause or end on lock or app switch, keep geofences, Siri while locked) |
 | - | RULEBOOK audit | Rules Keeper | Done: v0.3.1 approved by the CEO and COO. Waiting on Anthony: 1.7a (TestFlight from the phone only), confirming the interim rules 1.2 and 1.7, and 6 OPEN items |
 
@@ -56,3 +56,4 @@ Old queue notes:
 - Nov 4: work paused for usage. Nov 10, 9:18 AM ET: resumed in low-usage mode (one task and one agent at a time). CEO said go: the Test Engineer is doing a light re-check of group d, then the Developer commits it, then I report to the CEO before (e). Old-store cleanup is on hold until Anthony answers.
 - Conditions on groups a to c: the Codemagic compile, then simulator and device checks.
 - Answered (per the CEO, Nov 10): Ghost Lane was never installed on Anthony's phone, so the old-store cleanup is safe. Decided Nov 4: the privacy manifest declares location as not collected.
+- Codemagic waits until group (e) is done (Anthony wants GitHub and Codemagic after phase 2).
