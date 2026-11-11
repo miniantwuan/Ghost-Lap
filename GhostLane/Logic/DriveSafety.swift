@@ -56,6 +56,15 @@ enum DriveSafety {
     static let pullOverToDiscardMessage = "Pull over to discard this drive."
 }
 
+/// How long a Drive-tab status footnote stays on screen before it is cleared (ui-audit P1-9).
+enum StatusNoticePolicy {
+    static let visibleSeconds: TimeInterval = 6
+
+    static func isExpired(age: TimeInterval) -> Bool {
+        age >= visibleSeconds
+    }
+}
+
 /// Why a saved run is not counted toward the ghost, average or predictions.
 enum NotCountedReason: Equatable {
     /// Saved with "Save anyway" after stopping away from the destination.

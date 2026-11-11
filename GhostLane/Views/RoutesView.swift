@@ -10,6 +10,7 @@ struct RoutesView: View {
     @State private var showingNew = false
     /// A drive started while an editor was open: the editor was closed and its unsaved edits were not kept.
     @State private var editorClosedByDrive = false
+    @State private var pendingDelete: SavedRoute?
 
     /// No adding, editing, deleting or copying routes while a drive is being timed (typing while driving).
     private var locked: Bool { !DriveSafety.canEditRoutes(driveActive: coordinator.active != nil) }
@@ -29,16 +30,18 @@ struct RoutesView: View {
                 }
                 ForEach(routes, id: \.id) { route in
                     Button {
-                        guard !locked else { return }
                         editing = route
                     } label: {
                         routeRow(route)
                     }
-                    .accessibilityHint("Opens the editor for this route")
+                    .disabled(locked)
+                    .accessibilityHint(locked
+                                       ? "Routes are locked while a drive is being timed"
+                                       : "Opens the editor for this route")
                     .listRowBackground(Theme.card)
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button(role: .destructive) {
-                            delete(route)
+                            pendingDelete = route
                         } label: {
                             Label("Delete", systemImage: "trash")
                         }
@@ -51,7 +54,7 @@ struct RoutesView: View {
                             Label("Add return trip", systemImage: "arrow.uturn.backward")
                         }
                         .disabled(locked)
-                        Button(role: .destructive) { delete(route) } label: {
+                        Button(role: .destructive) { pendingDelete = route } label: {
                             Label("Delete", systemImage: "trash")
                         }
                         .disabled(locked)
@@ -63,12 +66,23 @@ struct RoutesView: View {
                     if showingNew || editing != nil { editorClosedByDrive = true }
                     showingNew = false
                     editing = nil
+                    pendingDelete = nil
                 } else {
                     editorClosedByDrive = false
                 }
             }
             .ghostList()
             .ghostChrome(title: "Routes")
+            .confirmationDialog("Delete this route?",
+                                isPresented: Binding(get: { pendingDelete != nil },
+                                                     set: { if !$0 { pendingDelete = nil } }),
+                                titleVisibility: .visible,
+                                presenting: pendingDelete) { route in
+                Button("Delete route", role: .destructive) { delete(route) }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("This also deletes the drives saved on this route.")
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -111,16 +125,11 @@ struct RoutesView: View {
                 Text("\(route.startLabel.isEmpty ? "Start" : route.startLabel) → \(route.endLabel.isEmpty ? "Destination" : route.endLabel)")
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
-                HStack(spacing: 10) {
-                    Text("\(route.drives.count) drive\(route.drives.count == 1 ? "" : "s")")
-                    if let best = route.stats?.best {
-                        Text("Ghost \(TimeUtils.durationString(best))")
-                    }
-                    if let meters = RouteDistance.medianMeters(route.drives.filter { $0.ghostEligible }.map(\.distanceMeters)) {
-                        Text(RouteDistance.milesString(meters))
-                    }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) { routeMeta(route) }
+                    VStack(alignment: .leading, spacing: 2) { routeMeta(route) }
                 }
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(Theme.textSecondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -128,6 +137,17 @@ struct RoutesView: View {
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.tertiary)
                 .accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder
+    private func routeMeta(_ route: SavedRoute) -> some View {
+        Text("\(route.drives.count) drive\(route.drives.count == 1 ? "" : "s")")
+        if let best = route.stats?.best {
+            Text("Ghost \(TimeUtils.durationString(best))")
+        }
+        if let meters = RouteDistance.medianMeters(route.drives.filter { $0.ghostEligible }.map(\.distanceMeters)) {
+            Text(RouteDistance.milesString(meters))
         }
     }
 

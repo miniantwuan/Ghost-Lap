@@ -63,6 +63,10 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     /// True when the saved data could not be opened and this session uses a temporary store. New drives are blocked.
     private(set) var storeIsTemporary = false
     var statusMessage: String?
+
+    func clearStatusMessage() {
+        statusMessage = nil
+    }
     /// Auto start/stop could not be set up (region limit, monitoring refused). Shown on the Drive tab.
     private(set) var geofenceIssue: String?
     /// A location error worth telling the user about (not the harmless "no fix yet" kind).
@@ -378,6 +382,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             statusMessage = StoreRecoveryPolicy.cannotStartMessage
             return
         }
+        statusMessage = nil
         var state = ActiveDriveState(routeID: route.id, routeName: route.name, startedAt: date,
                                      autoStarted: auto, points: [], distanceMeters: 0)
         if let loc = lastLocation, abs(loc.timestamp.timeIntervalSince(date)) < 30 {

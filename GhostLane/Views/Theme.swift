@@ -4,7 +4,7 @@ import SwiftUI
 enum Theme {
     static let background = Color(red: 0.04, green: 0.05, blue: 0.08)
     static let card = Color(red: 0.08, green: 0.10, blue: 0.15)
-    static let cardStroke = Color.white.opacity(0.07)
+    static let cardStroke = Color.white.opacity(0.15)   // stronger than 0.07 so cards separate in glare
     static let accent = Color(red: 0.49, green: 0.96, blue: 0.88)      // ghost mint — keep in sync with ColorContrast.accent
     /// Dark label on `accent` (same RGB as `background`). Contrast vs mint is 14.81:1 (docs/ui-audit-fixes.md).
     static let onAccent = Color(red: 0.04, green: 0.05, blue: 0.08)
@@ -15,7 +15,7 @@ enum Theme {
     static let reportFill = Color(red: 0.72, green: 0.14, blue: 0.20)
     static let good = Color(red: 0.45, green: 0.95, blue: 0.60)
     static let textPrimary = Color.white.opacity(0.94)
-    static let textSecondary = Color.white.opacity(0.58)
+    static let textSecondary = Color.white.opacity(0.72)  // ~9.8:1 on background; was 0.58 / ~6.4:1
 }
 
 struct GhostCard: ViewModifier {
@@ -157,8 +157,9 @@ struct EmptyStateView: View {
     var body: some View {
         VStack(spacing: 10) {
             Image(systemName: systemImage)
-                .font(.system(size: 40))
+                .font(.largeTitle)
                 .foregroundStyle(Theme.ghost)
+                .accessibilityHidden(true)
             Text(title)
                 .font(.headline)
                 .foregroundStyle(Theme.textPrimary)
@@ -170,10 +171,12 @@ struct EmptyStateView: View {
                 Button(action: action) {
                     Text(actionTitle)
                         .font(.headline)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .foregroundStyle(Theme.onAccent)
                 .disabled(!actionEnabled)
                 .accessibilityLabel(actionTitle)
                 .padding(.top, 6)

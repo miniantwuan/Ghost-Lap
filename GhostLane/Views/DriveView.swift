@@ -115,10 +115,17 @@ struct DriveView: View {
                 if let msg = coordinator.statusMessage {
                     Text(msg)
                         .font(.footnote)
-                        .foregroundStyle(Theme.textSecondary)
+                        .foregroundStyle(Theme.textPrimary)
                 }
             }
             .padding(16)
+            .task(id: coordinator.statusMessage) {
+                guard coordinator.statusMessage != nil else { return }
+                let nanos = UInt64(StatusNoticePolicy.visibleSeconds * 1_000_000_000)
+                try? await Task.sleep(nanoseconds: nanos)
+                if Task.isCancelled { return }
+                coordinator.clearStatusMessage()
+            }
         }
     }
 
@@ -164,6 +171,10 @@ struct DriveView: View {
         }
         .onAppear {
             driveCamera = .userLocation(followsHeading: false, fallback: .automatic)
+        }
+        .onChange(of: coordinator.ghostDelta.map { GhostDeltaStyle.state($0) }) { old, new in
+            guard let old, let new, old != new, let delta = coordinator.ghostDelta else { return }
+            AccessibilityNotification.Announcement(GhostDeltaStyle.spoken(delta)).post()
         }
         .confirmationDialog("Discard this drive?", isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button("Discard drive", role: .destructive) { coordinator.cancelDrive(byUser: true) }
@@ -263,6 +274,7 @@ struct DriveView: View {
             GhostShape()
                 .fill(Theme.accent)
                 .frame(width: 24, height: 28)
+                .accessibilityHidden(true)
             Text("Beat your best.")
                 .font(.subheadline)
                 .foregroundStyle(Theme.textSecondary)
@@ -278,6 +290,8 @@ struct DriveView: View {
                 .foregroundStyle(Theme.textPrimary)
             Button(LocationAccessPolicy.buttonTitle(coordinator.authState)) { coordinator.allowLocationTapped() }
                 .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .foregroundStyle(Theme.onAccent)
         }
         .ghostCard(tint: Theme.warning.opacity(0.5))
     }
@@ -315,8 +329,8 @@ struct DriveView: View {
             } label: {
                 Label("Start drive", systemImage: "play.fill")
                     .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, minHeight: 60)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
@@ -403,6 +417,11 @@ struct DriveView: View {
         .buttonStyle(.plain)
         .disabled(!coordinator.isAuthorized)
         .opacity(coordinator.isAuthorized ? 1 : 0.4)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Report police")
+        .accessibilityHint(coordinator.isAuthorized
+                           ? "Logs your location and the time. You can undo it for a few seconds."
+                           : "Location is off. Allow location first.")
         .onChange(of: coordinator.reportNotice) { _, notice in
             guard let notice else { return }
             switch notice.kind {
@@ -437,6 +456,7 @@ struct DriveView: View {
                         .frame(minHeight: 60)
                 }
                 .buttonStyle(.borderedProminent)
+                    .foregroundStyle(Theme.onAccent)
             }
         }
         .padding(.horizontal, 14)

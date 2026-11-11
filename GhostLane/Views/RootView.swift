@@ -79,6 +79,7 @@ struct RoutePickerBar: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(route.name)
+        .accessibilityHint("Selects this route for Drive, Leave and History")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 

@@ -28,7 +28,7 @@ A short hands-on checklist for a new TestFlight build on Anthony’s iPhone. The
 
 ## Edit a route and add a return trip
 
-- On Routes, tap a row (not a radio circle — there aren’t any). The editor opens. Swipe left still deletes.
+- On Routes, tap a row (not a radio circle — there aren’t any). The editor opens. Swipe left still deletes, after a confirmation that the route’s drives go with it.
 - Change the name, start, or destination the same way as above. Past drives stay on the route and keep their times.
 - Tap **Add return trip**. It is only queued: **Cancel** leaves no extra route. After **Save**, a reversed copy named “<name> (return)” appears in the list. The row’s long-press menu still adds a return trip immediately (there is no Cancel there).
 
@@ -54,23 +54,24 @@ A short hands-on checklist for a new TestFlight build on Anthony’s iPhone. The
 - The screen does not scroll. The inline title is the date and leave–arrive times (for example “Wed, Nov 11 · 6:50–7:35 AM”). There is no “Started manually” line and nothing sits under the home indicator.
 - The same summary is later available from History → **All drives** → tap a drive. It still does not scroll, and nothing sits under the tab bar. The map fills leftover height.
 - Tap **Done** (or swipe down) to close the sheet. The Drive tab goes back to the ready card with no leftover “New ghost” card and no empty gap above **Report police**.
+- A short status note on Drive (for example after a discarded run) uses readable text and clears on its own after a few seconds, or when you start the next drive.
 
 ## History
 
 - The title is a compact inline “History”, with the route chips directly underneath. There should not be a large empty band above the chips.
 - Ghost / Average / Worst cards sit fully inside their rounded rectangles (the times are not sitting on the bottom border). “1 drive counted” is directly above the **By departure time** / **Over time** toggle, with no empty gap.
-- The chart and **All drives** follow below. Tapping a drive opens the speed-map summary (inline title with weekday, date and leave–arrive times; no scrolling; nothing under the tab bar; heat map and mph legend as above).
+- The chart and **All drives** follow below. Tapping a drive opens the speed-map summary (inline title with weekday, date and leave–arrive times; no scrolling; nothing under the tab bar; heat map and mph legend as above). Swiping a drive to delete asks for confirmation (a full swipe does not delete it immediately). At very large text sizes the Ghost / Average / Worst tiles stack instead of clipping.
 
 ## Report police
 
-- On Drive, tap **Report police**. A logged report shows a snackbar with Undo. The report stays on this phone.
+- On Drive, tap **Report police**. A logged report shows a snackbar with Undo. The report stays on this phone. If location is off, the button is dimmed; VoiceOver explains that location is off.
 - If the phone is locked in a way that blocks protected data, you should hear or see “Unlock your phone to log a report.” and nothing is written.
 - Siri: “Report police in Ghost Lap”. Same rules as the button (the app opens, then logs). The spoken result should confirm or explain a refusal, without a coordinate.
 
 ## Police tab
 
 - The map is tall (about half the screen). You can pan and zoom. The arrow control recenters on you.
-- Each of your reports is a shield pin. Tapping a row under **Recent reports** (or a recurring pattern) jumps the map to that spot.
+- Each of your reports is a shield pin. Tapping a row under **Recent reports** (or a recurring pattern) jumps the map to that spot. Swiping a report to delete asks for confirmation.
 
 ## Keyboard
 

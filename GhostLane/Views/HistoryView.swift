@@ -9,6 +9,7 @@ struct HistoryView: View {
     @AppStorage("selectedRouteID") private var selectedRouteID: String = ""
     @State private var chartMode: ChartMode = .timeOfDay
     @State private var showingNewRoute = false
+    @State private var pendingDelete: Drive?
 
     enum ChartMode: String, CaseIterable, Identifiable {
         case timeOfDay = "By departure time"
@@ -55,10 +56,13 @@ struct HistoryView: View {
             List {
             if let stats {
                 Section {
-                    HStack(alignment: .top, spacing: 10) {
-                        StatTile(title: "Ghost", value: TimeUtils.durationString(stats.best), color: Theme.good)
-                        StatTile(title: "Average", value: TimeUtils.durationString(stats.average))
-                        StatTile(title: "Worst", value: TimeUtils.durationString(stats.worst), color: Theme.warning)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .top, spacing: 10) {
+                            historyTiles(stats)
+                        }
+                        VStack(spacing: 8) {
+                            historyTiles(stats)
+                        }
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     .listRowBackground(Color.clear)
@@ -102,19 +106,38 @@ struct HistoryView: View {
                         DriveRow(drive: drive, isBest: drive.id == stats?.bestID)
                     }
                     .listRowBackground(Theme.card)
-                }
-                .onDelete { offsets in
-                    for index in offsets {
-                        modelContext.delete(drives[index])
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button("Delete", systemImage: "trash", role: .destructive) {
+                            pendingDelete = drive
+                        }
                     }
-                    try? modelContext.save()
                 }
             } header: {
                 SectionTitle("All drives")
             }
         }
         .ghostList()
+        .confirmationDialog("Delete this drive?",
+                            isPresented: Binding(get: { pendingDelete != nil },
+                                                 set: { if !$0 { pendingDelete = nil } }),
+                            titleVisibility: .visible,
+                            presenting: pendingDelete) { drive in
+            Button("Delete drive", role: .destructive) {
+                modelContext.delete(drive)
+                try? modelContext.save()
             }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("This drive will be removed from History.")
+        }
+            }
+    }
+
+    @ViewBuilder
+    private func historyTiles(_ stats: RouteStats) -> some View {
+        StatTile(title: "Ghost", value: TimeUtils.durationString(stats.best), color: Theme.good)
+        StatTile(title: "Average", value: TimeUtils.durationString(stats.average))
+        StatTile(title: "Worst", value: TimeUtils.durationString(stats.worst), color: Theme.warning)
     }
 }
 
@@ -183,6 +206,7 @@ struct DurationChart: View {
         let dots = self.dots
         let minY = max(0, (dots.map { $0.minutes }.min() ?? 0) - 5)
         let maxY = (dots.map { $0.minutes }.max() ?? 60) + 5
+        Group {
         switch mode {
         case .timeOfDay:
             let minX = max(0, ((dots.map { $0.hourOfDay }.min() ?? 6) - 0.5).rounded(.down))
@@ -219,6 +243,20 @@ struct DurationChart: View {
             }
             .chartYScale(domain: minY...maxY)
             .chartYAxisLabel("minutes")
+        }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(chartAccessibilityLabel)
+    }
+
+    private var chartAccessibilityLabel: String {
+        let n = dots.count
+        if n == 0 { return "Drive duration chart. No drives yet." }
+        switch mode {
+        case .timeOfDay:
+            return "Drive duration by departure time, \(n) drive\(n == 1 ? "" : "s"). The ghost is the largest point."
+        case .overTime:
+            return "Drive duration over time, \(n) drive\(n == 1 ? "" : "s"). The ghost is the largest point."
         }
     }
 }

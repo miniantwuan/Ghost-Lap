@@ -27,6 +27,14 @@ final class DriveSafetyTests: XCTestCase {
         XCTAssertTrue(DriveSafety.routesLockedMessage.contains("Pull over"))
     }
 
+    func testStatusNoticeExpiresAfterSixSeconds() {
+        XCTAssertEqual(StatusNoticePolicy.visibleSeconds, 6)
+        XCTAssertFalse(StatusNoticePolicy.isExpired(age: 0))
+        XCTAssertFalse(StatusNoticePolicy.isExpired(age: 5.9))
+        XCTAssertTrue(StatusNoticePolicy.isExpired(age: 6))
+        XCTAssertTrue(StatusNoticePolicy.isExpired(age: 30))
+    }
+
     // MARK: Ghost delta hero (P0-5)
 
     func testGhostDeltaCaptionAndSize() {

@@ -10,6 +10,10 @@ enum ColorContrast {
     /// `Theme.reportFill` — flattened, darkened report button.
     static let reportFill = (r: 0.72, g: 0.14, b: 0.20)
     static let white = (r: 1.0, g: 1.0, b: 1.0)
+    /// `Theme.background` — near-black blue.
+    static let background = (r: 0.04, g: 0.05, b: 0.08)
+    /// `Theme.textSecondary` treated as 72% white (matches the Theme opacity).
+    static let textSecondary = (r: 0.72, g: 0.72, b: 0.72)
     /// Previous report fill (`Theme.warning`), kept so the before/after ratio is testable.
     static let warning = (r: 1.00, g: 0.36, b: 0.45)
 

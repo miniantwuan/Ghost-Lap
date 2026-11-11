@@ -17,6 +17,14 @@ final class UIAuditFixesTests: XCTestCase {
         XCTAssertLessThan(ColorContrast.ratio(ColorContrast.white, ColorContrast.warning), 4.5)
     }
 
+    func testTextSecondaryContrastIsStrongerThanTheOld58PercentWhite() {
+        let ratio = ColorContrast.ratio(ColorContrast.textSecondary, ColorContrast.background)
+        XCTAssertEqual(ratio, 9.76, accuracy: 0.05)
+        XCTAssertGreaterThanOrEqual(ratio, 7)
+        let previous = ColorContrast.ratio((r: 0.58, g: 0.58, b: 0.58), ColorContrast.background)
+        XCTAssertGreaterThan(ratio, previous)
+    }
+
     func testStartDriveOnAccentMeetsAAOnMintFill() {
         let ratio = ColorContrast.ratio(ColorContrast.onAccent, ColorContrast.accent)
         XCTAssertEqual(ratio, 14.81, accuracy: 0.05)

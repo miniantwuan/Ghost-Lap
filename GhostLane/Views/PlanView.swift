@@ -156,10 +156,20 @@ struct PlanView: View {
                 }
             }
             .frame(height: 220)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(leaveChartLabel(line: line, advice: advice))
             Text("Dashed line = arrival if you leave now. Green dot = the latest departure that still arrives no later.")
                 .font(.caption)
                 .foregroundStyle(Theme.textSecondary)
         }
         .ghostCard()
+    }
+
+    private func leaveChartLabel(line: [TimelinePoint], advice: LeaveAdvice?) -> String {
+        if line.isEmpty { return "Predicted arrival chart. No data yet." }
+        if let advice {
+            return "Predicted arrival by departure, \(line.count) points. Best leave time is in \(advice.minutesFromNow) minutes."
+        }
+        return "Predicted arrival by departure time, \(line.count) points."
     }
 }
