@@ -1,6 +1,6 @@
 import Foundation
 
-/// A finish that could not be written because the phone was locked (the store is complete-protected, see
+/// A finish that could not be written because the phone was locked (protected data was unavailable; see
 /// `ProtectedStorage`). The drive keeps its arrival time and options and is finished as soon as protected data is available
 /// again, BEFORE any "the app was away" handling, so a run that really reached the destination is never paused,
 /// marked ineligible or cancelled just because the phone was locked at the destination (R4-M1).

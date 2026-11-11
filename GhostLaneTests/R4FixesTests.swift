@@ -143,12 +143,12 @@ final class R4FixesTests: XCTestCase {
     }
 
     func testReportIsInsecureWhenAnyProtectionStepFailed() {
-        var r = ProtectedStorage.Report(directoryExists: true, excludedFromBackup: true, completeProtection: true, failedItems: 0)
+        var r = ProtectedStorage.Report(directoryExists: true, excludedFromBackup: true, fileProtectionApplied: true, failedItems: 0)
         #if os(iOS) && !targetEnvironment(simulator)
         XCTAssertTrue(r.isSecure)
-        r.completeProtection = false
+        r.fileProtectionApplied = false
         XCTAssertFalse(r.isSecure)
-        r.completeProtection = true
+        r.fileProtectionApplied = true
         #endif
         r.failedItems = 1
         XCTAssertFalse(r.isSecure)

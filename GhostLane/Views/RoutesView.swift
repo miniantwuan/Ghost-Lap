@@ -21,15 +21,21 @@ struct RoutesView: View {
                 if routes.isEmpty {
                     EmptyStateView(systemImage: "point.3.connected.trianglepath.dotted",
                                    title: "Add your commute",
-                                   message: "Pick a start and destination. Ghost Lap times every run between them.")
+                                   message: "Pick a start and destination. Ghost Lap times every run between them.",
+                                   actionTitle: "Add your commute",
+                                   actionEnabled: !locked) {
+                        showingNew = true
+                    }
                         .listRowBackground(Color.clear)
                 }
                 ForEach(routes, id: \.id) { route in
                     Button {
-                        selectedRouteID = route.id.uuidString
+                        guard !locked else { return }
+                        editing = route
                     } label: {
                         routeRow(route)
                     }
+                    .accessibilityHint("Opens the editor for this route")
                     .listRowBackground(Theme.card)
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button(role: .destructive) {
@@ -47,6 +53,9 @@ struct RoutesView: View {
                         .disabled(locked)
                     }
                     .contextMenu {
+                        Button { selectedRouteID = route.id.uuidString } label: {
+                            Label("Use this route", systemImage: "checkmark.circle")
+                        }
                         Button { editing = route } label: { Label("Edit", systemImage: "pencil") }
                             .disabled(locked)
                         Button { createReturn(of: route) } label: {

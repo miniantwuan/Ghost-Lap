@@ -1,18 +1,34 @@
 import SwiftUI
 import SwiftData
 
-/// Opens the saved-data store at launch (docs/phase2-group-c.md).
+/// Opens the saved-data store at launch (docs/phase2-group-c.md, docs/testflight-fixes-1.md).
 ///
-/// The store folder has complete file protection, so it cannot be opened while the phone is locked. iOS can launch (pre-warm)
-/// an app while the phone is still locked after a restart; opening then would fail and, without this, the app would sit on
-/// the temporary in-memory store with a misleading "could not open its saved data" banner (R4-L4). So the store is opened
-/// as soon as protected data is available, and the screen says it is waiting until then.
+/// The store folder uses `completeUntilFirstUserAuthentication` file protection (readable after the
+/// first unlock since boot) and is excluded from backups, with no CloudKit. iOS can still launch
+/// (pre-warm) an app after a restart before that first unlock; opening then would fail and, without
+/// care, the app would sit on the temporary in-memory store with a misleading "could not open its
+/// saved data" banner (R4-L4).
+///
+/// `UIApplication.isProtectedDataAvailable` can also read `false` during `App` init, before the
+/// scene is active, even on an already-unlocked phone. The first TestFlight build waited only for
+/// `protectedDataDidBecomeAvailable`, which does not fire when data is already available, so the UI
+/// stuck on "Waiting for your phone to unlock..." until a lock/unlock cycle (`LaunchStorePolicy`).
+///
+/// Launch rules:
+/// 1. Always try to open immediately. Never skip the attempt just because the flag is false.
+/// 2. Never block the UI waiting on that notification alone. Also retry when the app becomes
+///    active, and once more on the next main-actor turn (in case that notification was missed).
+/// 3. Only stay on the waiting screen after an open attempt failed while protected data is still
+///    unavailable. A later successful open uses the real store; a failure while data is available
+///    falls back to the in-memory store.
 ///
 /// Recovery path, never a crash:
-/// 1. the saved store in `Application Support/GhostLane/` (complete file protection, excluded from backups, no CloudKit),
-///    opened through the versioned schema and migration plan, only if the folder really got both protections (R4-L2);
-/// 2. if that fails, a temporary in-memory store (the files on disk are NOT touched, so a fixed build can still open them)
-///    plus a visible warning (routes and history look empty, nothing recorded is kept) and new drives are blocked;
+/// 1. the saved store in `Application Support/GhostLane/` (until-first-unlock protection, excluded
+///    from backups, no CloudKit), opened through the versioned schema and migration plan, only if
+///    the folder really got both protections (R4-L2);
+/// 2. if that fails (and protected data is available), a temporary in-memory store (the files on
+///    disk are NOT touched, so a fixed build can still open them) plus a visible warning (routes
+///    and history look empty, nothing recorded is kept) and new drives are blocked;
 /// 3. if even that fails, an error screen.
 @MainActor
 @Observable
@@ -25,29 +41,61 @@ final class AppStore {
     }
 
     private(set) var phase: Phase = .waitingForUnlock
+    /// Shown on the waiting screen: "Starting..." unless we know protected data is really unavailable.
+    private(set) var waitMessage = LaunchStorePolicy.startingMessage
     @ObservationIgnored private var unlockObserver: NSObjectProtocol?
+    @ObservationIgnored private var activeObserver: NSObjectProtocol?
 
     init() {
         // GPS points used to be kept in UserDefaults. Delete that copy on EVERY launch, whichever store opens (R4-L7).
         ProtectedStorage.removeLegacyDefaults()
-        if UIApplication.shared.isProtectedDataAvailable {
-            open()
-        } else {
+        // Always try immediately. The protected-data flag is untrustworthy during App init.
+        attemptOpen(sceneIsActive: false)
+        observeIfNeeded()
+        // If didBecomeActive already fired (or the early flag read was wrong), retry on the next turn.
+        Task { @MainActor [weak self] in
+            self?.retryWhileWaiting(sceneIsActive: true)
+        }
+    }
+
+    private func observeIfNeeded() {
+        guard case .waitingForUnlock = phase else { return }
+        if unlockObserver == nil {
             unlockObserver = NotificationCenter.default.addObserver(
                 forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.openAfterUnlock() }
+                Task { @MainActor in self?.retryWhileWaiting(sceneIsActive: true) }
+            }
+        }
+        if activeObserver == nil {
+            activeObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.retryWhileWaiting(sceneIsActive: true) }
             }
         }
     }
 
-    private func openAfterUnlock() {
+    private func retryWhileWaiting(sceneIsActive: Bool) {
         guard case .waitingForUnlock = phase else { return }
-        if let unlockObserver { NotificationCenter.default.removeObserver(unlockObserver) }
-        unlockObserver = nil
-        open()
+        attemptOpen(sceneIsActive: sceneIsActive)
+        if case .waitingForUnlock = phase { return }
+        clearObservers()
     }
 
-    private func open() {
+    private func clearObservers() {
+        if let unlockObserver { NotificationCenter.default.removeObserver(unlockObserver) }
+        if let activeObserver { NotificationCenter.default.removeObserver(activeObserver) }
+        unlockObserver = nil
+        activeObserver = nil
+    }
+
+    private func attemptOpen(sceneIsActive: Bool) {
+        guard case .waitingForUnlock = phase else { return }
+        let available = UIApplication.shared.isProtectedDataAvailable
+        waitMessage = LaunchStorePolicy.statusMessage(protectedDataAvailable: available, sceneIsActive: sceneIsActive)
+        open(allowWait: true)
+    }
+
+    private func open(allowWait: Bool) {
         let schema = Schema(versionedSchema: GhostLaneCurrentSchema.self)
         var problem = StoreRecoveryPolicy.bannerText
         if let storage = try? ProtectedStorage.standard(), let report = try? storage.prepare() {
@@ -58,7 +106,7 @@ final class AppStore {
                     let saved = try ModelContainer(for: schema, migrationPlan: GhostLaneMigrationPlan.self, configurations: config)
                     // SQLite creates its -wal and -shm (and external-data) files lazily: protect and exclude them too.
                     if storage.reapply().failed == 0 {
-                        // Defensive (R4-M4): remove the old default.store files, now that the new store opened. No build was ever installed on a device (Anthony confirmed, 2026-11-10), so nothing to migrate.
+                        // Defensive (R4-M4): remove the old default.store files, now that the new store opened.
                         ProtectedStorage.removeLegacyDefaultStore(in: storage.baseDirectory)
                         DriveCoordinator.shared.configure(container: saved, storeIsTemporary: false, storage: storage)
                         phase = .ready(saved, problem: nil)
@@ -66,11 +114,18 @@ final class AppStore {
                     }
                     problem = StoreRecoveryPolicy.insecureBannerText
                 } catch {
-                    // fall through to the temporary store
+                    // fall through — maybe retry if protected data is unavailable, else the temporary store
                 }
             } else {
                 problem = StoreRecoveryPolicy.insecureBannerText
             }
+        }
+        if allowWait, LaunchStorePolicy.shouldRetryRatherThanFallback(
+            protectedDataAvailable: UIApplication.shared.isProtectedDataAvailable) {
+            // Do not fall back to the in-memory store yet: files may become readable after the first unlock.
+            phase = .waitingForUnlock
+            observeIfNeeded()
+            return
         }
         do {
             let memory = try ModelContainer(for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))

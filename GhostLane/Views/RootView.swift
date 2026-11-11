@@ -20,6 +20,10 @@ struct RootView: View {
         }
         .onAppear {
             coordinator.setForeground(scenePhase != .background)
+            // First launch: show the system When In Use prompt. requestPermissions() is a no-op after that.
+            if LocationAccessPolicy.shouldRequestOnLaunch(coordinator.authState) {
+                coordinator.requestPermissions()
+            }
         }
         .onChange(of: scenePhase) { _, newPhase in
             coordinator.setForeground(newPhase != .background)

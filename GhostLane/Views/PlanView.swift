@@ -8,6 +8,7 @@ struct PlanView: View {
     @Query(sort: \SavedRoute.createdAt) private var routes: [SavedRoute]
     @AppStorage("selectedRouteID") private var selectedRouteID: String = ""
     @State private var now = Date()
+    @State private var showingNewRoute = false
     private let clock = Timer.publish(every: 20, on: .main, in: .common).autoconnect()
 
     private var route: SavedRoute? { routes.selected(selectedRouteID) }
@@ -23,7 +24,10 @@ struct PlanView: View {
                     } else {
                         EmptyStateView(systemImage: "clock.arrow.circlepath",
                                        title: "No route yet",
-                                       message: "Add a route and log a few drives to get leave-time predictions.")
+                                       message: "Add a route and log a few drives to get leave-time predictions.",
+                                       actionTitle: "Add your commute") {
+                            showingNewRoute = true
+                        }
                             .ghostCard()
                     }
                 }
@@ -31,6 +35,9 @@ struct PlanView: View {
             }
             .ghostScreen()
             .navigationTitle("Leave time")
+            .sheet(isPresented: $showingNewRoute) {
+                RouteEditorView(route: nil)
+            }
             .onReceive(clock) { now = $0 }
             .onAppear { now = Date() }
         }

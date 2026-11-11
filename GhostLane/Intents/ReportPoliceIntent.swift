@@ -3,7 +3,7 @@ import AppIntents
 /// Hands-free police report (Ohio ORC 4511.204(B)(11): voice-operated / hands-free).
 ///
 /// `openAppWhenRun` is true on purpose: Ghost Lane is foreground-only (When In Use location, no background mode)
-/// and the store uses complete file protection, so a report needs the app open and the phone unlocked.
+/// and a report needs the app open and the phone unlocked (the store is not written while protected data is unavailable).
 /// Siri opens the app, then this calls the same `DriveCoordinator.reportPolice` path as the on-screen button
 /// (10 s debounce, 15 s fix age, 2-minute stationary allowance). No parameters, no coordinates in the result.
 ///

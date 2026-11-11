@@ -80,6 +80,9 @@ struct EmptyStateView: View {
     let systemImage: String
     let title: String
     let message: String
+    var actionTitle: String? = nil
+    var actionEnabled: Bool = true
+    var action: (() -> Void)? = nil
 
     var body: some View {
         VStack(spacing: 10) {
@@ -93,6 +96,18 @@ struct EmptyStateView: View {
                 .font(.subheadline)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(Theme.textSecondary)
+            if let actionTitle, let action {
+                Button(action: action) {
+                    Text(actionTitle)
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!actionEnabled)
+                .accessibilityLabel(actionTitle)
+                .padding(.top, 6)
+            }
         }
         .padding(24)
         .frame(maxWidth: .infinity)

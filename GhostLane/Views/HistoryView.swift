@@ -8,6 +8,7 @@ struct HistoryView: View {
     @Query(sort: \SavedRoute.createdAt) private var routes: [SavedRoute]
     @AppStorage("selectedRouteID") private var selectedRouteID: String = ""
     @State private var chartMode: ChartMode = .timeOfDay
+    @State private var showingNewRoute = false
 
     enum ChartMode: String, CaseIterable, Identifiable {
         case timeOfDay = "By departure time"
@@ -26,7 +27,10 @@ struct HistoryView: View {
                     ScrollView {
                         EmptyStateView(systemImage: "chart.xyaxis.line",
                                        title: "No route yet",
-                                       message: "Add a route on the Routes tab to start building history.")
+                                       message: "Add a route to start building history.",
+                                       actionTitle: "Add your commute") {
+                            showingNewRoute = true
+                        }
                             .ghostCard()
                             .padding(16)
                     }
@@ -34,6 +38,9 @@ struct HistoryView: View {
             }
             .ghostScreen()
             .navigationTitle("History")
+            .sheet(isPresented: $showingNewRoute) {
+                RouteEditorView(route: nil)
+            }
         }
     }
 

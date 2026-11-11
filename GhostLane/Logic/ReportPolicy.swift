@@ -68,11 +68,11 @@ enum WarningCue {
 
 /// Spoken and Siri-dialog wording for a police report (the App Intent and the lock guard). Never includes a coordinate.
 enum ReportIntentSpeech {
-    /// Spoken when the store cannot be written because the phone is locked (complete file protection).
+    /// Spoken when the store cannot be written because the phone is locked.
     static let lockedMessage = "Unlock your phone to log a report."
     static let notReadyMessage = "Ghost Lap is not ready yet."
 
-    /// A report writes to the complete-protected store, so it must not run while protected data is unavailable.
+    /// A report writes to the store, so it must not run while protected data is unavailable.
     static func canWrite(protectedDataAvailable: Bool) -> Bool { protectedDataAvailable }
 
     /// Short confirmation or refusal for Siri and the dialog. Lock always wins.

@@ -19,7 +19,7 @@ struct GhostLaneApp: App {
             case .waitingForUnlock:
                 VStack(spacing: 12) {
                     ProgressView()
-                    Text("Waiting for your phone to unlock...")
+                    Text(store.waitMessage)
                         .font(.footnote)
                 }
                 .padding(24)

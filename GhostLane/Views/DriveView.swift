@@ -9,6 +9,7 @@ struct DriveView: View {
     @Query(sort: \SavedRoute.createdAt) private var routes: [SavedRoute]
     @AppStorage("selectedRouteID") private var selectedRouteID: String = ""
     @State private var confirmDiscard = false
+    @State private var showingNewRoute = false
     @State private var now = Date()
     /// Refreshed by a timer so the Discard menu is not rebuilt inside a TimelineView (it could close while open).
     @State private var moving = false
@@ -40,7 +41,10 @@ struct DriveView: View {
                         EmptyStateView(
                             systemImage: "map",
                             title: "No route yet",
-                            message: "Add your commute on the Routes tab. Every drive gets timed, and your fastest becomes the ghost to beat.")
+                            message: "Add your commute. Every drive gets timed, and your fastest becomes the ghost to beat.",
+                            actionTitle: "Add your commute") {
+                                showingNewRoute = true
+                            }
                             .ghostCard()
                     } else {
                         if coordinator.active == nil {
@@ -68,6 +72,9 @@ struct DriveView: View {
             }
             .ghostScreen()
             .navigationTitle("Ghost Lap")
+            .sheet(isPresented: $showingNewRoute) {
+                RouteEditorView(route: nil)
+            }
             .navigationBarTitleDisplayMode(coordinator.active == nil ? .large : .inline)
             .onReceive(clock) { now = $0 }
             // The moving flag is only for a drive in progress: no timer work otherwise (R4-L6), and it is reset when the drive

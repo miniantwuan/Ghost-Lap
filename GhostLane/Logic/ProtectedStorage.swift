@@ -6,9 +6,12 @@ import Foundation
 /// - the SwiftData store (`GhostLane.store` plus SQLite's `-wal` and `-shm` files)
 /// - the snapshot of the drive in progress (`ActiveDrive.json`)
 ///
-/// The directory is created with complete file protection (`NSFileProtectionComplete`: unreadable while the phone is locked)
-/// and marked excluded from iCloud and device backups. Both settings are applied to the directory and re-applied to the files
-/// in it. Pure Foundation so the file handling can be unit tested; the iOS-only protection calls are compiled only on iOS.
+/// The directory is created with `completeUntilFirstUserAuthentication` file protection (readable after the first unlock
+/// since boot, including while the phone is later locked) and marked excluded from iCloud and device backups. Both
+/// settings are applied to the directory and re-applied to the files in it. Complete protection (`NSFileProtectionComplete`)
+/// was dropped because `isProtectedDataAvailable` can read false during App init on an unlocked phone, and Complete
+/// files can then fail to open (see `LaunchStorePolicy` and docs/testflight-fixes-1.md). Pure Foundation so the file
+/// handling can be unit tested; the iOS-only protection calls are compiled only on iOS.
 struct ProtectedStorage {
     static let directoryName = "GhostLane"
     static let storeFileName = "GhostLane.store"
@@ -35,20 +38,21 @@ struct ProtectedStorage {
         var directoryExists = false
         var excludedFromBackup = false
         /// Always false off iOS (the simulator and Linux ignore file protection).
-        var completeProtection = false
+        var fileProtectionApplied = false
         /// How many items inside the directory (any depth) a failed protection or exclusion call touched.
         var failedItems = 0
 
-        /// True when the folder may be used. On a real iPhone BOTH complete protection and the backup exclusion must have
-        /// worked (and none of the files inside failed); otherwise the app falls back to the in-memory store and says so
-        /// (R4-L2). The simulator and Linux have no file protection, and Linux no backup flag, so they only need the folder.
+        /// True when the folder may be used. On a real iPhone BOTH file protection (until first unlock) and the backup
+        /// exclusion must have worked (and none of the files inside failed); otherwise the app falls back to the in-memory
+        /// store and says so (R4-L2). The simulator and Linux have no file protection, and Linux no backup flag, so they
+        /// only need the folder.
         var isSecure: Bool {
             guard directoryExists, failedItems == 0 else { return false }
             #if os(iOS)
             #if targetEnvironment(simulator)
             return excludedFromBackup
             #else
-            return completeProtection && excludedFromBackup
+            return fileProtectionApplied && excludedFromBackup
             #endif
             #elseif canImport(Darwin)
             return excludedFromBackup
@@ -58,14 +62,14 @@ struct ProtectedStorage {
         }
     }
 
-    /// Creates the directory, applies complete protection and the backup exclusion, and re-applies both to the files
-    /// already inside (the SQLite files get the directory's class when created, this makes sure of it).
+    /// Creates the directory, applies until-first-unlock protection and the backup exclusion, and re-applies both to
+    /// the files already inside (the SQLite files get the directory's class when created, this makes sure of it).
     @discardableResult
     func prepare(fileManager: FileManager = .default) throws -> Report {
         var report = Report()
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         report.directoryExists = true
-        report.completeProtection = Self.applyProtection(to: directory, fileManager: fileManager)
+        report.fileProtectionApplied = Self.applyProtection(to: directory, fileManager: fileManager)
         report.excludedFromBackup = Self.excludeFromBackup(directory)
         report.failedItems = reapply(fileManager: fileManager).failed
         return report
@@ -100,12 +104,12 @@ struct ProtectedStorage {
 
     // MARK: Active drive snapshot (replaces UserDefaults)
 
-    /// Writes the snapshot atomically, complete-protected (iOS) and backup-excluded.
+    /// Writes the snapshot atomically, protected until first unlock (iOS) and backup-excluded.
     func writeActiveDrive(_ data: Data, fileManager: FileManager = .default) throws {
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         var options: Data.WritingOptions = [.atomic]
         #if os(iOS)
-        options.insert(.completeFileProtection)
+        options.insert(.completeFileProtectionUntilFirstUserAuthentication)
         #endif
         try data.write(to: activeDriveURL, options: options)
         _ = Self.excludeFromBackup(activeDriveURL)
@@ -153,7 +157,7 @@ struct ProtectedStorage {
     private static func applyProtection(to url: URL, fileManager: FileManager) -> Bool {
         #if os(iOS)
         do {
-            try fileManager.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
+            try fileManager.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: url.path)
             return true
         } catch {
             return false

@@ -21,6 +21,11 @@ enum LocationAccessPolicy {
         state == .whenInUse || state == .always
     }
 
+    /// Request When In Use once on first launch, when the system has not asked yet. Never Always.
+    static func shouldRequestOnLaunch(_ state: LocationAuthState) -> Bool {
+        state == .notDetermined
+    }
+
     /// What the "Allow location" button does.
     static func buttonAction(_ state: LocationAuthState) -> PermissionAction {
         switch state {

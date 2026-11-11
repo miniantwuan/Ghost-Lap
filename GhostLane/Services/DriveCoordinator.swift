@@ -403,7 +403,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     ///   but is never ghost-eligible (so it counts in no average, ghost, worst or prediction).
     func finishDrive(arrival: Date = Date(), reason: String? = nil, forceSave: Bool = false) {
         guard let state = active else { return }
-        // The store is complete-protected: it cannot be written while the phone is locked. Remember the arrival time and the
+        // Protected data may be unavailable while the phone is locked. Remember the arrival time and the
         // last fix and leave the drive open; it is finished from this record when protected data is available again
         // (before any "away" handling), see `runPendingFinish` (R4-M1).
         guard protectedDataAvailable else {
@@ -615,8 +615,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
 
     // MARK: Persistence of the drive in progress
 
-    /// Saves the snapshot of the drive in progress to the protected file. Skipped while the phone is locked (complete
-    /// protection makes the file unwritable then); the previous snapshot stays.
+    /// Saves the snapshot of the drive in progress to the protected file. Skipped while protected data is
+    /// unavailable; the previous snapshot stays.
     private func persistActiveDrive() {
         guard var state = active else { return }
         state.lastFixAt = lastFixDate
@@ -676,7 +676,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     /// The report stays on this phone.
     @discardableResult
     func reportPolice(allowFreshFix: Bool = true) -> ReportOutcome {
-        // Complete file protection: a write while locked would fail or silently drop. Refuse with a reason (group e).
+        // A write while protected data is unavailable would fail or silently drop. Refuse with a reason (group e).
         guard ReportIntentSpeech.canWrite(protectedDataAvailable: protectedDataAvailable) else {
             reportNotice = ReportNotice(kind: .refused, message: ReportNotice.refusedMessage(ReportIntentSpeech.lockedMessage))
             return .refused
