@@ -80,7 +80,7 @@ enum NotCountedReason: Equatable {
     var detail: String {
         switch self {
         case .stoppedEarly: return "You stopped before the destination, so this run can't be your ghost and is not in your averages."
-        case .paused: return "Ghost Lane was away during this run, so it can't be your ghost."
+        case .paused: return "Ghost Lap was away during this run, so it can't be your ghost."
         }
     }
 
@@ -128,11 +128,11 @@ enum GhostDeltaStyle {
 
 /// The temporary-store state (SwiftData could not open the saved data).
 enum StoreRecoveryPolicy {
-    static let bannerText = "Ghost Lane could not open its saved data. Your routes and history will look empty, and nothing you record now will be kept. Your saved data was left untouched. Updating the app may fix this."
-    static let cannotStartMessage = "Drives cannot be started while Ghost Lane is running without its saved data: nothing would be kept."
+    static let bannerText = "Ghost Lap could not open its saved data. Your routes and history will look empty, and nothing you record now will be kept. Your saved data was left untouched. Updating the app may fix this."
+    static let cannotStartMessage = "Drives cannot be started while Ghost Lap is running without its saved data: nothing would be kept."
 
     /// Shown (with the in-memory store) when the saved-data folder could not be protected or excluded from backups.
-    static let insecureBannerText = "Ghost Lane could not protect its saved data on this phone (file protection or backup exclusion failed), so it is running without it. Your routes and history will look empty, and nothing you record now will be kept. Your saved data was left untouched. Updating the app may fix this."
+    static let insecureBannerText = "Ghost Lap could not protect its saved data on this phone (file protection or backup exclusion failed), so it is running without it. Your routes and history will look empty, and nothing you record now will be kept. Your saved data was left untouched. Updating the app may fix this."
 
     static func canStartDrive(storeIsTemporary: Bool) -> Bool { !storeIsTemporary }
 }

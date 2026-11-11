@@ -123,7 +123,7 @@ struct SightingsView: View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "info.circle.fill")
                 .foregroundStyle(Theme.ghost)
-            Text("Based only on your own reports. Ghost Lane has no shared or live data, so no warning does not mean no police. Obey posted limits and local laws, and don't use the app in ways that distract you while driving.")
+            Text("Based only on your own reports. Ghost Lap has no shared or live data, so no warning does not mean no police. Obey posted limits and local laws, and don't use the app in ways that distract you while driving.")
                 .font(.footnote)
                 .foregroundStyle(Theme.textSecondary)
         }

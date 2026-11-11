@@ -21,7 +21,7 @@ struct RoutesView: View {
                 if routes.isEmpty {
                     EmptyStateView(systemImage: "point.3.connected.trianglepath.dotted",
                                    title: "Add your commute",
-                                   message: "Pick a start and destination. Ghost Lane times every run between them.")
+                                   message: "Pick a start and destination. Ghost Lap times every run between them.")
                         .listRowBackground(Color.clear)
                 }
                 ForEach(routes, id: \.id) { route in

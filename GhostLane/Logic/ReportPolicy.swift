@@ -70,7 +70,7 @@ enum WarningCue {
 enum ReportIntentSpeech {
     /// Spoken when the store cannot be written because the phone is locked (complete file protection).
     static let lockedMessage = "Unlock your phone to log a report."
-    static let notReadyMessage = "Ghost Lane is not ready yet."
+    static let notReadyMessage = "Ghost Lap is not ready yet."
 
     /// A report writes to the complete-protected store, so it must not run while protected data is unavailable.
     static func canWrite(protectedDataAvailable: Bool) -> Bool { protectedDataAvailable }

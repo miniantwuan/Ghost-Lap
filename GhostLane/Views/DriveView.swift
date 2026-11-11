@@ -67,7 +67,7 @@ struct DriveView: View {
                 .padding(16)
             }
             .ghostScreen()
-            .navigationTitle("Ghost Lane")
+            .navigationTitle("Ghost Lap")
             .navigationBarTitleDisplayMode(coordinator.active == nil ? .large : .inline)
             .onReceive(clock) { now = $0 }
             // The moving flag is only for a drive in progress: no timer work otherwise (R4-L6), and it is reset when the drive
@@ -164,7 +164,7 @@ struct DriveView: View {
             }
             .buttonStyle(.borderedProminent)
             if route.autoDetect {
-                Text("Auto-detect is on: timing starts when you leave \(route.startLabel.isEmpty ? "the start area" : route.startLabel), as long as Ghost Lane is open.")
+                Text("Auto-detect is on: timing starts when you leave \(route.startLabel.isEmpty ? "the start area" : route.startLabel), as long as Ghost Lap is open.")
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
             }

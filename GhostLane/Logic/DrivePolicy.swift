@@ -34,7 +34,7 @@ enum DriveCancelReason: Equatable {
         case .tooLong:
             return "Drive cancelled: it ran far longer than this route normally takes. Nothing was saved."
         case .trackingGap:
-            return "Drive ended: Ghost Lane was away for more than 5 minutes, so the run has a hole in it. Nothing was saved. Keep Ghost Lane open on screen while you drive."
+            return "Drive ended: Ghost Lap was away for more than 5 minutes, so the run has a hole in it. Nothing was saved. Keep Ghost Lap open on screen while you drive."
         }
     }
 }

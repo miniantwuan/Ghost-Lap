@@ -25,7 +25,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Ghost Lane uses your location only while the app is open, to time your drives, draw them on the map, and place the police reports you log.</string>
+	<string>Ghost Lap uses your location only while the app is open, to time your drives, draw them on the map, and place the police reports you log.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

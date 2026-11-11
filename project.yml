@@ -35,7 +35,7 @@ targets:
         CFBundleDisplayName: Ghost Lap
         ITSAppUsesNonExemptEncryption: false
         LSRequiresIPhoneOS: true
-        NSLocationWhenInUseUsageDescription: Ghost Lane uses your location only while the app is open, to time your drives, draw them on the map, and place the police reports you log.
+        NSLocationWhenInUseUsageDescription: Ghost Lap uses your location only while the app is open, to time your drives, draw them on the map, and place the police reports you log.
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UILaunchScreen:

@@ -147,7 +147,7 @@ struct RouteEditorView: View {
                     Stepper(value: $radius, in: 100...600, step: 50) {
                         Text("Geofence radius: \(Int(radius)) m")
                     }
-                    Text("A drive starts when you leave the start circle and ends when you enter the destination circle. Works only while Ghost Lane is open on screen. A smaller radius gives more precise times.")
+                    Text("A drive starts when you leave the start circle and ends when you enter the destination circle. Works only while Ghost Lap is open on screen. A smaller radius gives more precise times.")
                         .font(.caption)
                         .foregroundStyle(Theme.textSecondary)
                 }

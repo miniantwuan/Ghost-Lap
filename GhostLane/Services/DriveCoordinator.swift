@@ -258,7 +258,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             let start = max(0, away.timeIntervalSince(state.startedAt))
             state.pauses.append(DrivePause(start: start, end: start + gap))
             active = state
-            statusMessage = "Ghost Lane was away for \(TimeUtils.durationString(gap)). Timing carried on, but this run can no longer become your ghost."
+            statusMessage = "Ghost Lap was away for \(TimeUtils.durationString(gap)). Timing carried on, but this run can no longer become your ghost."
             persistActiveDrive()
         }
     }
@@ -639,7 +639,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         lastProtectionReapply = now
         let result = storage.reapply()
         protectionIssue = result.failed > 0
-            ? "Ghost Lane could not protect \(result.failed) of its saved-data files. They may be less private than intended."
+            ? "Ghost Lap could not protect \(result.failed) of its saved-data files. They may be less private than intended."
             : nil
     }
 

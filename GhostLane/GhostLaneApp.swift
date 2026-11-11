@@ -44,7 +44,7 @@ struct GhostLaneApp: App {
                 VStack(spacing: 12) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.largeTitle)
-                    Text("Ghost Lane could not start")
+                    Text("Ghost Lap could not start")
                         .font(.title3.weight(.bold))
                     Text(problem)
                         .font(.footnote)

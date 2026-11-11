@@ -15,7 +15,7 @@ enum PermissionAction: Equatable {
 
 enum LocationAccessPolicy {
     /// Shown on the Drive tab at all times.
-    static let openAppNote = "Ghost Lane tracks your drive only while it is open on screen. If you switch apps or lock the phone, timing stops."
+    static let openAppNote = "Ghost Lap tracks your drive only while it is open on screen. If you switch apps or lock the phone, timing stops."
 
     static func canTrack(_ state: LocationAuthState) -> Bool {
         state == .whenInUse || state == .always
@@ -37,11 +37,11 @@ enum LocationAccessPolicy {
     static func permissionMessage(_ state: LocationAuthState) -> String {
         switch state {
         case .denied:
-            return "Location is turned off for Ghost Lane. Open Settings, tap Location, and choose While Using the App."
+            return "Location is turned off for Ghost Lap. Open Settings, tap Location, and choose While Using the App."
         case .restricted:
-            return "Location is restricted on this phone (for example by Screen Time), so Ghost Lane cannot time drives."
+            return "Location is restricted on this phone (for example by Screen Time), so Ghost Lap cannot time drives."
         default:
-            return "Ghost Lane needs location access to time your drives. Choose While Using the App."
+            return "Ghost Lap needs location access to time your drives. Choose While Using the App."
         }
     }
 
@@ -55,7 +55,7 @@ enum LocationAccessPolicy {
         case 2:         // network: common in Airplane mode, clears by itself, GPS still works
             return "No network right now (Airplane mode?). GPS timing still works; this clears on its own."
         case 1:         // denied
-            return "Location access is off for Ghost Lane. Open Settings to turn it on."
+            return "Location access is off for Ghost Lap. Open Settings to turn it on."
         default:
             return "Location problem (code \(code)). Timing may be missing GPS points."
         }
