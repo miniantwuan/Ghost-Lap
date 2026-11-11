@@ -10,6 +10,8 @@ struct DriveDetailView: View {
     @State private var heatmap: DriveHeatmap = .empty
     @State private var trackStats: DriveTrackStats?
     @State private var camera: MapCameraPosition = .automatic
+    @State private var comparison = GhostComparison.empty
+    @State private var selectedStretch = 0
 
     private var isBest: Bool {
         drive.route?.stats?.bestID == drive.id
@@ -40,6 +42,10 @@ struct DriveDetailView: View {
                 if let last = points.last, points.count > 1 {
                     Marker("End", systemImage: "flag.checkered", coordinate: last.geo.coordinate)
                         .tint(Theme.good)
+                }
+                if let worst = comparison.worstLosingStretch, worst.mapPoints.count >= 2 {
+                    MapPolyline(coordinates: worst.mapPoints.map(\.coordinate))
+                        .stroke(Theme.behind, lineWidth: 8)
                 }
                 if let slowest = heatmap.slowest {
                     Marker(slowestLabel(slowest), systemImage: "tortoise.fill", coordinate: slowest.midpoint.coordinate)
@@ -89,6 +95,8 @@ struct DriveDetailView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .ghostCard(tint: (isBest ? Theme.good : Theme.ghost).opacity(0.45), padding: 10)
 
+            stretchComparison
+
             if let reason = drive.notCountedReason {
                 Text(reason.label + ". " + reason.detail)
                     .font(.caption2)
@@ -107,6 +115,12 @@ struct DriveDetailView: View {
             trackStats = DriveTrack.stats(points: points,
                                           duration: drive.duration,
                                           distanceMeters: drive.distanceMeters)
+            let ghostPoints = drive.route?.drives
+                .filter { $0.ghostEligible && $0.id != drive.id }
+                .min(by: { $0.duration < $1.duration })?
+                .breadcrumbs ?? []
+            comparison = GhostComparison.compare(drive: points, ghost: ghostPoints)
+            selectedStretch = comparison.worstLosingIndex ?? 0
             if let rect = MapRegions.paddedMapRect(points.map(\.geo)) {
                 camera = .rect(rect)
             } else if let region = MapRegions.fitting(points.map(\.geo), paddingFactor: 1.6) {
@@ -145,7 +159,104 @@ struct DriveDetailView: View {
         if heatmap.strokes.isEmpty {
             return "Route map"
         }
-        return "Route map, path colored by speed from \(heatmap.legend.lowLabel) to \(heatmap.legend.highLabel)"
+        var label = "Route map, path colored by speed from \(heatmap.legend.lowLabel) to \(heatmap.legend.highLabel)"
+        if let worst = comparison.worstLosingStretch {
+            label += ". Stretch \(worst.index + 1) lost the most time versus your ghost"
+        }
+        return label
+    }
+
+    @ViewBuilder
+    private var stretchComparison: some View {
+        if comparison.isReady {
+            VStack(alignment: .leading, spacing: 6) {
+                stretchChips
+                if let stretch = comparison.stretches.first(where: { $0.index == selectedStretch })
+                    ?? comparison.stretches.first {
+                    Text(stretchReadout(stretch))
+                        .font(.footnote)
+                        .foregroundStyle(stretchColor(stretch.delta))
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.85)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel(stretchAccessibility(stretch))
+                }
+            }
+        } else if let message = comparisonEmptyMessage {
+            Text(message)
+                .font(.footnote)
+                .foregroundStyle(Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var stretchChips: some View {
+        HStack(spacing: 4) {
+            ForEach(comparison.stretches) { stretch in
+                Button {
+                    selectedStretch = stretch.index
+                } label: {
+                    VStack(spacing: 1) {
+                        Text("\(stretch.index + 1)")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Theme.textSecondary)
+                        Text(TimeUtils.signedDeltaString(stretch.displayDelta))
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(stretchColor(stretch.delta))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                    .background(
+                        Theme.card,
+                        in: RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous)
+                            .stroke(selectedStretch == stretch.index ? Theme.accent : Theme.cardStroke,
+                                    lineWidth: selectedStretch == stretch.index ? 2 : 1)
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(stretchAccessibility(stretch))
+                .accessibilityHint("Shows this stretch's time versus your ghost")
+                .accessibilityAddTraits(selectedStretch == stretch.index ? .isSelected : [])
+            }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+    }
+
+    private func stretchReadout(_ stretch: StretchComparison) -> String {
+        "Stretch \(stretch.index + 1) · \(TimeUtils.signedDeltaString(stretch.displayDelta)) \(GhostDeltaStyle.caption(stretch.delta))"
+    }
+
+    private func stretchAccessibility(_ stretch: StretchComparison) -> String {
+        "Stretch \(stretch.index + 1) of \(comparison.stretches.count), \(GhostDeltaStyle.spoken(stretch.delta))"
+    }
+
+    private func stretchColor(_ delta: TimeInterval) -> Color {
+        switch GhostDeltaStyle.state(delta) {
+        case .ahead: return Theme.good
+        case .even: return Theme.textPrimary
+        case .behind: return Theme.behind
+        }
+    }
+
+    private var comparisonEmptyMessage: String? {
+        switch comparison.unavailable {
+        case .none:
+            return nil
+        case .missingTrack:
+            return points.isEmpty ? nil : "Not enough route to compare stretches."
+        case .tooShort:
+            return "Not enough route to compare stretches."
+        case .noGhostTrack:
+            // Standing already says “This is your ghost.” on a first countable run.
+            if isBest, otherBest == nil { return nil }
+            return "No ghost to compare yet."
+        }
     }
 
     private func slowestLabel(_ stretch: SlowestStretch) -> String {
