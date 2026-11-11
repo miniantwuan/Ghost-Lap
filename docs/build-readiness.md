@@ -130,3 +130,17 @@ Other values already fine and not needed from him: scheme `GhostLane` (matches i
 3. Read the log in order: `xcodebuild -version`, `=== project and scheme check ===`, `=== xcodebuild build ===`, `=== xcodebuild test ===`.
 4. If it fails, send the **first `error:` line** and the lines around it. Do not send the whole log.
 5. If the failure is at `xcodebuild -list` (project unreadable), set `USE_XCODEGEN: "1"` (uncomment the lines in `codemagic.yaml`) and rerun.
+
+## 8. TestFlight config filled in (2026-11-10)
+
+The simulator build passed at `ea04254`. Section 6B's placeholders are now real values:
+
+- **Bundle ID** `com.ghostlane.mini` (tests: `com.ghostlane.mini.tests`), set in `codemagic.yaml` `ios_signing.bundle_identifier`, `project.yml` (`bundleIdPrefix` `com.ghostlane` and both targets), `tools/generate_xcodeproj.py` `BUNDLE_ID`, and the regenerated `project.pbxproj`.
+- **Team ID** `4HK3V25X32` as `DEVELOPMENT_TEAM` in `project.yml` and the generator/pbxproj. `codemagic.yaml` doesn't reference it.
+- **App Store Connect Apple ID** `6833259650` (`APP_STORE_APPLE_ID`). The integration name stays `GhostLane-ASC-key`. No `.p8` is in the repo.
+- **Home-screen name** (`CFBundleDisplayName`) is now **Ghost Lap**, because the store name Ghost Lane was taken. Target, module, scheme and folder names are unchanged. The Siri phrase already used `\(.applicationName)`, so it follows the display name. The App Intent title is now "Report police in Ghost Lap" (a static title can't use the token).
+- `submit_to_testflight` stays `false`.
+- **Siri capability: deliberately not added.** The App Intents / App Shortcuts route needs no Siri entitlement. Only SiriKit (INIntent) extensions need `com.apple.developer.siri`. Adding it would also force that capability onto the App ID and the profile, and a mismatch fails signing. The App ID can stay with no special capabilities.
+- Still says "Ghost Lane": in-app copy (navigation title, messages) and the location permission text. That's left for a separate copy pass if the team wants it.
+
+Anthony still needs to do (Codemagic UI, before the first `testflight` run): make sure the explicit App ID `com.ghostlane.mini` exists in the Developer portal (it does if the ASC app record was made with it). Then, in Codemagic > Team settings > codemagic.yaml settings > Code signing identities, generate or upload an **Apple Distribution** certificate and fetch the **App Store** provisioning profile for `com.ghostlane.mini`. Finally, add himself as an internal tester in App Store Connect > TestFlight, and start the `testflight` workflow by hand.

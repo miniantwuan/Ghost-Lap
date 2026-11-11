@@ -38,18 +38,18 @@ workflows:
     integrations:
       # Must match the "App Store Connect API key name" you gave the key in
       # Codemagic: Team settings > Team integrations > Developer Portal > Manage keys.
-      app_store_connect: GhostLane-ASC-key   # <-- PLACEHOLDER: use your own key name
+      app_store_connect: GhostLane-ASC-key
     environment:
       xcode: latest
       ios_signing:
         distribution_type: app_store
-        bundle_identifier: com.example.ghostlane   # <-- PLACEHOLDER: your real bundle id (see README)
+        bundle_identifier: com.ghostlane.mini
       vars:
         XCODE_PROJECT: GhostLane.xcodeproj
         XCODE_SCHEME: GhostLane
         # Numeric "Apple ID" of the app record in App Store Connect
         # (App Store Connect > your app > General > App Information > Apple ID).
-        APP_STORE_APPLE_ID: 1234567890              # <-- PLACEHOLDER
+        APP_STORE_APPLE_ID: 6833259650
     triggering:
       events: []   # manual only: click "Start new build" and choose this workflow
     scripts:

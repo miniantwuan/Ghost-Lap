@@ -11,7 +11,7 @@ import AppIntents
 /// system unlock, not an in-app tap). After unlock the report runs. If protected data is still unavailable,
 /// the spoken result is "Unlock your phone to log a report." and nothing is written (never a silent drop).
 struct ReportPoliceIntent: AppIntent {
-    static var title: LocalizedStringResource { "Report police in Ghost Lane" }
+    static var title: LocalizedStringResource { "Report police in Ghost Lap" }
     static var description: IntentDescription { IntentDescription("Logs a police report at your current spot. The report stays on this phone.") }
     static var openAppWhenRun: Bool { true }
 

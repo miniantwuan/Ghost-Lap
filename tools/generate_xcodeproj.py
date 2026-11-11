@@ -28,7 +28,8 @@ if len(sys.argv) > 1:
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = "GhostLane"
 TESTS = "GhostLaneTests"
-BUNDLE_ID = "com.example.ghostlane"  # PLACEHOLDER: change to your own reverse-DNS id
+BUNDLE_ID = "com.ghostlane.mini"
+TEAM_ID = "4HK3V25X32"
 
 def uid(key):
     return hashlib.md5(key.encode()).hexdigest()[:24].upper()
@@ -206,7 +207,7 @@ app_common = {
     "ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME": "AccentColor",
     "CODE_SIGN_STYLE": "Automatic",
     "CURRENT_PROJECT_VERSION": "1",
-    "DEVELOPMENT_TEAM": "",
+    "DEVELOPMENT_TEAM": TEAM_ID,
     "ENABLE_PREVIEWS": "YES",
     "GENERATE_INFOPLIST_FILE": "NO",
     "INFOPLIST_FILE": "GhostLane/Info.plist",
@@ -222,7 +223,7 @@ test_common = {
     "BUNDLE_LOADER": "$(TEST_HOST)",
     "CODE_SIGN_STYLE": "Automatic",
     "CURRENT_PROJECT_VERSION": "1",
-    "DEVELOPMENT_TEAM": "",
+    "DEVELOPMENT_TEAM": TEAM_ID,
     "GENERATE_INFOPLIST_FILE": "YES",
     "LD_RUNPATH_SEARCH_PATHS": ["$(inherited)", "@executable_path/Frameworks", "@loader_path/Frameworks"],
     "MARKETING_VERSION": "1.0",
