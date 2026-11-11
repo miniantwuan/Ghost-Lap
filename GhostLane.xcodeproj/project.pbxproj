@@ -23,6 +23,7 @@
 		5295D0A4828ABB9088D1467D /* PendingFinish.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27F68BF3C419906986B0F90B /* PendingFinish.swift */;};
 		53A8EE6F86230E9690DD620F /* LaunchStorePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38AFC059F0E1D299967073AA /* LaunchStorePolicy.swift */;};
 		56D5BF99BC8A2D5B63741996 /* LocationAccessPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40B2C3035D1F9861B92C6ECC /* LocationAccessPolicy.swift */;};
+		59F6135FBEE8859281D2C3C5 /* RouteAutoSelect.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04AF5931897ADC10D7B1EB11 /* RouteAutoSelect.swift */;};
 		5E7BC6BF7521B1E17F17BE8A /* PredictionEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = D81A095E0B802EB21726E516 /* PredictionEngine.swift */;};
 		5FC5543EC4378FF13ED3BD3B /* TestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = BEBD212FBFEC56622C040EFF /* TestSupport.swift */;};
 		66B9ABD2B08E495DC0F5BBCE /* DrivePolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C975363F667D6CD93A42756 /* DrivePolicyTests.swift */;};
@@ -37,6 +38,7 @@
 		879D95F83FD680FD4991F99F /* TestFlightFixes1Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BCE33829FECA49053D0E043 /* TestFlightFixes1Tests.swift */;};
 		88579CC78CDEC09A79AFABE4 /* TimeUtils.swift in Sources */ = {isa = PBXBuildFile; fileRef = 625C6FF30CED03B9B066BE17 /* TimeUtils.swift */;};
 		8BFF339EA4DE0F140917324B /* PredictionEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 443E705A0A4D2C346747785F /* PredictionEngineTests.swift */;};
+		998EE01AF4D55CBD92862436 /* TestFlightFixes2Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 968E015B7BC53080C064AFE6 /* TestFlightFixes2Tests.swift */;};
 		9B42EB48CAED6690620F573F /* GroupETests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F579179B8D8F5A3B63467286 /* GroupETests.swift */;};
 		A6BEA159B36B1D7E72A45775 /* RoutesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55D1FEE10278C8E751F17D38 /* RoutesView.swift */;};
 		ADEEB2574E29A51F032098C2 /* GeoMath.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5936CCEDF0D3ED7D09951D18 /* GeoMath.swift */;};
@@ -69,6 +71,7 @@
 
 /* Begin PBXFileReference section */
 		005C6F46767A693C354A4542 /* ProtectedStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProtectedStorage.swift; sourceTree = "<group>";};
+		04AF5931897ADC10D7B1EB11 /* RouteAutoSelect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteAutoSelect.swift; sourceTree = "<group>";};
 		0C9372268B9EA808610072B0 /* SightingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SightingsView.swift; sourceTree = "<group>";};
 		0D1B39A21CC59AE8752F74E3 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>";};
 		0D1FC5B52DB621B50381417D /* RouteEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteEditorView.swift; sourceTree = "<group>";};
@@ -103,6 +106,7 @@
 		7BD306B119E82E6CF98F8719 /* DrivePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DrivePolicy.swift; sourceTree = "<group>";};
 		7C975363F667D6CD93A42756 /* DrivePolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DrivePolicyTests.swift; sourceTree = "<group>";};
 		84337AD8D27FCD69AF2C4FC2 /* GhostLane.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GhostLane.app; sourceTree = BUILT_PRODUCTS_DIR;};
+		968E015B7BC53080C064AFE6 /* TestFlightFixes2Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestFlightFixes2Tests.swift; sourceTree = "<group>";};
 		A2FFC5CBE14715005F05C041 /* ReportPoliceIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReportPoliceIntent.swift; sourceTree = "<group>";};
 		B1B69BD4AF5E0A3B67719886 /* DriveDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveDetailView.swift; sourceTree = "<group>";};
 		B41658ECC230D5CD68E89F4C /* R4FixesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = R4FixesTests.swift; sourceTree = "<group>";};
@@ -173,6 +177,7 @@
 				5C20B5DE7DF0C35D7B9D4DB2 /* ReCheckFixesTests.swift */,
 				25D5A72142CFAA6075A568D3 /* SightingAnalyzerTests.swift */,
 				3BCE33829FECA49053D0E043 /* TestFlightFixes1Tests.swift */,
+				968E015B7BC53080C064AFE6 /* TestFlightFixes2Tests.swift */,
 				BEBD212FBFEC56622C040EFF /* TestSupport.swift */
 			);
 			path = GhostLaneTests;
@@ -221,6 +226,7 @@
 				D81A095E0B802EB21726E516 /* PredictionEngine.swift */,
 				005C6F46767A693C354A4542 /* ProtectedStorage.swift */,
 				BF953214053A1D60F0289FD6 /* ReportPolicy.swift */,
+				04AF5931897ADC10D7B1EB11 /* RouteAutoSelect.swift */,
 				EDA890F16330C11ACDF1A101 /* RouteEditPolicy.swift */,
 				544C035E94EA7524599E04C3 /* RouteStats.swift */,
 				4849B583E0391329F370FAE6 /* SightingAnalyzer.swift */,
@@ -376,6 +382,7 @@
 				5E7BC6BF7521B1E17F17BE8A /* PredictionEngine.swift in Sources */,
 				4880A3EEEC89FD43482E04EB /* ProtectedStorage.swift in Sources */,
 				DDD2D0767D6E047EC52EE22C /* ReportPolicy.swift in Sources */,
+				59F6135FBEE8859281D2C3C5 /* RouteAutoSelect.swift in Sources */,
 				85A9E9F35C3484FA3F441D57 /* RouteEditPolicy.swift in Sources */,
 				7414DB889F6E4D8D4AFD4DD7 /* RouteStats.swift in Sources */,
 				DDD258DB57859E6733950C68 /* SightingAnalyzer.swift in Sources */,
@@ -415,6 +422,7 @@
 				D7CCF182C851C7D41B01C126 /* ReCheckFixesTests.swift in Sources */,
 				FB1B0A33FCC4936D4F5E5DAF /* SightingAnalyzerTests.swift in Sources */,
 				879D95F83FD680FD4991F99F /* TestFlightFixes1Tests.swift in Sources */,
+				998EE01AF4D55CBD92862436 /* TestFlightFixes2Tests.swift in Sources */,
 				5FC5543EC4378FF13ED3BD3B /* TestSupport.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

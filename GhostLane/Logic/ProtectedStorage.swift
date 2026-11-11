@@ -188,6 +188,8 @@ enum SearchPrivacy {
     static let gridDegrees: Double = 0.25
     static let regionMeters: Double = 200_000
     static let note = "Search sends what you type and a rough area (about 25 km, not your exact position) to Apple Maps. The map itself loads its tiles from Apple, which sees the area you are viewing."
+    /// One-line version for the place-picker sheet (the full note sits behind an info button).
+    static let shortNote = "Search sends what you type and a rough area, not your exact position, to Apple Maps."
 
     /// Rounds a coordinate to the nearest grid line. Never returns the original point unless it is on the grid.
     static func coarsened(_ point: GeoPoint, step: Double = gridDegrees) -> GeoPoint {

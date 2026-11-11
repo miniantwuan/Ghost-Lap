@@ -1,12 +1,11 @@
 import SwiftUI
 import SwiftData
 
-/// Routes tab: list, add, edit, delete and "create return trip".
+/// Routes tab: list, add, edit, delete and "Add return trip".
 struct RoutesView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(DriveCoordinator.self) private var coordinator
     @Query(sort: \SavedRoute.createdAt) private var routes: [SavedRoute]
-    @AppStorage("selectedRouteID") private var selectedRouteID: String = ""
     @State private var editing: SavedRoute?
     @State private var showingNew = false
     /// A drive started while an editor was open: the editor was closed and its unsaved edits were not kept.
@@ -44,22 +43,12 @@ struct RoutesView: View {
                             Label("Delete", systemImage: "trash")
                         }
                         .disabled(locked)
-                        Button {
-                            editing = route
-                        } label: {
-                            Label("Edit", systemImage: "pencil")
-                        }
-                        .tint(Theme.ghost)
-                        .disabled(locked)
                     }
                     .contextMenu {
-                        Button { selectedRouteID = route.id.uuidString } label: {
-                            Label("Use this route", systemImage: "checkmark.circle")
-                        }
                         Button { editing = route } label: { Label("Edit", systemImage: "pencil") }
                             .disabled(locked)
                         Button { createReturn(of: route) } label: {
-                            Label("Create return trip", systemImage: "arrow.uturn.backward")
+                            Label("Add return trip", systemImage: "arrow.uturn.backward")
                         }
                         .disabled(locked)
                         Button(role: .destructive) { delete(route) } label: {
@@ -113,43 +102,28 @@ struct RoutesView: View {
                         .background(Theme.card)
                 }
             }
-            .safeAreaInset(edge: .bottom) {
-                Text("Tip: long-press a route to create the return trip, so your evening commute gets its own ghost.")
-                    .font(.caption)
-                    .foregroundStyle(Theme.textSecondary)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 6)
-            }
         }
     }
 
     private func routeRow(_ route: SavedRoute) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: route.id.uuidString == (routes.selected(selectedRouteID)?.id.uuidString ?? "")
-                  ? "largecircle.fill.circle" : "circle")
-                .foregroundStyle(Theme.accent)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(route.name)
-                    .font(.headline)
-                    .foregroundStyle(Theme.textPrimary)
-                Text("\(route.startLabel.isEmpty ? "Start" : route.startLabel) → \(route.endLabel.isEmpty ? "Destination" : route.endLabel)")
-                    .font(.caption)
-                    .foregroundStyle(Theme.textSecondary)
-                HStack(spacing: 10) {
-                    Text("\(route.drives.count) drive\(route.drives.count == 1 ? "" : "s")")
-                    if let best = route.stats?.best {
-                        Text("Ghost \(TimeUtils.durationString(best))")
-                    }
-                    Text(String(format: "%.0f mi straight-line", route.start.distance(to: route.end) / 1609.344))
-                }
-                .font(.caption2)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(route.name)
+                .font(.headline)
+                .foregroundStyle(Theme.textPrimary)
+            Text("\(route.startLabel.isEmpty ? "Start" : route.startLabel) → \(route.endLabel.isEmpty ? "Destination" : route.endLabel)")
+                .font(.caption)
                 .foregroundStyle(Theme.textSecondary)
+            HStack(spacing: 10) {
+                Text("\(route.drives.count) drive\(route.drives.count == 1 ? "" : "s")")
+                if let best = route.stats?.best {
+                    Text("Ghost \(TimeUtils.durationString(best))")
+                }
+                if let meters = RouteDistance.medianMeters(route.drives.filter { $0.ghostEligible }.map(\.distanceMeters)) {
+                    Text(RouteDistance.milesString(meters))
+                }
             }
-            Spacer()
-            if route.autoDetect {
-                Image(systemName: "dot.radiowaves.left.and.right")
-                    .foregroundStyle(Theme.ghost)
-            }
+            .font(.caption2)
+            .foregroundStyle(Theme.textSecondary)
         }
     }
 

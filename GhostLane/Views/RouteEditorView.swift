@@ -3,12 +3,13 @@ import SwiftData
 import MapKit
 import CoreLocation
 
-/// Create or edit a route: name, start, destination (search, long-press or tap the map, or use
-/// current location), then drag the map under the pin to fine-tune. The pin's coordinate is saved.
+/// Create or edit a route: name, then tappable Start and Destination rows. Each row opens a
+/// focused sheet (search, current location, map with a center pin). The pin's coordinate is saved.
 struct RouteEditorView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Environment(DriveCoordinator.self) private var coordinator
+    @SceneStorage("ghostlane.userPickedRoute") private var userPickedRoute = false
 
     let route: SavedRoute?
 
@@ -18,10 +19,6 @@ struct RouteEditorView: View {
         var id: String { rawValue }
     }
 
-    private enum EditorField: Hashable {
-        case name, search
-    }
-
     @State private var name: String
     @State private var startLabel: String
     @State private var endLabel: String
@@ -29,25 +26,9 @@ struct RouteEditorView: View {
     @State private var end: GeoPoint?
     @State private var radius: Double
     @State private var autoDetect: Bool
-    @State private var target: Target = .start
-    @State private var camera: MapCameraPosition = .automatic
-    /// The active point is being fine-tuned: the map moves under a fixed center pin.
-    @State private var adjustingPin = false
-    /// Consume the next camera-idle callback after we move the camera ourselves.
-    @State private var ignoreCameraUpdates = false
-
-    @State private var query = ""
-    @State private var results: [PlaceResult] = []
-    @State private var searching = false
-    @State private var searchError: String?
-    @FocusState private var focusedField: EditorField?
-
-    struct PlaceResult: Identifiable {
-        let id = UUID()
-        let name: String
-        let subtitle: String
-        let point: GeoPoint
-    }
+    @State private var picking: Target?
+    @State private var addedReturn = false
+    @FocusState private var nameFocused: Bool
 
     init(route: SavedRoute?) {
         self.route = route
@@ -69,21 +50,167 @@ struct RouteEditorView: View {
             Form {
                 Section("Name") {
                     TextField("Home to work", text: $name)
-                        .focused($focusedField, equals: .name)
+                        .focused($nameFocused)
                 }
 
-                Section("Set which point?") {
-                    Picker("Editing", selection: $target) {
-                        ForEach(Target.allCases) { t in Text(t.rawValue).tag(t) }
+                Section("Places") {
+                    Button {
+                        picking = .start
+                    } label: {
+                        LabeledContent("Start", value: describe(start, label: startLabel))
                     }
-                    .pickerStyle(.segmented)
-                    .accessibilityLabel("Editing start or destination")
+                    .accessibilityLabel("Start, \(describe(start, label: startLabel))")
+                    .accessibilityHint("Opens the map to set the start")
 
+                    Button {
+                        picking = .end
+                    } label: {
+                        LabeledContent("Destination", value: describe(end, label: endLabel))
+                    }
+                    .accessibilityLabel("Destination, \(describe(end, label: endLabel))")
+                    .accessibilityHint("Opens the map to set the destination")
+                }
+
+                if route != nil {
+                    Section {
+                        Button {
+                            addReturnTrip()
+                        } label: {
+                            Label(addedReturn ? "Return trip added" : "Add return trip",
+                                  systemImage: "arrow.uturn.backward")
+                        }
+                        .disabled(start == nil || end == nil || addedReturn)
+                        .accessibilityLabel("Add return trip")
+                        Text(RouteEditPolicy.historyNote)
+                            .font(.caption)
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                }
+
+                Section {
+                    Toggle("Detect drive start and end", isOn: $autoDetect)
+                    Stepper(value: $radius, in: 100...600, step: 50) {
+                        Text("Radius: \(Int(radius)) m")
+                    }
+                    Text("A drive starts when you leave the start circle and ends when you enter the destination circle, only while Ghost Lap is open.")
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                } header: {
+                    Text("Auto-detect")
+                }
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .scrollContentBackground(.hidden)
+            .background(Theme.background.ignoresSafeArea())
+            .onAppear { if !DriveSafety.canEditRoutes(driveActive: coordinator.active != nil) { dismiss() } }
+            .onChange(of: coordinator.active != nil) { _, driving in
+                if !DriveSafety.canEditRoutes(driveActive: driving) { dismiss() }
+            }
+            .navigationTitle(route == nil ? "New route" : "Edit route")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { save() }.disabled(!canSave)
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { nameFocused = false }
+                        .accessibilityLabel("Dismiss keyboard")
+                }
+            }
+            .sheet(item: $picking) { target in
+                switch target {
+                case .start:
+                    RoutePointEditor(title: "Start", accent: Theme.accent, point: $start, label: $startLabel)
+                case .end:
+                    RoutePointEditor(title: "Destination", accent: Theme.good, point: $end, label: $endLabel)
+                }
+            }
+        }
+    }
+
+    private func describe(_ point: GeoPoint?, label: String) -> String {
+        guard let point else { return "Not set" }
+        if label.isEmpty {
+            return String(format: "%.4f, %.4f", point.latitude, point.longitude)
+        }
+        return label
+    }
+
+    private func addReturnTrip() {
+        guard let start, let end else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        let base = trimmed.isEmpty ? (route?.name ?? "Route") : trimmed
+        let reverse = SavedRoute(name: "\(base) (return)",
+                                 startLabel: endLabel,
+                                 endLabel: startLabel,
+                                 start: end,
+                                 end: start,
+                                 geofenceRadius: radius,
+                                 autoDetect: autoDetect)
+        modelContext.insert(reverse)
+        try? modelContext.save()
+        coordinator.syncGeofences()
+        addedReturn = true
+    }
+
+    private func save() {
+        guard let start, let end else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        if let route {
+            route.name = trimmed
+            route.startLabel = startLabel
+            route.endLabel = endLabel
+            route.start = start
+            route.end = end
+            route.geofenceRadius = radius
+            route.autoDetect = autoDetect
+        } else {
+            let new = SavedRoute(name: trimmed, startLabel: startLabel, endLabel: endLabel,
+                                 start: start, end: end, geofenceRadius: radius, autoDetect: autoDetect)
+            modelContext.insert(new)
+            UserDefaults.standard.set(new.id.uuidString, forKey: "selectedRouteID")
+            userPickedRoute = true
+        }
+        try? modelContext.save()
+        coordinator.requestPermissions()
+        coordinator.syncGeofences()
+        dismiss()
+    }
+}
+
+/// One focused sheet to set a start or destination: search, current location, and a center pin.
+struct RoutePointEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(DriveCoordinator.self) private var coordinator
+
+    let title: String
+    let accent: Color
+    @Binding var point: GeoPoint?
+    @Binding var label: String
+
+    @State private var camera: MapCameraPosition = .automatic
+    @State private var adjustingPin = false
+    @State private var ignoreCameraUpdates = false
+    @State private var query = ""
+    @State private var results: [RouteEditorView.PlaceResult] = []
+    @State private var searching = false
+    @State private var searchError: String?
+    @State private var showingPrivacyInfo = false
+    @FocusState private var searchFocused: Bool
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
                     HStack {
                         TextField("Search an address or place", text: $query)
                             .textInputAutocapitalization(.words)
                             .submitLabel(.search)
-                            .focused($focusedField, equals: .search)
+                            .focused($searchFocused)
                             .onSubmit { Task { await search() } }
                         if searching {
                             ProgressView()
@@ -92,9 +219,18 @@ struct RouteEditorView: View {
                                 .disabled(query.trimmingCharacters(in: .whitespaces).isEmpty)
                         }
                     }
-                    Text(SearchPrivacy.note)
-                        .font(.caption)
-                        .foregroundStyle(Theme.textSecondary)
+                    HStack(alignment: .top, spacing: 6) {
+                        Text(SearchPrivacy.shortNote)
+                            .font(.caption)
+                            .foregroundStyle(Theme.textSecondary)
+                        Button {
+                            showingPrivacyInfo = true
+                        } label: {
+                            Image(systemName: "info.circle")
+                                .font(.caption)
+                        }
+                        .accessibilityLabel("About search privacy")
+                    }
                     if let searchError {
                         Text(searchError).font(.caption).foregroundStyle(Theme.warning)
                     }
@@ -103,7 +239,7 @@ struct RouteEditorView: View {
                             apply(point: r.point, label: r.name)
                             results = []
                             query = ""
-                            focusedField = nil
+                            searchFocused = false
                         } label: {
                             VStack(alignment: .leading) {
                                 Text(r.name).foregroundStyle(Theme.textPrimary)
@@ -125,21 +261,13 @@ struct RouteEditorView: View {
                     }
                 }
 
-                Section("Map") {
+                Section {
                     ZStack {
                         MapReader { proxy in
                             Map(position: $camera) {
-                                if let start, !(adjustingPin && target == .start) {
-                                    Marker("Start", systemImage: "flag.fill", coordinate: start.coordinate)
-                                        .tint(Theme.accent)
-                                    MapCircle(center: start.coordinate, radius: radius)
-                                        .foregroundStyle(Theme.accent.opacity(0.15))
-                                }
-                                if let end, !(adjustingPin && target == .end) {
-                                    Marker("Destination", systemImage: "flag.checkered", coordinate: end.coordinate)
-                                        .tint(Theme.good)
-                                    MapCircle(center: end.coordinate, radius: radius)
-                                        .foregroundStyle(Theme.good.opacity(0.15))
+                                if let point, !adjustingPin {
+                                    Marker(title, systemImage: "mappin.circle.fill", coordinate: point.coordinate)
+                                        .tint(accent)
                                 }
                             }
                             .mapStyle(.standard(elevation: .flat))
@@ -148,8 +276,8 @@ struct RouteEditorView: View {
                             }
                             .onTapGesture { screenPoint in
                                 if let coordinate = proxy.convert(screenPoint, from: .local) {
-                                    apply(point: GeoPoint(coordinate), label: "Dropped pin")
-                                    focusedField = nil
+                                    apply(point: GeoPoint(coordinate), label: droppedLabel)
+                                    searchFocused = false
                                 }
                             }
                             .simultaneousGesture(dropPinGesture(proxy))
@@ -157,42 +285,19 @@ struct RouteEditorView: View {
                         if adjustingPin {
                             Image(systemName: "mappin.circle.fill")
                                 .font(.title)
-                                .foregroundStyle(target == .start ? Theme.accent : Theme.good)
+                                .foregroundStyle(accent)
                                 .shadow(color: .black.opacity(0.4), radius: 3)
                                 .allowsHitTesting(false)
-                                .accessibilityLabel(target == .start
-                                                    ? "Start pin. Drag the map to adjust."
-                                                    : "Destination pin. Drag the map to adjust.")
+                                .accessibilityLabel("\(title) pin. Drag the map to adjust.")
                         }
                     }
-                    .frame(height: 280)
+                    .frame(height: 320)
                     .listRowInsets(EdgeInsets())
                     .accessibilityElement(children: .contain)
 
                     Text(adjustingPin
                          ? "Drag the map to fine-tune the pin. The pin's position is what gets saved."
-                         : "Search, use your location, or touch and hold the map to drop a pin. Then drag the map to adjust it.")
-                        .font(.caption)
-                        .foregroundStyle(Theme.textSecondary)
-
-                    LabeledContent("Start", value: describe(start, label: startLabel))
-                    LabeledContent("Destination", value: describe(end, label: endLabel))
-                }
-
-                if route != nil {
-                    Section {
-                        Text(RouteEditPolicy.historyNote)
-                            .font(.caption)
-                            .foregroundStyle(Theme.textSecondary)
-                    }
-                }
-
-                Section("Auto-detect") {
-                    Toggle("Detect drive start and end", isOn: $autoDetect)
-                    Stepper(value: $radius, in: 100...600, step: 50) {
-                        Text("Geofence radius: \(Int(radius)) m")
-                    }
-                    Text("A drive starts when you leave the start circle and ends when you enter the destination circle. Works only while Ghost Lap is open on screen. A smaller radius gives more precise times.")
+                         : "Search, use your location, or touch and hold the map to drop a pin.")
                         .font(.caption)
                         .foregroundStyle(Theme.textSecondary)
                 }
@@ -200,57 +305,32 @@ struct RouteEditorView: View {
             .scrollDismissesKeyboard(.interactively)
             .scrollContentBackground(.hidden)
             .background(Theme.background.ignoresSafeArea())
-            // Routes are locked while a drive is timed (typing while driving): close the editor if a drive starts.
-            .onAppear { if !DriveSafety.canEditRoutes(driveActive: coordinator.active != nil) { dismiss() } }
-            .onChange(of: coordinator.active != nil) { _, driving in
-                if !DriveSafety.canEditRoutes(driveActive: driving) { dismiss() }
-            }
-            .onChange(of: target) { _, newTarget in
-                if let point = (newTarget == .start ? start : end) {
-                    beginAdjusting(at: point)
-                } else {
-                    adjustingPin = false
-                    ignoreCameraUpdates = true
-                    refitCamera()
-                }
-            }
-            .navigationTitle(route == nil ? "New route" : "Edit route")
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { save() }.disabled(!canSave)
+                    Button("Done") { dismiss() }
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
-                    Button("Done") { focusedField = nil }
+                    Button("Done") { searchFocused = false }
                         .accessibilityLabel("Dismiss keyboard")
                 }
             }
-            .onAppear { refitCamera() }
+            .alert("Search privacy", isPresented: $showingPrivacyInfo) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(SearchPrivacy.note)
+            }
+            .onAppear { setupCamera() }
         }
     }
 
-    // MARK: Actions
+    private var droppedLabel: String { "Dropped pin" }
 
-    private func describe(_ point: GeoPoint?, label: String) -> String {
-        guard let point else { return "Not set" }
-        let coords = String(format: "%.4f, %.4f", point.latitude, point.longitude)
-        return label.isEmpty ? coords : label
-    }
-
-    /// Place or replace the active point. Stays on that point so the pin can be dragged into place.
     private func apply(point: GeoPoint, label: String) {
-        switch target {
-        case .start:
-            start = point
-            startLabel = label
-        case .end:
-            end = point
-            endLabel = label
-        }
+        self.point = point
+        self.label = label
         beginAdjusting(at: point)
     }
 
@@ -267,11 +347,8 @@ struct RouteEditorView: View {
             return
         }
         guard adjustingPin else { return }
-        let point = GeoPoint(coordinate)
-        switch target {
-        case .start: start = point
-        case .end: end = point
-        }
+        point = GeoPoint(coordinate)
+        // Keep the existing address / "Dropped pin" label while the pin is only being fine-tuned.
     }
 
     private func dropPinGesture(_ proxy: MapProxy) -> some Gesture {
@@ -281,21 +358,17 @@ struct RouteEditorView: View {
                 guard case .second(true, let drag) = value,
                       let location = drag?.location,
                       let coordinate = proxy.convert(location, from: .local) else { return }
-                apply(point: GeoPoint(coordinate), label: "Dropped pin")
-                focusedField = nil
+                apply(point: GeoPoint(coordinate), label: droppedLabel)
+                searchFocused = false
             }
     }
 
-    private func refitCamera() {
-        let pts = [start, end].compactMap { $0 }
-        if pts.count == 1, let p = pts.first {
-            camera = .region(MKCoordinateRegion(center: p.coordinate,
-                                                span: MKCoordinateSpan(latitudeDelta: 0.05, longitudeDelta: 0.05)))
-        } else if let region = MapRegions.fitting(pts) {
-            camera = .region(region)
+    private func setupCamera() {
+        if let point {
+            beginAdjusting(at: point)
         } else if let loc = coordinator.lastLocation {
             camera = .region(MKCoordinateRegion(center: loc.coordinate,
-                                                span: MKCoordinateSpan(latitudeDelta: 0.2, longitudeDelta: 0.2)))
+                                                span: MKCoordinateSpan(latitudeDelta: 0.05, longitudeDelta: 0.05)))
         }
     }
 
@@ -309,7 +382,6 @@ struct RouteEditorView: View {
         let request = MKLocalSearch.Request()
         request.naturalLanguageQuery = text
         if let loc = coordinator.lastLocation {
-            // Only a rough area goes to Apple Maps, never the exact position (`SearchPrivacy`).
             let rough = SearchPrivacy.coarsened(GeoPoint(loc.coordinate))
             request.region = MKCoordinateRegion(center: rough.coordinate,
                                                 latitudinalMeters: SearchPrivacy.regionMeters,
@@ -322,35 +394,21 @@ struct RouteEditorView: View {
                 let subtitle = [placemark.thoroughfare, placemark.locality, placemark.administrativeArea]
                     .compactMap { $0 }
                     .joined(separator: ", ")
-                return PlaceResult(name: item.name ?? text, subtitle: subtitle,
-                                   point: GeoPoint(placemark.coordinate))
+                return RouteEditorView.PlaceResult(name: item.name ?? text, subtitle: subtitle,
+                                                   point: GeoPoint(placemark.coordinate))
             }
             if results.isEmpty { searchError = "No matches." }
         } catch {
             searchError = "Search failed: \(error.localizedDescription)"
         }
     }
+}
 
-    private func save() {
-        guard let start, let end else { return }
-        let trimmed = name.trimmingCharacters(in: .whitespaces)
-        if let route {
-            route.name = trimmed
-            route.startLabel = startLabel
-            route.endLabel = endLabel
-            route.start = start
-            route.end = end
-            route.geofenceRadius = radius
-            route.autoDetect = autoDetect
-        } else {
-            let new = SavedRoute(name: trimmed, startLabel: startLabel, endLabel: endLabel,
-                                 start: start, end: end, geofenceRadius: radius, autoDetect: autoDetect)
-            modelContext.insert(new)
-            UserDefaults.standard.set(new.id.uuidString, forKey: "selectedRouteID")
-        }
-        try? modelContext.save()
-        coordinator.requestPermissions()
-        coordinator.syncGeofences()
-        dismiss()
+extension RouteEditorView {
+    struct PlaceResult: Identifiable {
+        let id = UUID()
+        let name: String
+        let subtitle: String
+        let point: GeoPoint
     }
 }

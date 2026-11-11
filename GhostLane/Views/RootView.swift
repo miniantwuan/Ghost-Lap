@@ -31,46 +31,65 @@ struct RootView: View {
     }
 }
 
-/// Horizontal picker for the currently selected route, shared by several tabs through @AppStorage.
+/// Horizontal chips for the currently selected route, shared by Drive, Leave and History.
+///
+/// On first appearance (and again when the first GPS fix arrives) the chip whose start is nearest
+/// the current location is selected (`RouteAutoSelect`). A tap sets `userPickedRoute` for the rest
+/// of this scene session so later fixes do not steal the choice.
 struct RoutePickerBar: View {
     let routes: [SavedRoute]
     @Binding var selectedID: String
+    @Environment(DriveCoordinator.self) private var coordinator
+    @SceneStorage("ghostlane.userPickedRoute") private var userPickedRoute = false
 
     var body: some View {
         if routes.isEmpty {
             EmptyView()
         } else {
-            Menu {
-                ForEach(routes, id: \.id) { route in
-                    Button {
-                        selectedID = route.id.uuidString
-                    } label: {
-                        if route.id.uuidString == selectedID {
-                            Label(route.name, systemImage: "checkmark")
-                        } else {
-                            Text(route.name)
-                        }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(routes, id: \.id) { route in
+                        chip(route)
                     }
                 }
-            } label: {
-                HStack {
-                    Image(systemName: "signpost.right.fill")
-                        .foregroundStyle(Theme.accent)
-                    Text(currentName)
-                        .font(.headline)
-                        .foregroundStyle(Theme.textPrimary)
-                    Spacer()
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.caption)
-                        .foregroundStyle(Theme.textSecondary)
-                }
-                .ghostCard()
+            }
+            .accessibilityElement(children: .contain)
+            .onAppear { applyAutoSelect() }
+            .onChange(of: coordinator.lastLocation != nil) { _, hasFix in
+                if hasFix { applyAutoSelect() }
             }
         }
     }
 
-    private var currentName: String {
-        routes.first(where: { $0.id.uuidString == selectedID })?.name ?? routes.first?.name ?? "Pick a route"
+    private func chip(_ route: SavedRoute) -> some View {
+        let isSelected = route.id == routes.selected(selectedID)?.id
+        return Button {
+            selectedID = route.id.uuidString
+            userPickedRoute = true
+        } label: {
+            Text(route.name)
+                .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                .foregroundStyle(isSelected ? Theme.accent : Theme.textPrimary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(isSelected ? Theme.accent.opacity(0.22) : Theme.card, in: Capsule())
+                .overlay(Capsule().stroke(isSelected ? Theme.accent : Theme.cardStroke, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(route.name)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func applyAutoSelect() {
+        let candidates = routes.map { RouteAutoSelect.Candidate(id: $0.id, start: $0.start) }
+        let current = UUID(uuidString: selectedID)
+        let here = coordinator.lastLocation.map { GeoPoint($0.coordinate) }
+        if let id = RouteAutoSelect.selectedID(routes: candidates,
+                                               currentLocation: here,
+                                               currentSelection: current,
+                                               userPickedManually: userPickedRoute) {
+            selectedID = id.uuidString
+        }
     }
 }
 
