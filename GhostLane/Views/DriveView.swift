@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 import CoreLocation
 import UIKit
+import MapKit
 
 /// Home tab: start/stop a drive, see the live ghost delta, and report police with one tap.
 struct DriveView: View {
@@ -11,69 +12,30 @@ struct DriveView: View {
     @State private var confirmDiscard = false
     @State private var showingNewRoute = false
     @State private var now = Date()
+    @State private var driveCamera: MapCameraPosition = .userLocation(followsHeading: false, fallback: .automatic)
     /// Refreshed by a timer so the Discard menu is not rebuilt inside a TimelineView (it could close while open).
     @State private var moving = false
     private let movingClock = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
-    @ScaledMetric(relativeTo: .largeTitle) private var heroSize = GhostDeltaStyle.heroPointSize
     private let clock = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
     private var route: SavedRoute? { routes.selected(selectedRouteID) }
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 16) {
-                    // While a drive is being timed the idle clutter is hidden so Stop is visible without scrolling.
-                    if coordinator.active == nil {
-                        header
-                        Text(LocationAccessPolicy.openAppNote)
-                            .font(.footnote)
-                            .foregroundStyle(Theme.textSecondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    if !coordinator.isAuthorized {
-                        permissionCard
-                    }
-                    ForEach(coordinator.issues, id: \.self) { issue in
-                        issueCard(issue)
-                    }
-                    if routes.isEmpty {
-                        EmptyStateView(
-                            systemImage: "map",
-                            title: "No route yet",
-                            message: "Add your commute. Every drive gets timed, and your fastest becomes the ghost to beat.",
-                            actionTitle: "Add your commute") {
-                                showingNewRoute = true
-                            }
-                            .ghostCard()
-                    } else {
-                        if coordinator.active == nil {
-                            RoutePickerBar(routes: routes, selectedID: $selectedRouteID)
-                        }
-                        if let active = coordinator.active {
-                            activeCard(active)
-                        } else if let route {
-                            idleCard(route)
-                        }
-                    }
-                    if let result = coordinator.lastResult {
-                        resultCard(result)
-                    }
-                    ForEach(coordinator.warnings) { warning in
-                        warningCard(warning)
-                    }
-                    if let msg = coordinator.statusMessage {
-                        Text(msg)
-                            .font(.footnote)
-                            .foregroundStyle(Theme.textSecondary)
-                    }
+            Group {
+                if let active = coordinator.active {
+                    drivingScreen(active)
+                } else {
+                    idleScroll
                 }
-                .padding(16)
             }
             .ghostScreen()
             .navigationTitle("Ghost Lap")
             .sheet(isPresented: $showingNewRoute) {
                 RouteEditorView(route: nil)
+            }
+            .sheet(item: resultSheet) { result in
+                DriveSummarySheet(result: result)
             }
             .navigationBarTitleDisplayMode(coordinator.active == nil ? .large : .inline)
             .onReceive(clock) { now = $0 }
@@ -82,7 +44,11 @@ struct DriveView: View {
             .onAppear { refreshMoving() }
             .onReceive(movingClock) { _ in refreshMoving() }
             .onChange(of: coordinator.active == nil) { _, ended in
-                if ended { refreshMoving() }
+                if ended {
+                    refreshMoving()
+                } else {
+                    driveCamera = .userLocation(followsHeading: false, fallback: .automatic)
+                }
             }
             // The car started moving: close an open Discard or "Save anyway?" dialog right away. (The coordinator also
             // refuses the discard itself, in case a tap lands before this runs.)
@@ -108,6 +74,191 @@ struct DriveView: View {
     }
 
     // MARK: Pieces
+
+    private var resultSheet: Binding<DriveResult?> {
+        Binding(
+            get: { coordinator.lastResult },
+            set: { if $0 == nil { coordinator.dismissResult() } }
+        )
+    }
+
+    private var idleScroll: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                header
+                Text(LocationAccessPolicy.openAppNote)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !coordinator.isAuthorized {
+                    permissionCard
+                }
+                ForEach(coordinator.issues, id: \.self) { issue in
+                    issueCard(issue)
+                }
+                if routes.isEmpty {
+                    EmptyStateView(
+                        systemImage: "map",
+                        title: "No route yet",
+                        message: "Add your commute. Every drive gets timed, and your fastest becomes the ghost to beat.",
+                        actionTitle: "Add your commute") {
+                            showingNewRoute = true
+                        }
+                        .ghostCard()
+                } else {
+                    RoutePickerBar(routes: routes, selectedID: $selectedRouteID)
+                    if let route {
+                        idleCard(route)
+                    }
+                }
+                ForEach(coordinator.warnings) { warning in
+                    warningCard(warning)
+                }
+                if let msg = coordinator.statusMessage {
+                    Text(msg)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+            }
+            .padding(16)
+        }
+    }
+
+    private func drivingScreen(_ state: ActiveDriveState) -> some View {
+        ZStack(alignment: .top) {
+            Map(position: $driveCamera, interactionModes: MapInteractionModes()) {
+                UserAnnotation()
+                if state.points.count > 1 {
+                    MapPolyline(coordinates: state.points.coordinates)
+                        .stroke(Theme.accent, lineWidth: 6)
+                }
+            }
+            .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
+            .mapControlVisibility(.hidden)
+            .accessibilityLabel("Live drive map")
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: 8) {
+                    liveStats(state)
+                    VStack(spacing: 4) {
+                        if state.autoStarted {
+                            Text("Auto")
+                                .font(.caption2.weight(.heavy))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Theme.accent.opacity(0.22), in: Capsule())
+                                .foregroundStyle(Theme.accent)
+                                .accessibilityLabel("Started automatically")
+                        }
+                        discardMenu
+                    }
+                }
+                ForEach(coordinator.issues, id: \.self) { issue in
+                    issueCard(issue)
+                }
+                ForEach(coordinator.warnings) { warning in
+                    warningCard(warning)
+                }
+                Spacer(minLength: 8)
+                stopButton
+            }
+            .padding(16)
+        }
+        .onAppear {
+            driveCamera = .userLocation(followsHeading: false, fallback: .automatic)
+        }
+        .confirmationDialog("Discard this drive?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+            Button("Discard drive", role: .destructive) { coordinator.cancelDrive(byUser: true) }
+            Button("Keep driving", role: .cancel) {}
+        } message: {
+            Text("Nothing will be saved.")
+        }
+        .confirmationDialog(
+            coordinator.stopOffer?.reason.offerTitle ?? "",
+            isPresented: Binding(get: { coordinator.stopOffer != nil },
+                                 set: { if !$0 { coordinator.dismissStopOffer() } }),
+            titleVisibility: .visible,
+            presenting: coordinator.stopOffer
+        ) { offer in
+            Button("Save anyway (not a ghost)") { coordinator.saveStopOfferAnyway(offer) }
+            Button("Discard drive", role: .destructive) { coordinator.cancelDrive(byUser: true) }
+            Button("Keep driving", role: .cancel) {}
+        } message: { _ in
+            Text("A run saved anyway is kept in History but never counts toward your ghost, average or predictions.")
+        }
+    }
+
+    private func liveStats(_ state: ActiveDriveState) -> some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let elapsed = max(0, context.date.timeIntervalSince(state.startedAt))
+            HStack(spacing: 10) {
+                liveStat(title: "Elapsed",
+                         value: TimeUtils.stopwatchString(elapsed),
+                         spoken: "Elapsed, \(TimeUtils.durationString(elapsed))")
+                liveStat(title: "Distance",
+                         value: RouteDistance.milesString(state.distanceMeters),
+                         spoken: "Distance, \(RouteDistance.milesString(state.distanceMeters))")
+                if let delta = coordinator.ghostDelta {
+                    liveStat(title: "Ghost",
+                             value: TimeUtils.signedDeltaString(delta),
+                             subtitle: GhostDeltaStyle.caption(delta),
+                             color: deltaColor(delta),
+                             spoken: GhostDeltaStyle.spoken(delta))
+                } else {
+                    liveStat(title: "Ghost",
+                             value: "—",
+                             subtitle: "No ghost yet",
+                             spoken: "Ghost, no ghost yet")
+                }
+            }
+            .padding(12)
+            .background(Theme.card.opacity(0.94), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(Theme.cardStroke, lineWidth: 1)
+            )
+        }
+    }
+
+    private func liveStat(title: String, value: String, subtitle: String? = nil,
+                          color: Color = Theme.textPrimary, spoken: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title.uppercased())
+                .font(.caption.weight(.semibold))
+                .tracking(1.0)
+                .foregroundStyle(Theme.textSecondary)
+            Text(value)
+                .font(.system(.title2, design: .rounded).weight(.bold))
+                .monospacedDigit()
+                .minimumScaleFactor(0.6)
+                .lineLimit(1)
+                .foregroundStyle(color)
+            if let subtitle {
+                Text(subtitle)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(color)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
+    }
+
+    private var stopButton: some View {
+        Button {
+            coordinator.requestStop()
+        } label: {
+            Label("Stop", systemImage: "stop.fill")
+                .font(.title2.weight(.bold))
+                .frame(maxWidth: .infinity, minHeight: 72)
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.large)
+        .foregroundStyle(Theme.onAccent)
+    }
+
 
     private var header: some View {
         HStack(spacing: 10) {
@@ -181,83 +332,6 @@ struct DriveView: View {
         .ghostCard()
     }
 
-    private func activeCard(_ state: ActiveDriveState) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                SectionTitle("Driving")
-                if state.autoStarted {
-                    Text("Auto")
-                        .font(.caption2.weight(.heavy))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Theme.accent.opacity(0.2), in: Capsule())
-                        .foregroundStyle(Theme.accent)
-                        .accessibilityLabel("Started automatically")
-                }
-                Spacer()
-                discardMenu
-            }
-            .confirmationDialog("Discard this drive?", isPresented: $confirmDiscard, titleVisibility: .visible) {
-                Button("Discard drive", role: .destructive) { coordinator.cancelDrive(byUser: true) }
-                Button("Keep driving", role: .cancel) {}
-            } message: {
-                Text("Nothing will be saved.")
-            }
-            if let delta = coordinator.ghostDelta {
-                // The ghost delta is the hero: biggest type, sign and caption, not color alone.
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(TimeUtils.signedDeltaString(delta))
-                        .font(.system(size: heroSize, weight: .heavy, design: .rounded))
-                        .monospacedDigit()
-                        .minimumScaleFactor(0.6)
-                        .lineLimit(1)
-                        .foregroundStyle(deltaColor(delta))
-                    Text(GhostDeltaStyle.caption(delta))
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(deltaColor(delta))
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(GhostDeltaStyle.spoken(delta))
-                stopwatch(state, size: .title)
-            } else {
-                // No ghost yet (first run on this route): the stopwatch stays the big number.
-                stopwatch(state, size: nil)
-                if let total = coordinator.ghostTotalDuration {
-                    Label("Ghost: \(TimeUtils.durationString(total))", systemImage: "timer")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(Theme.ghost)
-                }
-            }
-            Label(String(format: "%.1f mi", state.distanceMeters / 1609.344), systemImage: "mappin.and.ellipse")
-                .font(.footnote)
-                .foregroundStyle(Theme.textSecondary)
-
-            Button {
-                coordinator.requestStop()
-            } label: {
-                Label("Stop", systemImage: "stop.fill")
-                    .font(.title2.weight(.bold))
-                    .frame(maxWidth: .infinity, minHeight: 72)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .confirmationDialog(
-                coordinator.stopOffer?.reason.offerTitle ?? "",
-                isPresented: Binding(get: { coordinator.stopOffer != nil },
-                                     set: { if !$0 { coordinator.dismissStopOffer() } }),
-                titleVisibility: .visible,
-                presenting: coordinator.stopOffer
-            ) { offer in
-                Button("Save anyway (not a ghost)") { coordinator.saveStopOfferAnyway(offer) }
-                Button("Discard drive", role: .destructive) { coordinator.cancelDrive(byUser: true) }
-                Button("Keep driving", role: .cancel) {}
-            } message: { _ in
-                Text("A run saved anyway is kept in History but never counts toward your ghost, average or predictions.")
-            }
-        }
-        .ghostCard(tint: Theme.accent.opacity(0.5))
-    }
-
     /// Updates `moving` from the latest fix, only while a drive is in progress.
     private func refreshMoving() {
         let value = coordinator.active != nil && coordinator.isMovingNow
@@ -272,7 +346,9 @@ struct DriveView: View {
         } label: {
             Image(systemName: "ellipsis.circle")
                 .font(.title3)
+                .foregroundStyle(Theme.textPrimary)
                 .frame(minWidth: 44, minHeight: 44)
+                .background(Theme.card.opacity(0.94), in: Circle())
         }
         .accessibilityLabel("More")
         .disabled(moving)
@@ -284,62 +360,6 @@ struct DriveView: View {
         case .even: return Theme.textPrimary
         case .behind: return Theme.warning
         }
-    }
-
-    @ViewBuilder
-    private func stopwatch(_ state: ActiveDriveState, size: Font?) -> some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            let text = TimeUtils.stopwatchString(context.date.timeIntervalSince(state.startedAt))
-            if let size {
-                Text(text)
-                    .font(size.weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.textPrimary)
-            } else {
-                Text(text)
-                    .font(.system(size: 54, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.accent)
-            }
-        }
-    }
-
-    private func resultCard(_ result: DriveResult) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                SectionTitle(result.wasBest ? "New ghost" : "Drive saved")
-                Spacer()
-                Button {
-                    coordinator.dismissResult()
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(Theme.textSecondary)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Dismiss")
-            }
-            Text(TimeUtils.durationString(result.duration))
-                .font(.system(size: 34, weight: .bold, design: .rounded))
-                .foregroundStyle(result.wasBest ? Theme.good : Theme.textPrimary)
-            if let note = result.note {
-                Text(note)
-                    .font(.footnote)
-                    .foregroundStyle(Theme.warning)
-            }
-            if let best = result.previousBest {
-                Text("Previous ghost \(TimeUtils.durationString(best))")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.textSecondary)
-            }
-            if let avg = result.average {
-                Text("Average before this run \(TimeUtils.durationString(avg))")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.textSecondary)
-            }
-        }
-        .ghostCard(tint: (result.wasBest ? Theme.good : Theme.ghost).opacity(0.5))
     }
 
     private func warningCard(_ warning: PatternWarning) -> some View {

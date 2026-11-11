@@ -25,6 +25,8 @@ struct DriveResult: Identifiable {
     let autoStarted: Bool
     /// Set when the run was saved but cannot count (saved with "Save anyway").
     var note: String? = nil
+    /// The saved drive, so the after-drive summary can open it. Nil if the run was not kept.
+    var driveID: UUID? = nil
 }
 
 /// A manual Stop away from the destination: waiting for the driver to choose "Save anyway", "Discard" or "Keep driving".
@@ -463,7 +465,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         lastResult = DriveResult(routeName: route.name, duration: duration, wasBest: wasBest,
                                  previousBest: priorStats?.best, average: priorStats?.average,
                                  autoStarted: state.autoStarted,
-                                 note: savedAnyway ? DrivePolicy.saveAnywayNote : nil)
+                                 note: savedAnyway ? DrivePolicy.saveAnywayNote : nil,
+                                 driveID: drive.id)
         if let reason { statusMessage = reason }
     }
 

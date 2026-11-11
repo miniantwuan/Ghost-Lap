@@ -38,6 +38,7 @@ struct HistoryView: View {
             }
             .ghostScreen()
             .navigationTitle("History")
+            .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $showingNewRoute) {
                 RouteEditorView(route: nil)
             }
@@ -48,12 +49,12 @@ struct HistoryView: View {
     private func historyContent(_ route: SavedRoute) -> some View {
         let drives = route.drives.sorted { $0.departure > $1.departure }
         let stats = route.stats
-        List {
-            Section {
-                RoutePickerBar(routes: routes, selectedID: $selectedRouteID)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-            }
+        VStack(spacing: 0) {
+            RoutePickerBar(routes: routes, selectedID: $selectedRouteID)
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                .padding(.bottom, 8)
+            List {
             if let stats {
                 Section {
                     HStack(spacing: 10) {
@@ -111,6 +112,8 @@ struct HistoryView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .contentMargins(.top, 0, for: .scrollContent)
+            }
     }
 }
 

@@ -40,7 +40,7 @@ struct BreadcrumbPoint: Codable, Hashable {
     var lat: Double
     var lon: Double
     var t: Double
-    /// Meters per second, or nil when the GPS gave no valid speed (CoreLocation reports -1). Never stored as 0.
+    /// Meters per second, or nil when the GPS gave no valid speed (CoreLocation reports -1). Zero (stopped) is valid.
     var speed: Double?
 
     init(lat: Double, lon: Double, t: Double, speed: Double? = nil) {

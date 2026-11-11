@@ -1,6 +1,6 @@
 # Ghost Lap device walkthrough
 
-A short hands-on checklist for a new TestFlight build on Anthony’s iPhone. The user-facing name is Ghost Lap. The app tracks only while it is open (When In Use location, never Always). Written 10 Nov 2026 (America/New_York).
+A short hands-on checklist for a new TestFlight build on Anthony’s iPhone. The user-facing name is Ghost Lap. The app tracks only while it is open (When In Use location, never Always). Written 11 Nov 2026 (America/New_York).
 
 ## First launch
 
@@ -12,16 +12,16 @@ A short hands-on checklist for a new TestFlight build on Anthony’s iPhone. The
 
 - On Drive, Routes, Leave, or History, when there is no route yet, tap **Add your commute** (or + on Routes).
 - Type a name.
-- Tap **Start**. Search an address, tap **Use my current location**, or touch and hold the map to drop a pin. Drag the map to fine-tune; the pin’s position is what is saved. Tap **Done**.
+- Tap **Start**. Search an address, tap **Use my current location**, or touch and hold the map to drop a pin. If GPS is already available, the sheet opens with a pin on your current location so **Done** is enabled. **Done** stays off until a point is set. Drag the map to fine-tune; the pin’s position is what is saved.
 - Tap **Destination** and do the same.
-- Each row should then show the address, or “Dropped pin” / coordinates if there was no address.
+- Each row should then show the address, or “Dropped pin” / “Current location” / coordinates if there was no address.
 - Save. Radius and auto-detect are in a compact section at the bottom; leave them if you do not need to change them.
 
 ## Edit a route and add a return trip
 
 - On Routes, tap a row (not a radio circle — there aren’t any). The editor opens. Swipe left still deletes.
 - Change the name, start, or destination the same way as above. Past drives stay on the route and keep their times.
-- Tap **Add return trip** (also available from a long-press context menu on the row). A reversed copy appears in the list, named “<name> (return)”.
+- Tap **Add return trip**. It is only queued: **Cancel** leaves no extra route. After **Save**, a reversed copy named “<name> (return)” appears in the list. The row’s long-press menu still adds a return trip immediately (there is no Cancel there).
 
 ## Switch route
 
@@ -32,15 +32,33 @@ A short hands-on checklist for a new TestFlight build on Anthony’s iPhone. The
 
 ## Start a drive
 
-- On Drive, with a route selected and location allowed, tap **Start drive**. The stopwatch (and ghost delta, if you already have a ghost) should run.
+- On Drive, with a route selected and location allowed, tap **Start drive**. The screen becomes a live map that follows you and draws the path as you go. It does not pan or zoom while you are driving (so it stays glanceable).
+- The overlay at the top shows **Elapsed**, **Distance** so far, and **Ghost** (the signed delta plus “ahead of ghost” / “behind ghost” / “even with ghost”, or “No ghost yet” on a first run). Type is large; the numbers sit on a dark card.
+- **Stop** is the large button at the bottom of the map. **Report police** stays pinned above the tab bar.
 - Leaving Ghost Lap or locking the phone pauses or ends the run per the existing away rules (under 15 s ignored; up to 5 min paused and not ghost-eligible; over 5 min discarded).
 - Stop saves a real arrival; away from the destination you get Save anyway / Discard / Keep driving.
+
+## After a drive
+
+- When a run is saved, a summary sheet opens: the route drawn as a speed heat map (slow is red, fast is mint), plus **Time**, **Distance**, **Average**, **Top speed**, and the result vs the ghost (“New ghost”, “Vs ghost”, or “Not counted”).
+- Tap **Done** (or swipe down) to close it. The Drive tab goes back to the ready card with no leftover “New ghost” card and no empty gap above **Report police**.
+- The same summary is later available from History → **All drives** → tap a drive.
+
+## History
+
+- The title is a compact inline “History”, with the route chips directly underneath. There should not be a large empty band above the chips.
+- Ghost / average / worst, the chart, and **All drives** follow below. Tapping a drive opens the speed-map summary.
 
 ## Report police
 
 - On Drive, tap **Report police**. A logged report shows a snackbar with Undo. The report stays on this phone.
 - If the phone is locked in a way that blocks protected data, you should hear or see “Unlock your phone to log a report.” and nothing is written.
 - Siri: “Report police in Ghost Lap”. Same rules as the button (the app opens, then logs). The spoken result should confirm or explain a refusal, without a coordinate.
+
+## Police tab
+
+- The map is tall (about half the screen). You can pan and zoom. The arrow control recenters on you.
+- Each of your reports is a shield pin. Tapping a row under **Recent reports** (or a recurring pattern) jumps the map to that spot.
 
 ## Keyboard
 
