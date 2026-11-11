@@ -98,7 +98,8 @@ struct RouteEditorView: View {
                     Toggle("Detect drive start and end", isOn: $autoDetect)
                         .ghostFormRow()
                     Stepper(value: $radius, in: 100...600, step: 50) {
-                        Text("Radius: \(Int(radius)) m")
+                        Text("Start/end circle: \(Int(radius)) m")
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .ghostFormRow()
                     Text("A drive starts when you leave the start circle and ends when you enter the destination circle, only while Ghost Lap is open.")

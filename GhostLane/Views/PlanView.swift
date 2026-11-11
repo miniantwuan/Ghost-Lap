@@ -82,9 +82,9 @@ struct PlanView: View {
     private func detail(_ p: DurationPrediction) -> String {
         let type = DayType.of(now, calendar: calendar).label
         if p.isLowConfidence {
-            return "Low confidence: no \(type) drives close to this time of day, so this is a plain average of \(p.sampleCount) \(type) drives."
+            return "Rough guess: average of \(p.sampleCount) \(type) drives, none near this time."
         }
-        return "Typically within ±\(TimeUtils.durationString(p.spread)). Based on \(p.sampleCount) \(type) drives, weighted toward this time of day and the same weekday."
+        return "Usually ±\(TimeUtils.durationString(p.spread)). From \(p.sampleCount) \(type) drives near this time."
     }
 
     private func adviceCard(_ advice: LeaveAdvice?) -> some View {
@@ -94,11 +94,11 @@ struct PlanView: View {
                 Text("Leave in \(advice.minutesFromNow) min and you'll typically arrive at about the same time.")
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(Theme.textPrimary)
-                Text("Depart \(advice.departure.formatted(date: .omitted, time: .shortened)) → arrive \(advice.arrival.formatted(date: .omitted, time: .shortened)) (leaving now: \(advice.arrivalIfLeaveNow.formatted(date: .omitted, time: .shortened)))")
+                Text("Leave \(advice.departure.formatted(date: .omitted, time: .shortened)), arrive \(advice.arrival.formatted(date: .omitted, time: .shortened)). Now: \(advice.arrivalIfLeaveNow.formatted(date: .omitted, time: .shortened)).")
                     .font(.subheadline)
                     .foregroundStyle(Theme.ghost)
             } else {
-                Text("Leaving now is as good as it gets for the next hour. Waiting won't get you there any earlier.")
+                Text("Go now. Waiting won't help for the next hour.")
                     .font(.subheadline)
                     .foregroundStyle(Theme.textPrimary)
             }

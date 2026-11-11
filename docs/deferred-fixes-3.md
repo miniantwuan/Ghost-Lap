@@ -1,0 +1,29 @@
+# Deferred review fixes 3 (after d8fd01f)
+
+Written 11 Nov 2026 (America/New_York) by the iOS developer. Batch of leftover Slop Checker Medium and Low copy items from `docs/slop-review.md` (that file was not edited). Anthony’s locked copy is unchanged: “beat your best”, the Ghost name, the Ghost Lap display name, and no race or mph bragging. Items already handled in TestFlight fix rounds 1–5, `docs/ui-audit-fixes.md`, `docs/deferred-fixes-1.md`, `docs/deferred-fixes-2.md`, or the phase 2 group (d) slop pass (`docs/phase2-group-d.md`), or made moot by When In Use / no-notification tracking, are listed as skipped. The leftover ui-audit P1-4 sun / light / Increase Contrast item in `docs/deferred-fixes-1.md` is now marked Declined (Anthony keeps the app dark-only, relayed by the CEO). One local commit, pushed to `main` with `[skip ci]`. No Codemagic workflow was started.
+
+Every copy change was checked against rule 6.17 and `docs/device-walkthrough.md`: the new strings are shorter or the same length except the route-editor stepper, which is allowed to wrap so it cannot clip at large Dynamic Type. No tight chips, tiles, or buttons grew.
+
+| Item | Status | Note |
+|---|---|---|
+| slop Medium. `New best: …!` notification | Skipped | Phase 2 group (a) removed all notifications. There is no “New best” (or “!”) banner left to strip. Arrival feedback is the in-app summary sheet (“New ghost”). |
+| slop Medium. Tab titles vs tab names | Skipped | Already matched via `ghostChrome`: Drive, Leave, Police, History, Routes (TestFlight layout chrome / later rounds). No “Ghost Lane”, “Leave time”, or “Police reports” navigation titles remain. |
+| slop Medium. Plan “Low confidence…” | Fixed | “Low confidence: no weekday drives close to this time of day, so this is a plain average of N weekday drives.” → “Rough guess: average of N weekday drives, none near this time.” |
+| slop Medium. Plan “Typically within ±…” | Fixed | “Typically within ±4m. Based on N weekday drives, weighted toward this time of day and the same weekday.” → “Usually ±4m. From N weekday drives near this time.” (`TimeUtils.durationString` still supplies the spread.) |
+| slop Medium. Plan “Depart → arrive (leaving now)” | Fixed | “Depart 8:10 AM → arrive 8:42 AM (leaving now: 8:41 AM)” → “Leave 8:10 AM, arrive 8:42 AM. Now: 8:41 AM.” (system short time format). |
+| slop Medium. Plan “Leaving now is as good as it gets…” | Fixed | “Leaving now is as good as it gets for the next hour. Waiting won't get you there any earlier.” → “Go now. Waiting won't help for the next hour.” |
+| slop Medium. Templated empty states | Skipped | Reviewer marked them fine for a personal app. Drive, Leave, History, and Routes already use an **Add your commute** button that opens the editor (they no longer say “go to the Routes tab”). |
+| slop Medium. Drive empty “race your best one” | Skipped | Phase 2 group (d) already rewrote this to “Add your commute. Every drive gets timed, and your fastest becomes the ghost to beat.” (no “race”, keeps “beat”). |
+| slop Medium. Drive ready “learn your commute” | Skipped | Phase 2 group (d) already rewrote this to “No drives yet. Start one to set your first ghost.” |
+| slop Low. “Route no longer exists; drive discarded.” | Fixed | → “Route was deleted, so this drive wasn't saved.” Shown as the short Drive status note after a finish whose route is gone. |
+| slop Low. “Drive discarded (shorter than a minute).” | Skipped | Already rewritten as “Drive not saved: it was far shorter than this route normally takes.” (`DriveRejectReason.tooShort`). The floor is `max(20s, 0.4 × typical)`, not one minute, so the reviewer’s “Not saved: under a minute.” would be wrong. |
+| slop Low. Drive detail “Started automatically by the start geofence.” | Skipped | That caption is gone from the one-screen summary (TestFlight 4). Live Drive shows a small **Auto** tag (VoiceOver: “Started automatically”). |
+| slop Low. Route editor “geofence radius” | Fixed | The visible stepper no longer said “geofence”, but it still said “Radius: 250 m”. It now says “Start/end circle: 250 m” and wraps at large type so the longer label cannot clip. The caption already talks about the start and destination circles. |
+| slop Low. “No GPS breadcrumb was recorded…” | Fixed | “No GPS breadcrumb was recorded for this drive.” → “No route map for this drive.” Shorter, so the one-screen summary has more room, not less. |
+| slop Low. “Set which point?” | Skipped | Removed in TestFlight 2. The editor opens a focused **Start** or **Destination** sheet. |
+| slop Low. Raw “Search failed: …” system error | Skipped | Reviewer marked the raw `localizedDescription` acceptable. A generic “Check your connection.” can be wrong (no network vs. no results vs. a Maps error). |
+| slop Low. Police pattern-rule paragraph | Fixed | “No recurring patterns yet. A pattern needs reports near the same spot on at least 2 of the last 4 of the same weekday, within about an hour of each other.” → “No patterns yet. A spot counts after 2 of the last 4 reports on the same weekday and around the same time.” Keeps “2 of the last 4” to match `SightingAnalyzer` (`minimumHits` 2, `lookbackOccurrences` 4, `windowMinutes` 60). The reviewer’s shorter “2 reports on the same weekday and time” would drop the lookback. |
+| slop Low. “Recent reports (swipe to delete)” | Fixed | Header is now “Recent reports”. When there is at least one report, a footer says “Swipe a report to delete it.” (confirmation dialog unchanged). |
+| slop Low. Routes “Tip: …” | Skipped | Removed in TestFlight 2. “Add return trip” is a visible editor button (queued until Save) and stays in the row context menu. |
+| slop Low. History “or leave your start area…” | Skipped | Reviewer marked this line fine. |
+| slop Low. README en dashes | Skipped | Build guide, not user-facing copy. The reviewer said it has no slop; the en dashes are consistent feature-list separators. |

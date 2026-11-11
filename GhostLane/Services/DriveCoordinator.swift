@@ -434,7 +434,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         }
 
         guard let container, let route = fetchRoute(id: state.routeID) else {
-            statusMessage = "Route no longer exists; drive discarded."
+            statusMessage = "Route was deleted, so this drive wasn't saved."
             return
         }
 

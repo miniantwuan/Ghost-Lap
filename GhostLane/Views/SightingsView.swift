@@ -45,7 +45,7 @@ struct SightingsView: View {
 
                         Section {
                             if patterns.isEmpty {
-                                Text("No recurring patterns yet. A pattern needs reports near the same spot on at least 2 of the last 4 of the same weekday, within about an hour of each other.")
+                                Text("No patterns yet. A spot counts after 2 of the last 4 reports on the same weekday and around the same time.")
                                     .font(.subheadline)
                                     .foregroundStyle(Theme.textSecondary)
                                     .listRowBackground(Color.clear)
@@ -109,7 +109,11 @@ struct SightingsView: View {
                                 }
                             }
                         } header: {
-                            SectionTitle("Recent reports (swipe to delete)")
+                            SectionTitle("Recent reports")
+                        } footer: {
+                            if !sightings.isEmpty {
+                                Text("Swipe a report to delete it.")
+                            }
                         }
                     }
                     .ghostList()

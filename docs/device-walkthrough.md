@@ -24,7 +24,7 @@ A short hands-on checklist for a new TestFlight build on Anthony’s iPhone. The
 - Tap **Start**. Search an address, tap **Use my current location**, or touch and hold the map to drop a pin. If GPS is already available, the sheet opens with a pin on your current location so **Done** is enabled. **Done** stays off until a point is set. Drag the map to fine-tune; the pin’s position is what is saved.
 - Tap **Destination** and do the same.
 - Each row should then show the address, or “Dropped pin” / “Current location” / coordinates if there was no address.
-- Save. Radius and auto-detect are in a compact section at the bottom; leave them if you do not need to change them.
+- Save. Start/end circle size and auto-detect are in a compact section at the bottom; leave them if you do not need to change them.
 
 ## Edit a route and add a return trip
 

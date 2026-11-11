@@ -60,7 +60,7 @@ struct DriveDetailView: View {
             }
 
             if points.isEmpty {
-                Text("No GPS breadcrumb was recorded for this drive.")
+                Text("No route map for this drive.")
                     .font(.footnote)
                     .foregroundStyle(Theme.textSecondary)
             }
