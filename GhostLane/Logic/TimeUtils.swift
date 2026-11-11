@@ -69,4 +69,38 @@ enum TimeUtils {
         let ss = s < 10 ? "0\(s)" : "\(s)"
         return "\(sign)\(m):\(ss)"
     }
+
+    /// Inline nav title for a saved drive, e.g. "Wed, Nov 11 · 6:50–7:35 AM" in en_US.
+    /// Date and time pieces come from the locale's formatters, not a hardcoded English pattern.
+    static func driveSummaryTitle(departure: Date, arrival: Date,
+                                  locale: Locale = .current,
+                                  calendar: Calendar = .current) -> String {
+        let dateFormatter = DateFormatter()
+        dateFormatter.locale = locale
+        dateFormatter.calendar = calendar
+        dateFormatter.timeZone = calendar.timeZone
+        dateFormatter.setLocalizedDateFormatFromTemplate("EEEMMMd")
+        let datePart = dateFormatter.string(from: departure)
+
+        let end = arrival < departure ? departure : arrival
+        let intervalFormatter = DateIntervalFormatter()
+        intervalFormatter.locale = locale
+        intervalFormatter.calendar = calendar
+        intervalFormatter.timeZone = calendar.timeZone
+        intervalFormatter.dateStyle = .none
+        intervalFormatter.timeStyle = .short
+        let formatted = intervalFormatter.string(from: departure, to: end)
+        var timePart = formatted
+        timePart = timePart.trimmingCharacters(in: .whitespacesAndNewlines)
+        if timePart.isEmpty {
+            let timeFormatter = DateFormatter()
+            timeFormatter.locale = locale
+            timeFormatter.calendar = calendar
+            timeFormatter.timeZone = calendar.timeZone
+            timeFormatter.dateStyle = .none
+            timeFormatter.timeStyle = .short
+            timePart = "\(timeFormatter.string(from: departure))–\(timeFormatter.string(from: end))"
+        }
+        return "\(datePart) · \(timePart)"
+    }
 }

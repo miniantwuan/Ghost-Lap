@@ -14,6 +14,8 @@ A short hands-on checklist for a new TestFlight build on Anthony’s iPhone. The
 - Routes keeps its **+** on the same title row as “Routes”.
 - Sheets (new/edit route, start/destination point, after-drive summary) also use a compact inline title with no extra top spacer.
 - Cards are fully visible: titles and values are not clipped against the card border. On History, Ghost / Average / Worst show their full padding, and there is no empty gap between “N drive(s) counted” and the **By departure time** / **Over time** toggle.
+- No content is hidden behind the tab bar or the bottom safe area (home indicator).
+- A single-purpose screen fits on one 6.1" iPhone (about 844 pt tall) without scrolling, unless that screen holds a list (History’s All drives, Routes, Police reports, and the route editor / point-sheet forms).
 
 ## Add a route
 
@@ -48,14 +50,15 @@ A short hands-on checklist for a new TestFlight build on Anthony’s iPhone. The
 ## After a drive
 
 - When a run is saved, a summary sheet opens: the route drawn as a speed heat map (slow is red, fast is mint), plus **Time**, **Distance**, **Average**, **Top speed**, and the result vs the ghost (“New ghost”, “Vs ghost”, or “Not counted”).
-- Tap **Done** (or swipe down) to close it. The Drive tab goes back to the ready card with no leftover “New ghost” card and no empty gap above **Report police**.
-- The same summary is later available from History → **All drives** → tap a drive.
+- The screen does not scroll. The inline title is the date and leave–arrive times (for example “Wed, Nov 11 · 6:50–7:35 AM”). There is no “Started manually” line and nothing sits under the home indicator.
+- The same summary is later available from History → **All drives** → tap a drive. It still does not scroll, and nothing sits under the tab bar. The map fills leftover height.
+- Tap **Done** (or swipe down) to close the sheet. The Drive tab goes back to the ready card with no leftover “New ghost” card and no empty gap above **Report police**.
 
 ## History
 
 - The title is a compact inline “History”, with the route chips directly underneath. There should not be a large empty band above the chips.
 - Ghost / Average / Worst cards sit fully inside their rounded rectangles (the times are not sitting on the bottom border). “1 drive counted” is directly above the **By departure time** / **Over time** toggle, with no empty gap.
-- The chart and **All drives** follow below. Tapping a drive opens the speed-map summary (compact date title, no extra top spacer).
+- The chart and **All drives** follow below. Tapping a drive opens the speed-map summary (inline title with weekday, date and leave–arrive times; no scrolling; nothing under the tab bar).
 
 ## Report police
 

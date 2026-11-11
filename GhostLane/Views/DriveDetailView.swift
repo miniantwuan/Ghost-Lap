@@ -3,6 +3,7 @@ import SwiftData
 import MapKit
 
 /// After-drive summary and History detail: speed heatmap, time, distance, speeds, vs ghost.
+/// Fits on one 6.1" screen (no ScrollView): the map flexes and the times live in the nav title.
 struct DriveDetailView: View {
     let drive: Drive
     @State private var points: [BreadcrumbPoint] = []
@@ -26,74 +27,74 @@ struct DriveDetailView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 16) {
-                Map(position: $camera, interactionModes: [.pan, .zoom]) {
-                    ForEach(strokes) { stroke in
-                        MapPolyline(coordinates: stroke.points.map(\.coordinate))
-                            .stroke(speedColor(stroke.bucket), lineWidth: 5)
-                    }
-                    if let first = points.first {
-                        Marker("Start", systemImage: "flag.fill", coordinate: first.geo.coordinate)
-                            .tint(Theme.accent)
-                    }
-                    if let last = points.last, points.count > 1 {
-                        Marker("End", systemImage: "flag.checkered", coordinate: last.geo.coordinate)
-                            .tint(Theme.good)
-                    }
+        VStack(spacing: 10) {
+            Map(position: $camera, interactionModes: [.pan, .zoom]) {
+                ForEach(strokes) { stroke in
+                    MapPolyline(coordinates: stroke.points.map(\.coordinate))
+                        .stroke(speedColor(stroke.bucket), lineWidth: 5)
                 }
-                .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
-                .mapControls {
-                    MapCompass()
+                if let first = points.first {
+                    Marker("Start", systemImage: "flag.fill", coordinate: first.geo.coordinate)
+                        .tint(Theme.accent)
                 }
-                .frame(height: 320)
-                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .accessibilityLabel("Route map, path colored by speed from slow to fast")
-
-                speedLegend
-
-                if points.isEmpty {
-                    Text("No GPS breadcrumb was recorded for this drive.")
-                        .font(.footnote)
-                        .foregroundStyle(Theme.textSecondary)
-                }
-
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                    StatTile(title: "Time", value: TimeUtils.durationString(drive.duration),
-                             color: isBest ? Theme.good : Theme.textPrimary)
-                    StatTile(title: "Distance", value: RouteDistance.milesString(drive.distanceMeters))
-                    StatTile(title: "Average", value: DriveTrack.speedString(metersPerSecond: trackStats?.averageSpeedMps))
-                    StatTile(title: "Top speed", value: DriveTrack.speedString(metersPerSecond: trackStats?.topSpeedMps))
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(DriveTrack.standingTitle(standing).uppercased())
-                        .font(.caption.weight(.semibold))
-                        .tracking(1.2)
-                        .foregroundStyle(Theme.textSecondary)
-                    Text(DriveTrack.standingDetail(standing))
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(standingColor)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .ghostCard(tint: (isBest ? Theme.good : Theme.ghost).opacity(0.45))
-
-                Text("Left \(drive.departure.formatted(date: .omitted, time: .shortened)) · arrived \(drive.arrival.formatted(date: .omitted, time: .shortened)) · \(drive.departure.formatted(.dateTime.weekday(.wide)))")
-                    .font(.caption)
-                    .foregroundStyle(Theme.textSecondary)
-
-                Text(drive.wasAutoStarted ? "Started automatically by the start geofence." : "Started manually.")
-                    .font(.caption)
-                    .foregroundStyle(Theme.textSecondary)
-                if let reason = drive.notCountedReason {
-                    Text(reason.label + ". " + reason.detail)
-                        .font(.caption)
-                        .foregroundStyle(Theme.textSecondary)
+                if let last = points.last, points.count > 1 {
+                    Marker("End", systemImage: "flag.checkered", coordinate: last.geo.coordinate)
+                        .tint(Theme.good)
                 }
             }
-            .padding(16)
+            .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
+            .mapControls {
+                MapCompass()
+            }
+            .frame(maxHeight: .infinity)
+            .frame(minHeight: 160)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .accessibilityLabel("Route map, path colored by speed from slow to fast")
+
+            speedLegend
+
+            if points.isEmpty {
+                Text("No GPS breadcrumb was recorded for this drive.")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                StatTile(title: "Time", value: TimeUtils.durationString(drive.duration),
+                         color: isBest ? Theme.good : Theme.textPrimary, compact: true)
+                StatTile(title: "Distance", value: RouteDistance.milesString(drive.distanceMeters),
+                         compact: true)
+                StatTile(title: "Average", value: DriveTrack.speedString(metersPerSecond: trackStats?.averageSpeedMps),
+                         compact: true)
+                StatTile(title: "Top speed", value: DriveTrack.speedString(metersPerSecond: trackStats?.topSpeedMps),
+                         compact: true)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(DriveTrack.standingTitle(standing).uppercased())
+                    .font(.caption2.weight(.semibold))
+                    .tracking(1.1)
+                    .foregroundStyle(Theme.textSecondary)
+                Text(DriveTrack.standingDetail(standing))
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(standingColor)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .ghostCard(tint: (isBest ? Theme.good : Theme.ghost).opacity(0.45), padding: 10)
+
+            if let reason = drive.notCountedReason {
+                Text(reason.label + ". " + reason.detail)
+                    .font(.caption2)
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
-        .ghostChrome(title: drive.departure.formatted(.dateTime.month(.abbreviated).day()))
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .ghostChrome(title: TimeUtils.driveSummaryTitle(departure: drive.departure, arrival: drive.arrival))
         .task {
             points = drive.breadcrumbs
             strokes = DriveTrack.heatmapStrokes(points: points)
@@ -114,7 +115,7 @@ struct DriveDetailView: View {
                     Rectangle().fill(speedColor(bucket))
                 }
             }
-            .frame(height: 8)
+            .frame(height: 6)
             .clipShape(Capsule())
             Text("Fast")
         }

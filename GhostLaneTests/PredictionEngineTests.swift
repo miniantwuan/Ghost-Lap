@@ -138,4 +138,23 @@ final class PredictionEngineTests: XCTestCase {
         XCTAssertEqual(TimeUtils.signedDeltaString(-72), "-1:12")
         XCTAssertEqual(TimeUtils.signedDeltaString(45), "+0:45")
     }
+
+    func testDriveSummaryTitleIsLocaleSafe() {
+        let calendar = testCalendar()
+        let departure = makeDate(2026, 11, 11, 6, 50)
+        let arrival = makeDate(2026, 11, 11, 7, 35)
+        let us = TimeUtils.driveSummaryTitle(departure: departure, arrival: arrival,
+                                             locale: Locale(identifier: "en_US"), calendar: calendar)
+        XCTAssertTrue(us.contains("·"), us)
+        XCTAssertTrue(us.contains("11"), us)
+        XCTAssertTrue(us.contains("6:50") || us.contains("06:50"), us)
+        XCTAssertTrue(us.contains("7:35") || us.contains("07:35"), us)
+        XCTAssertTrue(us.localizedCaseInsensitiveContains("wed"), us)
+        XCTAssertTrue(us.localizedCaseInsensitiveContains("nov"), us)
+
+        let de = TimeUtils.driveSummaryTitle(departure: departure, arrival: arrival,
+                                             locale: Locale(identifier: "de_DE"), calendar: calendar)
+        XCTAssertTrue(de.contains("11"), de)
+        XCTAssertNotEqual(us, de, "German and US titles should differ if formatters honor locale")
+    }
 }

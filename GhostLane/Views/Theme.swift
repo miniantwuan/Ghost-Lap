@@ -20,10 +20,11 @@ enum Theme {
 
 struct GhostCard: ViewModifier {
     var tint: Color = Theme.cardStroke
+    var padding: CGFloat = 16
 
     func body(content: Content) -> some View {
         content
-            .padding(16)
+            .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay(
@@ -34,8 +35,8 @@ struct GhostCard: ViewModifier {
 }
 
 extension View {
-    func ghostCard(tint: Color = Theme.cardStroke) -> some View {
-        modifier(GhostCard(tint: tint))
+    func ghostCard(tint: Color = Theme.cardStroke, padding: CGFloat = 16) -> some View {
+        modifier(GhostCard(tint: tint, padding: padding))
     }
 
     /// Full-screen dark background used by every tab and sheet.
@@ -112,22 +113,23 @@ struct StatTile: View {
     let title: String
     let value: String
     var color: Color = Theme.textPrimary
+    var compact: Bool = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: compact ? 2 : 4) {
             Text(title.uppercased())
                 .font(.caption2.weight(.semibold))
                 .tracking(1.2)
                 .foregroundStyle(Theme.textSecondary)
             Text(value)
-                .font(.system(.title3, design: .rounded).weight(.bold))
+                .font(.system(compact ? .body : .title3, design: .rounded).weight(.bold))
                 .foregroundStyle(color)
                 .minimumScaleFactor(0.7)
                 .lineLimit(1)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .fixedSize(horizontal: false, vertical: true)
-        .ghostCard()
+        .ghostCard(padding: compact ? 10 : 16)
         .fixedSize(horizontal: false, vertical: true)
     }
 }
