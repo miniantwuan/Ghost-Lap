@@ -170,6 +170,8 @@ struct DriveView: View {
                     .padding(.vertical, 6)
             }
             .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .foregroundStyle(Theme.onAccent)
             if route.autoDetect {
                 Text("Auto-detect is on: timing starts when you leave \(route.startLabel.isEmpty ? "the start area" : route.startLabel), as long as Ghost Lap is open.")
                     .font(.caption)
@@ -310,8 +312,13 @@ struct DriveView: View {
                 Button {
                     coordinator.dismissResult()
                 } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.textSecondary)
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(Theme.textSecondary)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss")
             }
             Text(TimeUtils.durationString(result.duration))
                 .font(.system(size: 34, weight: .bold, design: .rounded))
@@ -363,7 +370,6 @@ struct DriveView: View {
                         .font(.title3.weight(.bold))
                     Text("Saves spot + time")
                         .font(.caption)
-                        .opacity(0.85)
                 }
                 Spacer(minLength: 0)
             }
@@ -373,8 +379,7 @@ struct DriveView: View {
             // Larger accessibility text sizes would make the pinned area eat the screen: cap it here.
             .dynamicTypeSize(...DynamicTypeSize.xLarge)
             .background(
-                LinearGradient(colors: [Theme.warning, Theme.warning.opacity(0.65)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing),
+                Theme.reportFill,
                 in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         }
         .buttonStyle(.plain)

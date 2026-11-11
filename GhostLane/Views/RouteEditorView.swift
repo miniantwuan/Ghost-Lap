@@ -27,7 +27,7 @@ struct RouteEditorView: View {
     @State private var radius: Double
     @State private var autoDetect: Bool
     @State private var picking: Target?
-    @State private var addedReturn = false
+    @State private var wantsReturnTrip = false
     @FocusState private var nameFocused: Bool
 
     init(route: SavedRoute?) {
@@ -74,13 +74,15 @@ struct RouteEditorView: View {
                 if route != nil {
                     Section {
                         Button {
-                            addReturnTrip()
+                            wantsReturnTrip = true
                         } label: {
-                            Label(addedReturn ? "Return trip added" : "Add return trip",
+                            Label(wantsReturnTrip ? "Return trip will be added on Save" : "Add return trip",
                                   systemImage: "arrow.uturn.backward")
                         }
-                        .disabled(start == nil || end == nil || addedReturn)
-                        .accessibilityLabel("Add return trip")
+                        .disabled(start == nil || end == nil || wantsReturnTrip)
+                        .accessibilityLabel(wantsReturnTrip
+                                            ? "Return trip will be added when you save"
+                                            : "Add return trip")
                         Text(RouteEditPolicy.historyNote)
                             .font(.caption)
                             .foregroundStyle(Theme.textSecondary)
@@ -140,23 +142,6 @@ struct RouteEditorView: View {
         return label
     }
 
-    private func addReturnTrip() {
-        guard let start, let end else { return }
-        let trimmed = name.trimmingCharacters(in: .whitespaces)
-        let base = trimmed.isEmpty ? (route?.name ?? "Route") : trimmed
-        let reverse = SavedRoute(name: "\(base) (return)",
-                                 startLabel: endLabel,
-                                 endLabel: startLabel,
-                                 start: end,
-                                 end: start,
-                                 geofenceRadius: radius,
-                                 autoDetect: autoDetect)
-        modelContext.insert(reverse)
-        try? modelContext.save()
-        coordinator.syncGeofences()
-        addedReturn = true
-    }
-
     private func save() {
         guard let start, let end else { return }
         let trimmed = name.trimmingCharacters(in: .whitespaces)
@@ -174,6 +159,22 @@ struct RouteEditorView: View {
             modelContext.insert(new)
             UserDefaults.standard.set(new.id.uuidString, forKey: "selectedRouteID")
             userPickedRoute = true
+        }
+        if wantsReturnTrip {
+            let draft = RouteEditPolicy.returnTrip(name: trimmed,
+                                                   startLabel: startLabel,
+                                                   endLabel: endLabel,
+                                                   start: start,
+                                                   end: end,
+                                                   geofenceRadius: radius,
+                                                   autoDetect: autoDetect)
+            modelContext.insert(SavedRoute(name: draft.name,
+                                           startLabel: draft.startLabel,
+                                           endLabel: draft.endLabel,
+                                           start: draft.start,
+                                           end: draft.end,
+                                           geofenceRadius: draft.geofenceRadius,
+                                           autoDetect: draft.autoDetect))
         }
         try? modelContext.save()
         coordinator.requestPermissions()
@@ -228,7 +229,10 @@ struct RoutePointEditor: View {
                         } label: {
                             Image(systemName: "info.circle")
                                 .font(.caption)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
                         .accessibilityLabel("About search privacy")
                     }
                     if let searchError {
@@ -310,6 +314,7 @@ struct RoutePointEditor: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
+                        .disabled(point == nil)
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
@@ -367,8 +372,9 @@ struct RoutePointEditor: View {
         if let point {
             beginAdjusting(at: point)
         } else if let loc = coordinator.lastLocation {
-            camera = .region(MKCoordinateRegion(center: loc.coordinate,
-                                                span: MKCoordinateSpan(latitudeDelta: 0.05, longitudeDelta: 0.05)))
+            // GPS available: open in center-pin mode with a point already placed
+            // so Done is enabled. Search and long-press still replace this pin.
+            apply(point: GeoPoint(loc.coordinate), label: "Current location")
         }
     }
 

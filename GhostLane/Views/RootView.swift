@@ -72,8 +72,10 @@ struct RoutePickerBar: View {
                 .foregroundStyle(isSelected ? Theme.accent : Theme.textPrimary)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
+                .frame(minWidth: 44, minHeight: 44)
                 .background(isSelected ? Theme.accent.opacity(0.22) : Theme.card, in: Capsule())
                 .overlay(Capsule().stroke(isSelected ? Theme.accent : Theme.cardStroke, lineWidth: 1))
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(route.name)

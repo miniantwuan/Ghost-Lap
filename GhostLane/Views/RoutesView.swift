@@ -106,24 +106,31 @@ struct RoutesView: View {
     }
 
     private func routeRow(_ route: SavedRoute) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(route.name)
-                .font(.headline)
-                .foregroundStyle(Theme.textPrimary)
-            Text("\(route.startLabel.isEmpty ? "Start" : route.startLabel) → \(route.endLabel.isEmpty ? "Destination" : route.endLabel)")
-                .font(.caption)
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(route.name)
+                    .font(.headline)
+                    .foregroundStyle(Theme.textPrimary)
+                Text("\(route.startLabel.isEmpty ? "Start" : route.startLabel) → \(route.endLabel.isEmpty ? "Destination" : route.endLabel)")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+                HStack(spacing: 10) {
+                    Text("\(route.drives.count) drive\(route.drives.count == 1 ? "" : "s")")
+                    if let best = route.stats?.best {
+                        Text("Ghost \(TimeUtils.durationString(best))")
+                    }
+                    if let meters = RouteDistance.medianMeters(route.drives.filter { $0.ghostEligible }.map(\.distanceMeters)) {
+                        Text(RouteDistance.milesString(meters))
+                    }
+                }
+                .font(.caption2)
                 .foregroundStyle(Theme.textSecondary)
-            HStack(spacing: 10) {
-                Text("\(route.drives.count) drive\(route.drives.count == 1 ? "" : "s")")
-                if let best = route.stats?.best {
-                    Text("Ghost \(TimeUtils.durationString(best))")
-                }
-                if let meters = RouteDistance.medianMeters(route.drives.filter { $0.ghostEligible }.map(\.distanceMeters)) {
-                    Text(RouteDistance.milesString(meters))
-                }
             }
-            .font(.caption2)
-            .foregroundStyle(Theme.textSecondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
         }
     }
 
@@ -136,13 +143,20 @@ struct RoutesView: View {
 
     private func createReturn(of route: SavedRoute) {
         guard !locked else { return }
-        let reverse = SavedRoute(name: "\(route.name) (return)",
-                                 startLabel: route.endLabel,
-                                 endLabel: route.startLabel,
-                                 start: route.end,
-                                 end: route.start,
-                                 geofenceRadius: route.geofenceRadius,
-                                 autoDetect: route.autoDetect)
+        let draft = RouteEditPolicy.returnTrip(name: route.name,
+                                               startLabel: route.startLabel,
+                                               endLabel: route.endLabel,
+                                               start: route.start,
+                                               end: route.end,
+                                               geofenceRadius: route.geofenceRadius,
+                                               autoDetect: route.autoDetect)
+        let reverse = SavedRoute(name: draft.name,
+                                 startLabel: draft.startLabel,
+                                 endLabel: draft.endLabel,
+                                 start: draft.start,
+                                 end: draft.end,
+                                 geofenceRadius: draft.geofenceRadius,
+                                 autoDetect: draft.autoDetect)
         modelContext.insert(reverse)
         try? modelContext.save()
         coordinator.syncGeofences()

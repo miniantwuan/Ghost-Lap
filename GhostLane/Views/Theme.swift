@@ -5,9 +5,14 @@ enum Theme {
     static let background = Color(red: 0.04, green: 0.05, blue: 0.08)
     static let card = Color(red: 0.08, green: 0.10, blue: 0.15)
     static let cardStroke = Color.white.opacity(0.07)
-    static let accent = Color(red: 0.49, green: 0.96, blue: 0.88)      // ghost mint
+    static let accent = Color(red: 0.49, green: 0.96, blue: 0.88)      // ghost mint — keep in sync with ColorContrast.accent
+    /// Dark label on `accent` (same RGB as `background`). Contrast vs mint is 14.81:1 (docs/ui-audit-fixes.md).
+    static let onAccent = Color(red: 0.04, green: 0.05, blue: 0.08)
     static let ghost = Color(red: 0.62, green: 0.58, blue: 1.00)       // ghost violet
     static let warning = Color(red: 1.00, green: 0.36, blue: 0.45)     // alert red
+    /// Darkened report fill so white text meets WCAG AA. Contrast vs white is 6.32:1 (docs/ui-audit-fixes.md).
+    /// Keep in sync with ColorContrast.reportFill.
+    static let reportFill = Color(red: 0.72, green: 0.14, blue: 0.20)
     static let good = Color(red: 0.45, green: 0.95, blue: 0.60)
     static let textPrimary = Color.white.opacity(0.94)
     static let textSecondary = Color.white.opacity(0.58)
