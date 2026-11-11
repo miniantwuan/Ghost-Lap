@@ -16,6 +16,8 @@ enum ColorContrast {
     static let textSecondary = (r: 0.72, g: 0.72, b: 0.72)
     /// Previous report fill (`Theme.warning`), kept so the before/after ratio is testable.
     static let warning = (r: 1.00, g: 0.36, b: 0.45)
+    /// `Theme.behind` — amber for slower-than-ghost / worst, not police red.
+    static let behind = (r: 1.00, g: 0.72, b: 0.22)
 
     static func linearize(_ channel: Double) -> Double {
         if channel <= 0.04045 { return channel / 12.92 }

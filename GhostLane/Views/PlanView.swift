@@ -9,6 +9,7 @@ struct PlanView: View {
     @AppStorage("selectedRouteID") private var selectedRouteID: String = ""
     @State private var now = Date()
     @State private var showingNewRoute = false
+    @ScaledMetric(relativeTo: .body) private var chartHeight: CGFloat = 220
     private let clock = Timer.publish(every: 20, on: .main, in: .common).autoconnect()
 
     private var route: SavedRoute? { routes.selected(selectedRouteID) }
@@ -17,7 +18,7 @@ struct PlanView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 16) {
+                VStack(spacing: Theme.Spacing.lg) {
                     RoutePickerBar(routes: routes, selectedID: $selectedRouteID)
                     if let route {
                         content(for: route)
@@ -137,7 +138,7 @@ struct PlanView: View {
             .chartXScale(domain: 0...Double(line.count - 1))
             .chartXAxis {
                 AxisMarks(values: .stride(by: 10)) { value in
-                    AxisGridLine().foregroundStyle(Color.white.opacity(0.08))
+                    AxisGridLine().foregroundStyle(Theme.chartGrid)
                     AxisValueLabel {
                         if let v = value.as(Double.self) {
                             Text("+\(Int(v))m").foregroundStyle(Theme.textSecondary)
@@ -147,7 +148,7 @@ struct PlanView: View {
             }
             .chartYAxis {
                 AxisMarks(values: .automatic(desiredCount: 4)) { value in
-                    AxisGridLine().foregroundStyle(Color.white.opacity(0.08))
+                    AxisGridLine().foregroundStyle(Theme.chartGrid)
                     AxisValueLabel {
                         if let v = value.as(Double.self) {
                             Text(TimeUtils.clockString(minuteOfDay: v)).foregroundStyle(Theme.textSecondary)
@@ -155,7 +156,7 @@ struct PlanView: View {
                     }
                 }
             }
-            .frame(height: 220)
+            .frame(height: chartHeight)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(leaveChartLabel(line: line, advice: advice))
             Text("Dashed line = arrival if you leave now. Green dot = the latest departure that still arrives no later.")

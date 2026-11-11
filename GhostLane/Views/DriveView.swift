@@ -58,7 +58,7 @@ struct DriveView: View {
             }
             // The report button never moves: it is pinned above the tab bar, with its snackbar right above it.
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(spacing: 8) {
+                VStack(spacing: Theme.Spacing.sm) {
                     if let notice = coordinator.reportNotice {
                         reportSnackbar(notice)
                     }
@@ -82,7 +82,7 @@ struct DriveView: View {
 
     private var idleScroll: some View {
         ScrollView {
-            VStack(spacing: 16) {
+            VStack(spacing: Theme.Spacing.lg) {
                 header
                 Text(LocationAccessPolicy.openAppNote)
                     .font(.footnote)
@@ -221,9 +221,9 @@ struct DriveView: View {
                 }
             }
             .padding(12)
-            .background(Theme.card.opacity(0.94), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(Theme.card.opacity(0.94), in: RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous)
                     .stroke(Theme.cardStroke, lineWidth: 1)
             )
         }
@@ -370,7 +370,7 @@ struct DriveView: View {
         switch GhostDeltaStyle.state(delta) {
         case .ahead: return Theme.good
         case .even: return Theme.textPrimary
-        case .behind: return Theme.warning
+        case .behind: return Theme.behind
         }
     }
 
@@ -412,7 +412,7 @@ struct DriveView: View {
             .dynamicTypeSize(...DynamicTypeSize.xLarge)
             .background(
                 Theme.reportFill,
-                in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                in: RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(!coordinator.isAuthorized)
@@ -461,8 +461,8 @@ struct DriveView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.warning.opacity(0.5), lineWidth: 1))
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous).stroke(Theme.warning.opacity(0.5), lineWidth: 1))
         .accessibilityElement(children: .contain)
         // Cancellable timer: a new notice restarts it, so a second report cannot hide its own snackbar early.
         .task(id: notice.id) {

@@ -17,6 +17,14 @@ final class UIAuditFixesTests: XCTestCase {
         XCTAssertLessThan(ColorContrast.ratio(ColorContrast.white, ColorContrast.warning), 4.5)
     }
 
+    func testBehindAmberMeetsAAAndIsNotPoliceRed() {
+        let ratio = ColorContrast.ratio(ColorContrast.behind, ColorContrast.background)
+        XCTAssertEqual(ratio, 11.24, accuracy: 0.05)
+        XCTAssertGreaterThanOrEqual(ratio, 4.5)
+        // Distinct from the police/report red (same red channel, much more green).
+        XCTAssertGreaterThan(ColorContrast.behind.g - ColorContrast.warning.g, 0.2)
+    }
+
     func testTextSecondaryContrastIsStrongerThanTheOld58PercentWhite() {
         let ratio = ColorContrast.ratio(ColorContrast.textSecondary, ColorContrast.background)
         XCTAssertEqual(ratio, 9.76, accuracy: 0.05)

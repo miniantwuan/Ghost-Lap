@@ -52,7 +52,7 @@ struct DriveDetailView: View {
             }
             .frame(maxHeight: .infinity)
             .frame(minHeight: 160)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous))
             .accessibilityLabel(mapAccessibilityLabel)
 
             if !heatmap.strokes.isEmpty {
@@ -65,7 +65,7 @@ struct DriveDetailView: View {
                     .foregroundStyle(Theme.textSecondary)
             }
 
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: Theme.Spacing.sm) {
                 StatTile(title: "Time", value: TimeUtils.durationString(drive.duration),
                          color: isBest ? Theme.good : Theme.textPrimary, compact: true)
                 StatTile(title: "Distance", value: RouteDistance.milesString(drive.distanceMeters),
@@ -159,7 +159,7 @@ struct DriveDetailView: View {
             switch GhostDeltaStyle.state(delta) {
             case .ahead: return Theme.good
             case .even: return Theme.textPrimary
-            case .behind: return Theme.warning
+            case .behind: return Theme.behind
             }
         case .notCounted: return Theme.warning
         case .none: return Theme.textPrimary

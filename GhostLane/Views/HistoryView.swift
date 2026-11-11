@@ -88,7 +88,6 @@ struct HistoryView: View {
                     .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 8, trailing: 16))
 
                     DurationChart(drives: drives.filter { $0.ghostEligible }, mode: chartMode, bestID: stats.bestID)
-                        .frame(height: 240)
                         .listRowBackground(Color.clear)
                 }
             }
@@ -137,7 +136,7 @@ struct HistoryView: View {
     private func historyTiles(_ stats: RouteStats) -> some View {
         StatTile(title: "Ghost", value: TimeUtils.durationString(stats.best), color: Theme.good)
         StatTile(title: "Average", value: TimeUtils.durationString(stats.average))
-        StatTile(title: "Worst", value: TimeUtils.durationString(stats.worst), color: Theme.warning)
+        StatTile(title: "Worst", value: TimeUtils.durationString(stats.worst), color: Theme.behind)
     }
 }
 
@@ -180,6 +179,7 @@ struct DurationChart: View {
     let drives: [Drive]
     let mode: HistoryView.ChartMode
     let bestID: UUID
+    @ScaledMetric(relativeTo: .body) private var chartHeight: CGFloat = 268
 
     private struct Dot: Identifiable {
         let id: UUID
@@ -188,6 +188,14 @@ struct DurationChart: View {
         let minutes: Double
         let isBest: Bool
         let dayType: String
+
+        func series(for mode: HistoryView.ChartMode) -> String {
+            if isBest { return "Ghost" }
+            switch mode {
+            case .timeOfDay: return dayType
+            case .overTime: return "Drive"
+            }
+        }
     }
 
     private var dots: [Dot] {
@@ -214,14 +222,26 @@ struct DurationChart: View {
             Chart(dots) { dot in
                 PointMark(x: .value("Departure hour", dot.hourOfDay),
                           y: .value("Duration (min)", dot.minutes))
-                    .foregroundStyle(dot.isBest ? Theme.good : (dot.dayType == "Weekday" ? Theme.accent : Theme.ghost))
+                    .foregroundStyle(by: .value("Kind", dot.series(for: mode)))
+                    .symbol(by: .value("Kind", dot.series(for: mode)))
                     .symbolSize(dot.isBest ? 140 : 60)
             }
+            .chartForegroundStyleScale([
+                "Ghost": Theme.good,
+                "Weekday": Theme.accent,
+                "Weekend": Theme.ghost
+            ])
+            .chartSymbolScale([
+                "Ghost": BasicChartSymbolShape.plus,
+                "Weekday": BasicChartSymbolShape.circle,
+                "Weekend": BasicChartSymbolShape.diamond
+            ])
+            .chartLegend(position: .bottom, alignment: .leading)
             .chartXScale(domain: minX...max(maxX, minX + 1))
             .chartYScale(domain: minY...maxY)
             .chartXAxis {
                 AxisMarks(values: .automatic(desiredCount: 5)) { value in
-                    AxisGridLine().foregroundStyle(Color.white.opacity(0.08))
+                    AxisGridLine().foregroundStyle(Theme.chartGrid)
                     AxisValueLabel {
                         if let h = value.as(Double.self) {
                             Text(TimeUtils.clockString(minuteOfDay: h * 60)).foregroundStyle(Theme.textSecondary)
@@ -234,17 +254,28 @@ struct DurationChart: View {
             Chart(dots) { dot in
                 PointMark(x: .value("Date", dot.date),
                           y: .value("Duration (min)", dot.minutes))
-                    .foregroundStyle(dot.isBest ? Theme.good : Theme.accent)
+                    .foregroundStyle(by: .value("Kind", dot.series(for: mode)))
+                    .symbol(by: .value("Kind", dot.series(for: mode)))
                     .symbolSize(dot.isBest ? 140 : 60)
                 LineMark(x: .value("Date", dot.date),
                          y: .value("Duration (min)", dot.minutes))
                     .foregroundStyle(Theme.accent.opacity(0.35))
                     .interpolationMethod(.monotone)
             }
+            .chartForegroundStyleScale([
+                "Ghost": Theme.good,
+                "Drive": Theme.accent
+            ])
+            .chartSymbolScale([
+                "Ghost": BasicChartSymbolShape.plus,
+                "Drive": BasicChartSymbolShape.circle
+            ])
+            .chartLegend(position: .bottom, alignment: .leading)
             .chartYScale(domain: minY...maxY)
             .chartYAxisLabel("minutes")
         }
         }
+        .frame(height: chartHeight)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(chartAccessibilityLabel)
     }
@@ -254,9 +285,9 @@ struct DurationChart: View {
         if n == 0 { return "Drive duration chart. No drives yet." }
         switch mode {
         case .timeOfDay:
-            return "Drive duration by departure time, \(n) drive\(n == 1 ? "" : "s"). The ghost is the largest point."
+            return "Drive duration by departure time, \(n) drive\(n == 1 ? "" : "s"). Ghost is a plus, weekdays are circles, weekends are diamonds."
         case .overTime:
-            return "Drive duration over time, \(n) drive\(n == 1 ? "" : "s"). The ghost is the largest point."
+            return "Drive duration over time, \(n) drive\(n == 1 ? "" : "s"). Ghost is a plus; other drives are circles."
         }
     }
 }

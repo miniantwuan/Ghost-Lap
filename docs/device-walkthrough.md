@@ -20,7 +20,7 @@ A short hands-on checklist for a new TestFlight build on Anthony’s iPhone. The
 ## Add a route
 
 - On Drive, Routes, Leave, or History, when there is no route yet, tap **Add your commute** (or + on Routes).
-- Type a name.
+- Type a name. The field is labeled **Route name** (placeholder “Home to work”).
 - Tap **Start**. Search an address, tap **Use my current location**, or touch and hold the map to drop a pin. If GPS is already available, the sheet opens with a pin on your current location so **Done** is enabled. **Done** stays off until a point is set. Drag the map to fine-tune; the pin’s position is what is saved.
 - Tap **Destination** and do the same.
 - Each row should then show the address, or “Dropped pin” / “Current location” / coordinates if there was no address.
@@ -42,7 +42,7 @@ A short hands-on checklist for a new TestFlight build on Anthony’s iPhone. The
 ## Start a drive
 
 - On Drive, with a route selected and location allowed, tap **Start drive**. The screen becomes a live map that follows you and draws the path as you go. It does not pan or zoom while you are driving (so it stays glanceable).
-- The overlay at the top shows **Elapsed**, **Distance** so far, and **Ghost** (the signed delta plus “ahead of ghost” / “behind ghost” / “even with ghost”, or “No ghost yet” on a first run). Type is large; the numbers sit on a dark card.
+- The overlay at the top shows **Elapsed**, **Distance** so far, and **Ghost** (the signed delta plus “ahead of ghost” / “behind ghost” / “even with ghost”, or “No ghost yet” on a first run). Type is large; the numbers sit on a dark card. Ahead is green; behind is amber — not the same red as a police warning or **Report police**.
 - **Stop** is the large button at the bottom of the map. **Report police** stays pinned above the tab bar.
 - Leaving Ghost Lap or locking the phone pauses or ends the run per the existing away rules (under 15 s ignored; up to 5 min paused and not ghost-eligible; over 5 min discarded).
 - Stop saves a real arrival; away from the destination you get Save anyway / Discard / Keep driving.
@@ -60,7 +60,7 @@ A short hands-on checklist for a new TestFlight build on Anthony’s iPhone. The
 
 - The title is a compact inline “History”, with the route chips directly underneath. There should not be a large empty band above the chips.
 - Ghost / Average / Worst cards sit fully inside their rounded rectangles (the times are not sitting on the bottom border). “1 drive counted” is directly above the **By departure time** / **Over time** toggle, with no empty gap.
-- The chart and **All drives** follow below. Tapping a drive opens the speed-map summary (inline title with weekday, date and leave–arrive times; no scrolling; nothing under the tab bar; heat map and mph legend as above). Swiping a drive to delete asks for confirmation (a full swipe does not delete it immediately). At very large text sizes the Ghost / Average / Worst tiles stack instead of clipping.
+- The chart and **All drives** follow below. On **By departure time**, weekdays are circles, weekends are diamonds, and the ghost is a plus; a short legend sits under the plot. **Worst** is amber (the same “slower” color as behind-ghost), not police red. Tapping a drive opens the speed-map summary (inline title with weekday, date and leave–arrive times; no scrolling; nothing under the tab bar; heat map and mph legend as above). Swiping a drive to delete asks for confirmation (a full swipe does not delete it immediately). At very large text sizes the Ghost / Average / Worst tiles stack instead of clipping.
 
 ## Report police
 

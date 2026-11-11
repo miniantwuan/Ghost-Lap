@@ -49,8 +49,9 @@ struct RouteEditorView: View {
         NavigationStack {
             Form {
                 Section("Name") {
-                    TextField("Home to work", text: $name)
+                    TextField("Route name", text: $name, prompt: Text("Home to work"))
                         .focused($nameFocused)
+                        .ghostFormRow()
                 }
 
                 Section("Places") {
@@ -61,6 +62,7 @@ struct RouteEditorView: View {
                     }
                     .accessibilityLabel("Start, \(describe(start, label: startLabel))")
                     .accessibilityHint("Opens the map to set the start")
+                    .ghostFormRow()
 
                     Button {
                         picking = .end
@@ -69,6 +71,7 @@ struct RouteEditorView: View {
                     }
                     .accessibilityLabel("Destination, \(describe(end, label: endLabel))")
                     .accessibilityHint("Opens the map to set the destination")
+                    .ghostFormRow()
                 }
 
                 if route != nil {
@@ -83,20 +86,25 @@ struct RouteEditorView: View {
                         .accessibilityLabel(wantsReturnTrip
                                             ? "Return trip will be added when you save"
                                             : "Add return trip")
+                        .ghostFormRow()
                         Text(RouteEditPolicy.historyNote)
                             .font(.caption)
                             .foregroundStyle(Theme.textSecondary)
+                            .ghostFormRow()
                     }
                 }
 
                 Section {
                     Toggle("Detect drive start and end", isOn: $autoDetect)
+                        .ghostFormRow()
                     Stepper(value: $radius, in: 100...600, step: 50) {
                         Text("Radius: \(Int(radius)) m")
                     }
+                    .ghostFormRow()
                     Text("A drive starts when you leave the start circle and ends when you enter the destination circle, only while Ghost Lap is open.")
                         .font(.caption)
                         .foregroundStyle(Theme.textSecondary)
+                        .ghostFormRow()
                 } header: {
                     Text("Auto-detect")
                 }
@@ -206,7 +214,7 @@ struct RoutePointEditor: View {
             Form {
                 Section {
                     HStack {
-                        TextField("Search an address or place", text: $query)
+                        TextField("Address search", text: $query, prompt: Text("Search an address or place"))
                             .textInputAutocapitalization(.words)
                             .submitLabel(.search)
                             .focused($searchFocused)
@@ -218,6 +226,7 @@ struct RoutePointEditor: View {
                                 .disabled(query.trimmingCharacters(in: .whitespaces).isEmpty)
                         }
                     }
+                    .ghostFormRow()
                     HStack(alignment: .top, spacing: 6) {
                         Text(SearchPrivacy.shortNote)
                             .font(.caption)
@@ -233,8 +242,10 @@ struct RoutePointEditor: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel("About search privacy")
                     }
+                    .ghostFormRow()
                     if let searchError {
                         Text(searchError).font(.caption).foregroundStyle(Theme.warning)
+                            .ghostFormRow()
                     }
                     ForEach(results) { r in
                         Button {
@@ -250,6 +261,7 @@ struct RoutePointEditor: View {
                                 }
                             }
                         }
+                        .ghostFormRow()
                     }
                     Button {
                         if let loc = coordinator.lastLocation {
@@ -261,6 +273,7 @@ struct RoutePointEditor: View {
                     } label: {
                         Label("Use my current location", systemImage: "location.fill")
                     }
+                    .ghostFormRow()
                 }
 
                 Section {
@@ -302,6 +315,7 @@ struct RoutePointEditor: View {
                          : "Search, use your location, or touch and hold the map to drop a pin.")
                         .font(.caption)
                         .foregroundStyle(Theme.textSecondary)
+                        .ghostFormRow()
                 }
             }
             .ghostList()

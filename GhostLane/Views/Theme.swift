@@ -9,33 +9,50 @@ enum Theme {
     /// Dark label on `accent` (same RGB as `background`). Contrast vs mint is 14.81:1 (docs/ui-audit-fixes.md).
     static let onAccent = Color(red: 0.04, green: 0.05, blue: 0.08)
     static let ghost = Color(red: 0.62, green: 0.58, blue: 1.00)       // ghost violet
-    static let warning = Color(red: 1.00, green: 0.36, blue: 0.45)     // alert red
+    static let warning = Color(red: 1.00, green: 0.36, blue: 0.45)     // alert red — police / report only
+    /// Amber for “behind the ghost” and History’s worst run, so that red stays for police (ui-audit P2-8).
+    /// Keep in sync with ColorContrast.behind. Contrast vs background is about 11.2:1.
+    static let behind = Color(red: 1.00, green: 0.72, blue: 0.22)
     /// Darkened report fill so white text meets WCAG AA. Contrast vs white is 6.32:1 (docs/ui-audit-fixes.md).
     /// Keep in sync with ColorContrast.reportFill.
     static let reportFill = Color(red: 0.72, green: 0.14, blue: 0.20)
     static let good = Color(red: 0.45, green: 0.95, blue: 0.60)
     static let textPrimary = Color.white.opacity(0.94)
     static let textSecondary = Color.white.opacity(0.72)  // ~9.8:1 on background; was 0.58 / ~6.4:1
+    /// Chart axis grid — visible against the dark plot (was 8% white).
+    static let chartGrid = Color.white.opacity(0.22)
+
+    enum Spacing {
+        static let sm: CGFloat = 8
+        static let md: CGFloat = 12
+        static let lg: CGFloat = 16
+        static let xl: CGFloat = 24
+    }
+
+    enum Radius {
+        static let medium: CGFloat = 16
+        static let large: CGFloat = 24
+    }
 }
 
 struct GhostCard: ViewModifier {
     var tint: Color = Theme.cardStroke
-    var padding: CGFloat = 16
+    var padding: CGFloat = Theme.Spacing.lg
 
     func body(content: Content) -> some View {
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous)
                     .stroke(tint, lineWidth: 1)
             )
     }
 }
 
 extension View {
-    func ghostCard(tint: Color = Theme.cardStroke, padding: CGFloat = 16) -> some View {
+    func ghostCard(tint: Color = Theme.cardStroke, padding: CGFloat = Theme.Spacing.lg) -> some View {
         modifier(GhostCard(tint: tint, padding: padding))
     }
 
@@ -71,6 +88,11 @@ extension View {
             .listSectionSpacing(.compact)
             .contentMargins(.top, 4, for: .scrollContent)
             .environment(\.defaultMinListHeaderHeight, 0)
+    }
+
+    /// Matches list/form rows to `Theme.card` so sheets do not use the system grouped fill.
+    func ghostFormRow() -> some View {
+        self.listRowBackground(Theme.card)
     }
 
     /// Top safe-area banner only when `message` is set, so an empty inset cannot leave a strip.
@@ -130,7 +152,7 @@ struct StatTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? 2 : 4) {
             Text(title.uppercased())
-                .font(.caption2.weight(.semibold))
+                .font(.caption.weight(.semibold))
                 .tracking(1.2)
                 .foregroundStyle(Theme.textSecondary)
             Text(value)
@@ -141,7 +163,7 @@ struct StatTile: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .fixedSize(horizontal: false, vertical: true)
-        .ghostCard(padding: compact ? 10 : 16)
+        .ghostCard(padding: compact ? Theme.Spacing.md : Theme.Spacing.lg)
         .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -155,7 +177,7 @@ struct EmptyStateView: View {
     var action: (() -> Void)? = nil
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: Theme.Spacing.md) {
             Image(systemName: systemImage)
                 .font(.largeTitle)
                 .foregroundStyle(Theme.ghost)
@@ -182,7 +204,7 @@ struct EmptyStateView: View {
                 .padding(.top, 6)
             }
         }
-        .padding(24)
+        .padding(Theme.Spacing.xl)
         .frame(maxWidth: .infinity)
     }
 }
