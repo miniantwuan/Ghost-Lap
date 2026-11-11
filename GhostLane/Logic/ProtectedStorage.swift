@@ -78,23 +78,43 @@ struct ProtectedStorage {
     /// Applies protection and the backup exclusion to everything inside the directory, at ANY depth. SwiftData keeps
     /// large values in `.GhostLane_SUPPORT/_EXTERNAL_DATA/` next to the store, so a flat listing is not enough (R4-L2).
     /// Call after the store has been opened (SQLite creates its files lazily) and again after saves (throttled by the caller).
+    /// A file that disappears between the listing and the attribute call (SQLite removing `-wal`/`-shm`) is skipped,
+    /// not counted as a failure; a real failure is retried once (R5-L3).
     /// - Returns: items visited and items where a call failed (a failure is reported, not hidden).
     @discardableResult
     func reapply(fileManager: FileManager = .default) -> (visited: Int, failed: Int) {
         var visited = 0, failed = 0
         let items = fileManager.enumerator(at: directory, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? []
         for url in items {
+            guard fileManager.fileExists(atPath: url.path) else { continue }
             visited += 1
-            var ok = true
-            #if os(iOS)
-            ok = Self.applyProtection(to: url, fileManager: fileManager) && ok
-            #endif
-            #if canImport(Darwin)
-            ok = Self.excludeFromBackup(url) && ok
-            #endif
-            if !ok { failed += 1 }
+            if protectItem(url, fileManager: fileManager) { continue }
+            // Retry once. If SQLite removed the file after the first attempt, do not count a failure (R5-L3).
+            let stillThere = fileManager.fileExists(atPath: url.path)
+            let retryOK = stillThere && protectItem(url, fileManager: fileManager)
+            if Self.countsAsReapplyFailure(fileExists: stillThere, firstAttemptSucceeded: false, retrySucceeded: retryOK) {
+                failed += 1
+            }
         }
         return (visited, failed)
+    }
+
+    /// A listed file that no longer exists is not a failure: SQLite can drop `-wal`/`-shm` between
+    /// the directory listing and the attribute call (R5-L3).
+    static func countsAsReapplyFailure(fileExists: Bool, firstAttemptSucceeded: Bool, retrySucceeded: Bool) -> Bool {
+        guard fileExists else { return false }
+        return !firstAttemptSucceeded && !retrySucceeded
+    }
+
+    private func protectItem(_ url: URL, fileManager: FileManager) -> Bool {
+        var ok = true
+        #if os(iOS)
+        ok = Self.applyProtection(to: url, fileManager: fileManager) && ok
+        #endif
+        #if canImport(Darwin)
+        ok = Self.excludeFromBackup(url) && ok
+        #endif
+        return ok
     }
 
     func isExcludedFromBackup(_ url: URL? = nil) -> Bool {

@@ -1,0 +1,27 @@
+# Deferred review fixes 4 (after 0e1b519)
+
+Written 11 Nov 2026 (America/New_York) by the iOS developer. Last deferred batch: leftover Low items from `docs/privacy-review.md` (that file was not edited), plus the R5 Lows from `docs/recheck-group-c.md` that are actually privacy items (L1, L3, L4, L6, L8 were checked). The privacy manifest already shipped in phase 2 group (c) / R4 and was emptied of collected types in group (d). Items already handled in TestFlight fix rounds 1–5, `docs/phase2-group-c.md`, `docs/phase2-group-d.md`, or earlier deferred batches, or made moot by When In Use / open-app-only tracking (no notifications), are listed as skipped. One local commit, pushed to `main` with `[skip ci]`. No Codemagic workflow was started.
+
+No layout or copy on a tight chip, tile, or button changed, so rule 6.17 is unaffected.
+
+| Item | Status | Note |
+|---|---|---|
+| privacy Low finding 4. Lock-screen notification text | Skipped | Phase 2 group (a) removed all notifications (`DriveCoordinator` requests no notification permission; police cues are the in-app card plus a spoken line). There is no lock-screen banner left that could show a route name or a police summary. The reviewer’s optional “Show Previews: When Unlocked” setting does not apply. |
+| privacy Low finding 5. `PrivacyInfo.xcprivacy` | Skipped | Already shipped in group (c) / R4 (`UserDefaults` `CA92.1`, no tracking). Group (d) emptied `NSPrivacyCollectedDataTypes` so the manifest matches Anthony’s “Data Not Collected” label (`GroupDCopyTests`). |
+| privacy Medium finding 1. Place search region | Skipped | Already fixed in group (c): `SearchPrivacy.coarsened` snaps the region centre to a 0.25° grid (~25 km). The editor shows the short note, and the info button has the full note including map tiles (R4-L8). |
+| privacy Medium finding 3. Backups and UserDefaults GPS | Skipped | Already fixed in group (c): the store folder and `ActiveDrive.json` are `isExcludedFromBackup`; the live-drive snapshot left UserDefaults; CloudKit is `.none`. |
+| privacy Medium finding 2 / TestFlight 1 file protection class | Needs review | Group (c) set `NSFileProtectionComplete` on the store folder and `ActiveDrive.json`. TestFlight fixes 1 changed that to `completeUntilFirstUserAuthentication` so the store can open during App init (`isProtectedDataAvailable` can read false on an already-unlocked phone, and Complete files then fail to open). That reversed the group (c) hardening — finding 2 itself called until-first-unlock the default class that stays readable on a locked phone after the first unlock. The change was flagged for Security and Test review. No later developer doc shows that review happened. **Not reverted** (it is what makes the launch fix work). Backup exclusion, no CloudKit, and “location never leaves the phone” are unchanged; reports still refuse to write while protected data is unavailable. |
+| R5-L1. Persist pending finish / restore vs destination | Skipped | Not a privacy item (a finished run can be treated as an away-gap if the app is killed at arrival). Group (d) left it deliberately under Complete protection; the restore-side check against the destination was not taken up here. |
+| R5-L3. Transient reapply failure causes in-memory fallback | Fixed | `ProtectedStorage.reapply` no longer counts a file that disappears between the directory listing and the attribute call (SQLite removing `-wal`/`-shm`) as a failure, and retries a real failure once. `countsAsReapplyFailure` is unit tested. That stops a vanished journal file from making `isSecure` false and sending the session to the unprotected in-memory store (`AppStore`). |
+| R5-L4. Re-apply throttle has no trailing run or lock check | Skipped | The reviewer noted the leftover exposure is small (new files inherit the folder’s class). With the TestFlight 1 class, attribute writes after the first unlock succeed even while the phone is later locked, so a lock between save and re-apply is less likely to produce a spurious `protectionIssue`. Scheduling a trailing off-main walk is more than this leftover pass. |
+| R5-L6. Test coverage gaps | Skipped | Not a privacy item (foreground-ordering and discard-path tests). The old on-device `.complete` assertion is stale after TestFlight 1; confirming the current class belongs with the Security and Test review of that change, not a new CI-only test here (Linux and the simulator still ignore file protection). |
+| R5-L8. Discard allowed with a stale or missing fix | Skipped | Not a privacy item. The reviewer called it a documented trade-off (a longer “fresh” window vs. trapping someone with no GPS). Left as is. |
+
+## Deferred fixes complete
+
+Everything still open after batches 1–4 (`docs/deferred-fixes-1.md` through this file). Skipped items that were already fixed, moot under When In Use / open-app-only tracking, or closed as out of scope for a polish pass are not listed again.
+
+| Item | Status | Note |
+|---|---|---|
+| ui-audit P1-4. Sun / light / Increase Contrast mode | Declined | Anthony keeps the app dark-only (relayed by the CEO on 11 Nov 2026). Marked Declined in `docs/deferred-fixes-1.md` during batch 3. |
+| privacy Medium finding 2 / TestFlight 1 file protection class | Open — needs Security and Test review | Store and `ActiveDrive.json` use `completeUntilFirstUserAuthentication` (TestFlight fixes 1), not the Complete class group (c) chose after the privacy review. Not reverted in batch 4. Backup exclusion and on-device storage are unchanged. |

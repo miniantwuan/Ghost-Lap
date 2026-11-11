@@ -121,6 +121,13 @@ final class R4FixesTests: XCTestCase {
 
     // MARK: L2 recursive protection and the secure check
 
+    func testVanishedFilesAreNotCountedAsReapplyFailures() {
+        XCTAssertFalse(ProtectedStorage.countsAsReapplyFailure(fileExists: false, firstAttemptSucceeded: false, retrySucceeded: false))
+        XCTAssertFalse(ProtectedStorage.countsAsReapplyFailure(fileExists: true, firstAttemptSucceeded: true, retrySucceeded: false))
+        XCTAssertFalse(ProtectedStorage.countsAsReapplyFailure(fileExists: true, firstAttemptSucceeded: false, retrySucceeded: true))
+        XCTAssertTrue(ProtectedStorage.countsAsReapplyFailure(fileExists: true, firstAttemptSucceeded: false, retrySucceeded: false))
+    }
+
     func testReapplyWalksNestedFolders() throws {
         let s = ProtectedStorage(directory: root.appendingPathComponent("GhostLane", isDirectory: true))
         try s.prepare()
