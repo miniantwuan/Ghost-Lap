@@ -102,14 +102,11 @@ struct RouteEditorView: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
-            .scrollContentBackground(.hidden)
-            .background(Theme.background.ignoresSafeArea())
             .onAppear { if !DriveSafety.canEditRoutes(driveActive: coordinator.active != nil) { dismiss() } }
             .onChange(of: coordinator.active != nil) { _, driving in
                 if !DriveSafety.canEditRoutes(driveActive: driving) { dismiss() }
             }
-            .navigationTitle(route == nil ? "New route" : "Edit route")
-            .navigationBarTitleDisplayMode(.inline)
+            .ghostChrome(title: route == nil ? "New route" : "Edit route")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
@@ -307,10 +304,7 @@ struct RoutePointEditor: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
-            .scrollContentBackground(.hidden)
-            .background(Theme.background.ignoresSafeArea())
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
+            .ghostChrome(title: title)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }

@@ -33,8 +33,7 @@ struct PlanView: View {
                 }
                 .padding(16)
             }
-            .ghostScreen()
-            .navigationTitle("Leave time")
+            .ghostChrome(title: "Leave")
             .sheet(isPresented: $showingNewRoute) {
                 RouteEditorView(route: nil)
             }

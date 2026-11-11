@@ -29,15 +29,13 @@ struct DriveView: View {
                     idleScroll
                 }
             }
-            .ghostScreen()
-            .navigationTitle("Ghost Lap")
+            .ghostChrome(title: "Drive")
             .sheet(isPresented: $showingNewRoute) {
                 RouteEditorView(route: nil)
             }
             .sheet(item: resultSheet) { result in
                 DriveSummarySheet(result: result)
             }
-            .navigationBarTitleDisplayMode(coordinator.active == nil ? .large : .inline)
             .onReceive(clock) { now = $0 }
             // The moving flag is only for a drive in progress: no timer work otherwise (R4-L6), and it is reset when the drive
             // ends. It starts from the real state when the tab appears, not from false (R4-M2).

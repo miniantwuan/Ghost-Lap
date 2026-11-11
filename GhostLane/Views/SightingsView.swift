@@ -108,9 +108,7 @@ struct SightingsView: View {
                     .listStyle(.insetGrouped)
                 }
             }
-            .ghostScreen()
-            .navigationTitle("Police reports")
-            .navigationBarTitleDisplayMode(.inline)
+            .ghostChrome(title: "Police")
         }
     }
 

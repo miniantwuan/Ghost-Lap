@@ -68,8 +68,7 @@ struct RoutesView: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .ghostScreen()
-            .navigationTitle("Routes")
+            .ghostChrome(title: "Routes")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -90,17 +89,15 @@ struct RoutesView: View {
             )) {
                 RouteEditorView(route: editing)
             }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if locked {
-                    Text(editorClosedByDrive
-                         ? DriveSafety.routesLockedMessage + " " + DriveSafety.editorClosedMessage
-                         : DriveSafety.routesLockedMessage)
-                        .font(.callout.weight(.semibold))
-                        .foregroundStyle(Theme.textPrimary)
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Theme.card)
-                }
+            .optionalTopInset(enabled: locked) {
+                Text(editorClosedByDrive
+                     ? DriveSafety.routesLockedMessage + " " + DriveSafety.editorClosedMessage
+                     : DriveSafety.routesLockedMessage)
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(Theme.textPrimary)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.card)
             }
         }
     }

@@ -38,13 +38,61 @@ extension View {
         modifier(GhostCard(tint: tint))
     }
 
-    /// Full-screen dark background used by every tab.
+    /// Full-screen dark background used by every tab and sheet.
     func ghostScreen() -> some View {
         self
             .background(Theme.background.ignoresSafeArea())
             .scrollContentBackground(.hidden)
             .toolbarBackground(Theme.background, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
+    }
+
+    /// Compact inline title plus `ghostScreen`. Every tab and sheet should use this.
+    ///
+    /// A large navigation title reserves about 100 pt under the status bar even when the
+    /// title text does not draw (common here because the bar background is forced visible
+    /// and the scroll content background is hidden). That empty band showed up on Drive
+    /// (`.large` while idle), Leave, and Routes (default large title).
+    func ghostChrome(title: String) -> some View {
+        self
+            .ghostScreen()
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// Top safe-area banner only when `message` is set, so an empty inset cannot leave a strip.
+    func optionalTopBanner(_ message: String?, background: Color = Theme.warning) -> some View {
+        modifier(OptionalTopBanner(message: message, background: background))
+    }
+
+    /// Applies a top `safeAreaInset` only when `enabled` is true.
+    @ViewBuilder
+    func optionalTopInset<Banner: View>(enabled: Bool, @ViewBuilder banner: () -> Banner) -> some View {
+        if enabled {
+            self.safeAreaInset(edge: .top, spacing: 0, content: banner)
+        } else {
+            self
+        }
+    }
+}
+
+private struct OptionalTopBanner: ViewModifier {
+    let message: String?
+    var background: Color
+
+    func body(content: Content) -> some View {
+        if let message {
+            content.safeAreaInset(edge: .top, spacing: 0) {
+                Text(message)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(background)
+            }
+        } else {
+            content
+        }
     }
 }
 
@@ -76,8 +124,11 @@ struct StatTile: View {
                 .foregroundStyle(color)
                 .minimumScaleFactor(0.7)
                 .lineLimit(1)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .fixedSize(horizontal: false, vertical: true)
         .ghostCard()
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

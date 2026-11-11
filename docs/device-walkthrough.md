@@ -8,6 +8,13 @@ A short hands-on checklist for a new TestFlight build on Anthony’s iPhone. The
 - The system location prompt should appear and ask for While Using the App. Do not expect an Always option.
 - If location was already decided on an earlier build, the prompt will not appear again. The Drive tab still has an “Allow location” / “Open Settings” card if access is off.
 
+## Layout (every screen)
+
+- Each tab has a compact inline title immediately under the status bar: **Drive**, **Leave**, **History**, **Police**, **Routes**. There must be no blank band (~100 pt of empty nav / large-title space) above the first content.
+- Routes keeps its **+** on the same title row as “Routes”.
+- Sheets (new/edit route, start/destination point, after-drive summary) also use a compact inline title with no extra top spacer.
+- Cards are fully visible: titles and values are not clipped against the card border. On History, Ghost / Average / Worst show their full padding, and there is no empty gap between “N drive(s) counted” and the **By departure time** / **Over time** toggle.
+
 ## Add a route
 
 - On Drive, Routes, Leave, or History, when there is no route yet, tap **Add your commute** (or + on Routes).
@@ -47,7 +54,8 @@ A short hands-on checklist for a new TestFlight build on Anthony’s iPhone. The
 ## History
 
 - The title is a compact inline “History”, with the route chips directly underneath. There should not be a large empty band above the chips.
-- Ghost / average / worst, the chart, and **All drives** follow below. Tapping a drive opens the speed-map summary.
+- Ghost / Average / Worst cards sit fully inside their rounded rectangles (the times are not sitting on the bottom border). “1 drive counted” is directly above the **By departure time** / **Over time** toggle, with no empty gap.
+- The chart and **All drives** follow below. Tapping a drive opens the speed-map summary (compact date title, no extra top spacer).
 
 ## Report police
 

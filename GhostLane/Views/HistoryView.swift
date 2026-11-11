@@ -36,9 +36,7 @@ struct HistoryView: View {
                     }
                 }
             }
-            .ghostScreen()
-            .navigationTitle("History")
-            .navigationBarTitleDisplayMode(.inline)
+            .ghostChrome(title: "History")
             .sheet(isPresented: $showingNewRoute) {
                 RouteEditorView(route: nil)
             }
@@ -57,13 +55,15 @@ struct HistoryView: View {
             List {
             if let stats {
                 Section {
-                    HStack(spacing: 10) {
+                    HStack(alignment: .top, spacing: 10) {
                         StatTile(title: "Ghost", value: TimeUtils.durationString(stats.best), color: Theme.good)
                         StatTile(title: "Average", value: TimeUtils.durationString(stats.average))
                         StatTile(title: "Worst", value: TimeUtils.durationString(stats.worst), color: Theme.warning)
                     }
+                    .fixedSize(horizontal: false, vertical: true)
                     .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                    .listRowSeparator(.hidden)
                     Text("\(stats.count) drive\(stats.count == 1 ? "" : "s") counted"
                          + (NotCountedReason.summary(stoppedEarly: drives.filter { $0.savedAnyway }.count,
                                                      paused: drives.filter { !$0.ghostEligible && !$0.savedAnyway }.count)
@@ -71,8 +71,8 @@ struct HistoryView: View {
                         .font(.footnote)
                         .foregroundStyle(Theme.textSecondary)
                         .listRowBackground(Color.clear)
-                }
-                Section {
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 8, trailing: 16))
                     Picker("Chart", selection: $chartMode) {
                         ForEach(ChartMode.allCases) { mode in
                             Text(mode.rawValue).tag(mode)
@@ -80,6 +80,8 @@ struct HistoryView: View {
                     }
                     .pickerStyle(.segmented)
                     .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 8, trailing: 16))
 
                     DurationChart(drives: drives.filter { $0.ghostEligible }, mode: chartMode, bestID: stats.bestID)
                         .frame(height: 240)

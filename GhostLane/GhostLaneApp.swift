@@ -29,16 +29,7 @@ struct GhostLaneApp: App {
                     .environment(coordinator)
                     .preferredColorScheme(.dark)
                     .tint(Theme.accent)
-                    .safeAreaInset(edge: .top, spacing: 0) {
-                        if let storeProblem {
-                            Text(storeProblem)
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .padding(10)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(Theme.warning)
-                        }
-                    }
+                    .optionalTopBanner(storeProblem)
                     .modelContainer(container)
             case .failed(let problem):
                 VStack(spacing: 12) {

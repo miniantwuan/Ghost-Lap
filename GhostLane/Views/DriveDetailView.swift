@@ -93,9 +93,7 @@ struct DriveDetailView: View {
             }
             .padding(16)
         }
-        .ghostScreen()
-        .navigationTitle(drive.departure.formatted(.dateTime.month(.abbreviated).day()))
-        .navigationBarTitleDisplayMode(.inline)
+        .ghostChrome(title: drive.departure.formatted(.dateTime.month(.abbreviated).day()))
         .task {
             points = drive.breadcrumbs
             strokes = DriveTrack.heatmapStrokes(points: points)
@@ -191,9 +189,7 @@ struct DriveSummarySheet: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .ghostScreen()
-        .navigationTitle(result.routeName)
-        .navigationBarTitleDisplayMode(.inline)
+        .ghostChrome(title: result.routeName)
     }
 
     private func load() {
