@@ -172,9 +172,10 @@ struct DriveView: View {
         .onAppear {
             driveCamera = .userLocation(followsHeading: false, fallback: .automatic)
         }
-        .onChange(of: coordinator.ghostDelta.map { GhostDeltaStyle.state($0) }) { old, new in
-            guard let old, let new, old != new, let delta = coordinator.ghostDelta else { return }
-            AccessibilityNotification.Announcement(GhostDeltaStyle.spoken(delta)).post()
+        .onChange(of: coordinator.ghostVoiceOver?.sequence) {
+            if let text = coordinator.ghostVoiceOver?.text {
+                AccessibilityNotification.Announcement(text).post()
+            }
         }
         .confirmationDialog("Discard this drive?", isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button("Discard drive", role: .destructive) { coordinator.cancelDrive(byUser: true) }
@@ -212,12 +213,14 @@ struct DriveView: View {
                              value: TimeUtils.signedDeltaString(delta),
                              subtitle: GhostDeltaStyle.caption(delta),
                              color: deltaColor(delta),
-                             spoken: GhostDeltaStyle.spoken(delta))
+                             spoken: ghostSpoken(delta),
+                             trend: coordinator.ghostTrend)
                 } else {
                     liveStat(title: "Ghost",
                              value: "—",
-                             subtitle: "No ghost yet",
-                             spoken: "Ghost, no ghost yet")
+                             subtitle: "First run, setting your ghost",
+                             color: Theme.textSecondary,
+                             spoken: "Ghost, first run, setting your ghost")
                 }
             }
             .padding(12)
@@ -230,29 +233,46 @@ struct DriveView: View {
     }
 
     private func liveStat(title: String, value: String, subtitle: String? = nil,
-                          color: Color = Theme.textPrimary, spoken: String) -> some View {
+                          color: Color = Theme.textPrimary, spoken: String,
+                          trend: LiveGhostGap.Trend? = nil) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title.uppercased())
                 .font(.caption.weight(.semibold))
                 .tracking(1.0)
                 .foregroundStyle(Theme.textSecondary)
-            Text(value)
-                .font(.system(.title2, design: .rounded).weight(.bold))
-                .monospacedDigit()
-                .minimumScaleFactor(0.6)
-                .lineLimit(1)
-                .foregroundStyle(color)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(value)
+                    .font(.system(.title2, design: .rounded).weight(.bold))
+                    .monospacedDigit()
+                    .minimumScaleFactor(0.6)
+                    .lineLimit(1)
+                    .foregroundStyle(color)
+                if let trend, trend != .steady {
+                    Image(systemName: trend == .gaining ? "chevron.up" : "chevron.down")
+                        .font(.footnote.weight(.bold))
+                        .foregroundStyle(trend == .gaining ? Theme.good : Theme.behind)
+                        .accessibilityHidden(true)
+                }
+            }
             if let subtitle {
                 Text(subtitle)
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(color)
-                    .lineLimit(1)
+                    .lineLimit(2)
                     .minimumScaleFactor(0.8)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)
+    }
+
+    private func ghostSpoken(_ delta: TimeInterval) -> String {
+        let base = GhostDeltaStyle.spoken(delta)
+        switch coordinator.ghostTrend {
+        case .steady: return base
+        case .gaining, .losing: return base + ", " + coordinator.ghostTrend.spoken
+        }
     }
 
     private var stopButton: some View {

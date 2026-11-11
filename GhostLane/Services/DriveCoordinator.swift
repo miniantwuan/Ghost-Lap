@@ -51,7 +51,12 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     private(set) var lastLocation: CLLocation?
     private(set) var active: ActiveDriveState?
     /// Seconds behind (+) or ahead (-) of the ghost on this route.
+    /// Smoothed and throttled to about 1 Hz by `LiveGhostGap` so the overlay does not jitter.
     private(set) var ghostDelta: TimeInterval?
+    /// Whether the current stretch is gaining or losing time versus the ghost.
+    private(set) var ghostTrend: LiveGhostGap.Trend = .steady
+    /// Set only when VoiceOver should speak a new gap (identity changes each time).
+    private(set) var ghostVoiceOver: GhostVoiceOverCue?
     private(set) var ghostTotalDuration: TimeInterval?
     private(set) var warnings: [PatternWarning] = []
     private(set) var lastResult: DriveResult?
@@ -76,7 +81,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
 
     private let manager = CLLocationManager()
     @ObservationIgnored private var container: ModelContainer?
-    @ObservationIgnored private var ghost: GhostComparer?
+    @ObservationIgnored private var liveGap = LiveGhostGap()
+    @ObservationIgnored private var ghostAnnounceSequence = 0
     @ObservationIgnored private var cachedPatterns: [SightingPattern] = []
     @ObservationIgnored private var lastWarned: [String: Date] = [:]
     @ObservationIgnored private var isForeground = false
@@ -395,6 +401,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         startDetector.markStarted(routeID: route.id)
         lastResult = nil
         ghostDelta = nil
+        ghostTrend = .steady
+        ghostVoiceOver = nil
         lastWarned = [:]
         prepareGhost(for: route)
         refreshPatterns()
@@ -560,8 +568,10 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         pendingFinish = nil
         pendingFinishFix = nil
         active = nil
-        ghost = nil
+        liveGap.reset()
         ghostDelta = nil
+        ghostTrend = .steady
+        ghostVoiceOver = nil
         ghostTotalDuration = nil
         storage?.deleteActiveDrive()
         updateIdleTimer()
@@ -611,14 +621,36 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
 
     func dismissResult() { lastResult = nil }
 
+    /// Loads this route's ghost path so the live screen can compare by distance, same as the summary.
     private func prepareGhost(for route: SavedRoute) {
-        ghost = nil
+        liveGap.reset()
         ghostTotalDuration = nil
+        ghostDelta = nil
+        ghostTrend = .steady
         guard let best = route.ghostDrive else { return }
-        let points = best.breadcrumbs
-        guard points.count > 2 else { return }
-        ghost = GhostComparer(points: points)
+        liveGap.prepare(ghostPoints: best.breadcrumbs)
+        guard liveGap.hasGhost else { return }
         ghostTotalDuration = best.duration
+        // Seed immediately so a route that has a ghost never flashes the first-run empty state.
+        if let state = active {
+            let elapsed: TimeInterval
+            if let loc = lastLocation {
+                elapsed = max(0, loc.timestamp.timeIntervalSince(state.startedAt))
+            } else {
+                elapsed = 0
+            }
+            applyLiveGap(liveGap.update(elapsed: elapsed, distanceMeters: state.distanceMeters, now: Date()))
+        }
+    }
+
+    /// Publishes the smoothed gap on the main actor (callers are already on it).
+    private func applyLiveGap(_ output: LiveGhostGap.Output) {
+        ghostDelta = output.delta
+        ghostTrend = output.trend
+        if let text = output.announcement {
+            ghostAnnounceSequence += 1
+            ghostVoiceOver = GhostVoiceOverCue(sequence: ghostAnnounceSequence, text: text)
+        }
     }
 
     // MARK: Persistence of the drive in progress
@@ -872,7 +904,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
 
             let here = GeoPoint(latest.coordinate)
             let elapsed = max(0, latest.timestamp.timeIntervalSince(state.startedAt))
-            ghostDelta = ghost?.delta(elapsed: elapsed, position: here)
+            applyLiveGap(liveGap.update(elapsed: elapsed, distanceMeters: state.distanceMeters, now: Date()))
 
             if pointsSincePersist >= 15 { persistActiveDrive() }
 
