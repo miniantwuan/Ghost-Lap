@@ -7,7 +7,7 @@ import MapKit
 struct DriveDetailView: View {
     let drive: Drive
     @State private var points: [BreadcrumbPoint] = []
-    @State private var strokes: [HeatmapStroke] = []
+    @State private var heatmap: DriveHeatmap = .empty
     @State private var trackStats: DriveTrackStats?
     @State private var camera: MapCameraPosition = .automatic
 
@@ -29,9 +29,9 @@ struct DriveDetailView: View {
     var body: some View {
         VStack(spacing: 10) {
             Map(position: $camera, interactionModes: [.pan, .zoom]) {
-                ForEach(strokes) { stroke in
+                ForEach(heatmap.strokes) { stroke in
                     MapPolyline(coordinates: stroke.points.map(\.coordinate))
-                        .stroke(speedColor(stroke.bucket), lineWidth: 5)
+                        .stroke(speedColor(stroke.rgb), lineWidth: 5)
                 }
                 if let first = points.first {
                     Marker("Start", systemImage: "flag.fill", coordinate: first.geo.coordinate)
@@ -41,6 +41,10 @@ struct DriveDetailView: View {
                     Marker("End", systemImage: "flag.checkered", coordinate: last.geo.coordinate)
                         .tint(Theme.good)
                 }
+                if let slowest = heatmap.slowest {
+                    Marker(slowestLabel(slowest), systemImage: "tortoise.fill", coordinate: slowest.midpoint.coordinate)
+                        .tint(Theme.warning)
+                }
             }
             .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
             .mapControls {
@@ -49,9 +53,11 @@ struct DriveDetailView: View {
             .frame(maxHeight: .infinity)
             .frame(minHeight: 160)
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .accessibilityLabel("Route map, path colored by speed from slow to fast")
+            .accessibilityLabel(mapAccessibilityLabel)
 
-            speedLegend
+            if !heatmap.strokes.isEmpty {
+                speedLegend
+            }
 
             if points.isEmpty {
                 Text("No GPS breadcrumb was recorded for this drive.")
@@ -97,32 +103,53 @@ struct DriveDetailView: View {
         .ghostChrome(title: TimeUtils.driveSummaryTitle(departure: drive.departure, arrival: drive.arrival))
         .task {
             points = drive.breadcrumbs
-            strokes = DriveTrack.heatmapStrokes(points: points)
+            heatmap = DriveTrack.heatmap(points: points)
             trackStats = DriveTrack.stats(points: points,
                                           duration: drive.duration,
                                           distanceMeters: drive.distanceMeters)
-            if let region = MapRegions.fitting(points.map(\.geo)) {
+            if let rect = MapRegions.paddedMapRect(points.map(\.geo)) {
+                camera = .rect(rect)
+            } else if let region = MapRegions.fitting(points.map(\.geo), paddingFactor: 1.6) {
                 camera = .region(region)
             }
         }
     }
 
     private var speedLegend: some View {
-        HStack(spacing: 8) {
-            Text("Slow")
+        let legend = heatmap.legend
+        return VStack(spacing: 4) {
             HStack(spacing: 0) {
-                ForEach(SpeedBucket.allCases, id: \.self) { bucket in
-                    Rectangle().fill(speedColor(bucket))
+                ForEach(0..<16, id: \.self) { i in
+                    Rectangle().fill(speedColor(SpeedHeatmap.rampColor(normalized: Double(i) / 15.0)))
                 }
             }
             .frame(height: 6)
             .clipShape(Capsule())
-            Text("Fast")
+            HStack {
+                Text(legend.lowLabel)
+                Spacer()
+                if legend.showsMid {
+                    Text(legend.midLabel)
+                }
+                Spacer()
+                Text(legend.highLabel)
+            }
         }
         .font(.caption2.weight(.semibold))
         .foregroundStyle(Theme.textSecondary)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Speed colors, slow to fast")
+        .accessibilityLabel("Speed colors, \(legend.lowLabel) to \(legend.highLabel)")
+    }
+
+    private var mapAccessibilityLabel: String {
+        if heatmap.strokes.isEmpty {
+            return "Route map"
+        }
+        return "Route map, path colored by speed from \(heatmap.legend.lowLabel) to \(heatmap.legend.highLabel)"
+    }
+
+    private func slowestLabel(_ stretch: SlowestStretch) -> String {
+        "\(Int(stretch.speedMph.rounded())) mph"
     }
 
     private var standingColor: Color {
@@ -139,9 +166,8 @@ struct DriveDetailView: View {
         }
     }
 
-    private func speedColor(_ bucket: SpeedBucket) -> Color {
-        let rgb = bucket.rgb
-        return Color(red: rgb.r, green: rgb.g, blue: rgb.b)
+    private func speedColor(_ rgb: RGBColor) -> Color {
+        Color(red: rgb.r, green: rgb.g, blue: rgb.b)
     }
 }
 

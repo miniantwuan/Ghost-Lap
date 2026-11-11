@@ -60,13 +60,11 @@ final class DriveTrackTests: XCTestCase {
         let d = BreadcrumbPoint(lat: 40.003, lon: -74.0, t: 30, speed: 30)
         let merged = DriveTrack.heatmapStrokes(points: [a, b, c])
         XCTAssertEqual(merged.count, 1)
-        XCTAssertEqual(merged.first?.bucket, .crawl)
         XCTAssertEqual(merged.first?.points.count, 3)
 
         let split = DriveTrack.heatmapStrokes(points: [a, b, c, d])
         XCTAssertEqual(split.count, 2)
-        XCTAssertEqual(split[0].bucket, .crawl)
-        XCTAssertEqual(split[1].bucket, .fast)
+        XCTAssertNotEqual(split[0].bucket, split[1].bucket)
         XCTAssertEqual(split[0].points.last, split[1].points.first)
     }
 

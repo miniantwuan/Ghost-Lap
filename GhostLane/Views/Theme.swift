@@ -61,6 +61,18 @@ extension View {
             .navigationBarTitleDisplayMode(.inline)
     }
 
+    /// Shared inset-grouped list / form spacing so the first card sits close to an inline title
+    /// (rule 6.17(a)). An inset-grouped `List` reserves a default top content margin plus
+    /// implicit first-section header height — about 35–50 pt — even when there is no section
+    /// header view. That empty band showed up on Routes under the inline title and +.
+    func ghostList() -> some View {
+        self
+            .listStyle(.insetGrouped)
+            .listSectionSpacing(.compact)
+            .contentMargins(.top, 4, for: .scrollContent)
+            .environment(\.defaultMinListHeaderHeight, 0)
+    }
+
     /// Top safe-area banner only when `message` is set, so an empty inset cannot leave a strip.
     func optionalTopBanner(_ message: String?, background: Color = Theme.warning) -> some View {
         modifier(OptionalTopBanner(message: message, background: background))

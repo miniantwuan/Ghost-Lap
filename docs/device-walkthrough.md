@@ -11,7 +11,7 @@ A short hands-on checklist for a new TestFlight build on Anthony’s iPhone. The
 ## Layout (every screen)
 
 - Each tab has a compact inline title immediately under the status bar: **Drive**, **Leave**, **History**, **Police**, **Routes**. There must be no blank band (~100 pt of empty nav / large-title space) above the first content.
-- Routes keeps its **+** on the same title row as “Routes”.
+- Routes keeps its **+** on the same title row as “Routes”. The first route card sits a few points under that title row — there must not be a leftover ~50 pt empty band (rule 6.17(a)). History and Police lists use the same tight list spacing.
 - Sheets (new/edit route, start/destination point, after-drive summary) also use a compact inline title with no extra top spacer.
 - Cards are fully visible: titles and values are not clipped against the card border. On History, Ghost / Average / Worst show their full padding, and there is no empty gap between “N drive(s) counted” and the **By departure time** / **Over time** toggle.
 - No content is hidden behind the tab bar or the bottom safe area (home indicator).
@@ -49,7 +49,8 @@ A short hands-on checklist for a new TestFlight build on Anthony’s iPhone. The
 
 ## After a drive
 
-- When a run is saved, a summary sheet opens: the route drawn as a speed heat map (slow is red, fast is mint), plus **Time**, **Distance**, **Average**, **Top speed**, and the result vs the ghost (“New ghost”, “Vs ghost”, or “Not counted”).
+- When a run is saved, a summary sheet opens: the route drawn as a speed heat map scaled to *this drive* (roughly the 5th–95th percentile of its speeds). Colors run red → orange → yellow → green → cyan → blue so highway speeds a few mph apart look different. The legend shows miles per hour at each end, and the middle if it fits — not “Slow” / “Fast”. A small tortoise marker can sit on the slowest sustained stretch.
+- The whole path fits on the map (it should not run off the top). **Time**, **Distance**, **Average**, **Top speed**, and the result vs the ghost (“New ghost”, “Vs ghost”, or “Not counted”) sit under the map.
 - The screen does not scroll. The inline title is the date and leave–arrive times (for example “Wed, Nov 11 · 6:50–7:35 AM”). There is no “Started manually” line and nothing sits under the home indicator.
 - The same summary is later available from History → **All drives** → tap a drive. It still does not scroll, and nothing sits under the tab bar. The map fills leftover height.
 - Tap **Done** (or swipe down) to close the sheet. The Drive tab goes back to the ready card with no leftover “New ghost” card and no empty gap above **Report police**.
@@ -58,7 +59,7 @@ A short hands-on checklist for a new TestFlight build on Anthony’s iPhone. The
 
 - The title is a compact inline “History”, with the route chips directly underneath. There should not be a large empty band above the chips.
 - Ghost / Average / Worst cards sit fully inside their rounded rectangles (the times are not sitting on the bottom border). “1 drive counted” is directly above the **By departure time** / **Over time** toggle, with no empty gap.
-- The chart and **All drives** follow below. Tapping a drive opens the speed-map summary (inline title with weekday, date and leave–arrive times; no scrolling; nothing under the tab bar).
+- The chart and **All drives** follow below. Tapping a drive opens the speed-map summary (inline title with weekday, date and leave–arrive times; no scrolling; nothing under the tab bar; heat map and mph legend as above).
 
 ## Report police
 

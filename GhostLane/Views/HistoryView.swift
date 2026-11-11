@@ -113,8 +113,7 @@ struct HistoryView: View {
                 SectionTitle("All drives")
             }
         }
-        .listStyle(.insetGrouped)
-        .contentMargins(.top, 0, for: .scrollContent)
+        .ghostList()
             }
     }
 }

@@ -101,6 +101,7 @@ struct RouteEditorView: View {
                     Text("Auto-detect")
                 }
             }
+            .ghostList()
             .scrollDismissesKeyboard(.interactively)
             .onAppear { if !DriveSafety.canEditRoutes(driveActive: coordinator.active != nil) { dismiss() } }
             .onChange(of: coordinator.active != nil) { _, driving in
@@ -303,6 +304,7 @@ struct RoutePointEditor: View {
                         .foregroundStyle(Theme.textSecondary)
                 }
             }
+            .ghostList()
             .scrollDismissesKeyboard(.interactively)
             .ghostChrome(title: title)
             .toolbar {

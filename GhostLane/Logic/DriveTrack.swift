@@ -45,13 +45,6 @@ enum SpeedBucket: Int, CaseIterable, Comparable, Sendable {
     }
 }
 
-/// One contiguous stretch of a drive that shares a speed bucket (for a heatmap polyline).
-struct HeatmapStroke: Equatable, Identifiable {
-    let id: Int
-    let points: [GeoPoint]
-    let bucket: SpeedBucket
-}
-
 struct DriveTrackStats: Equatable {
     var distanceMeters: Double
     var duration: TimeInterval
@@ -72,7 +65,7 @@ enum GhostStanding: Equatable {
     case none
 }
 
-/// Path stats, speed fallback, heatmap buckets, and vs-ghost copy.
+/// Path stats, speed fallback, heatmap wrapper, and vs-ghost copy.
 enum DriveTrack {
     /// GPS speed if it is finite and not negative; otherwise distance / time between the two samples.
     static func resolvedSpeed(from a: BreadcrumbPoint, to b: BreadcrumbPoint) -> Double? {
@@ -85,41 +78,13 @@ enum DriveTrack {
         return dist / dt
     }
 
+    /// Relative (this-drive) heatmap: smoothed speeds, 5th–95th percentile scale, multi-hue ramp.
+    static func heatmap(points: [BreadcrumbPoint]) -> DriveHeatmap {
+        SpeedHeatmap.build(points: points)
+    }
+
     static func heatmapStrokes(points: [BreadcrumbPoint]) -> [HeatmapStroke] {
-        guard points.count > 1 else { return [] }
-        var strokes: [HeatmapStroke] = []
-        var current: [GeoPoint] = []
-        var currentBucket: SpeedBucket?
-        var nextID = 0
-
-        func flush() {
-            guard let bucket = currentBucket, current.count >= 2 else {
-                current = []
-                currentBucket = nil
-                return
-            }
-            strokes.append(HeatmapStroke(id: nextID, points: current, bucket: bucket))
-            nextID += 1
-            current = []
-            currentBucket = nil
-        }
-
-        for i in 1..<points.count {
-            guard let speed = resolvedSpeed(from: points[i - 1], to: points[i]) else {
-                flush()
-                continue
-            }
-            let bucket = SpeedBucket.from(metersPerSecond: speed)
-            if bucket == currentBucket {
-                current.append(points[i].geo)
-            } else {
-                flush()
-                current = [points[i - 1].geo, points[i].geo]
-                currentBucket = bucket
-            }
-        }
-        flush()
-        return strokes
+        heatmap(points: points).strokes
     }
 
     static func stats(points: [BreadcrumbPoint],

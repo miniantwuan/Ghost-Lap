@@ -67,7 +67,7 @@ struct RoutesView: View {
                     editorClosedByDrive = false
                 }
             }
-            .listStyle(.insetGrouped)
+            .ghostList()
             .ghostChrome(title: "Routes")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

@@ -105,7 +105,7 @@ struct SightingsView: View {
                             SectionTitle("Recent reports (swipe to delete)")
                         }
                     }
-                    .listStyle(.insetGrouped)
+                    .ghostList()
                 }
             }
             .ghostChrome(title: "Police")

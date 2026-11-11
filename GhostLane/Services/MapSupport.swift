@@ -34,4 +34,28 @@ enum MapRegions {
             longitudeDelta: max((maxLon - minLon) * paddingFactor, 0.01))
         return MKCoordinateRegion(center: center, span: span)
     }
+
+    /// Bounding map rect of the path, expanded so the whole polyline stays on-screen
+    /// (SwiftUI `MapCameraPosition.rect` fits this rect to the view's aspect ratio).
+    /// Extra padding covers rounded clip corners and keeps start/end off the edges.
+    static func paddedMapRect(_ points: [GeoPoint], paddingFraction: Double = 0.28) -> MKMapRect? {
+        guard !points.isEmpty else { return nil }
+        var rect = MKMapRect.null
+        for p in points {
+            let mp = MKMapPoint(p.coordinate)
+            rect = rect.union(MKMapRect(x: mp.x, y: mp.y, width: 0, height: 0))
+        }
+        if rect.isNull { return nil }
+        let minSize: Double = 2_000
+        if rect.isEmpty || rect.size.width < minSize || rect.size.height < minSize {
+            let cx = rect.isEmpty ? MKMapPoint(points[0].coordinate).x : rect.midX
+            let cy = rect.isEmpty ? MKMapPoint(points[0].coordinate).y : rect.midY
+            let w = max(rect.size.width, minSize)
+            let h = max(rect.size.height, minSize)
+            rect = MKMapRect(x: cx - w / 2, y: cy - h / 2, width: w, height: h)
+        }
+        let padX = max(rect.size.width * paddingFraction, 400)
+        let padY = max(rect.size.height * paddingFraction, 400)
+        return rect.insetBy(dx: -padX, dy: -padY)
+    }
 }
