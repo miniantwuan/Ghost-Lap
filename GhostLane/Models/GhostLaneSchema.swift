@@ -1,3 +1,4 @@
+import Foundation
 import SwiftData
 
 /// The versioned description of the stored data (SwiftData `VersionedSchema`).

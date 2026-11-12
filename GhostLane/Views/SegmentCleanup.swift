@@ -1,3 +1,4 @@
+import Foundation
 import SwiftData
 
 /// One-time, idempotent cleanup of exact-duplicate `SavedSegment` rows left by the old
