@@ -144,7 +144,11 @@ struct DriveView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top, spacing: 8) {
-                    liveStats(state)
+                    if state.waitingForStart {
+                        waitingCard
+                    } else {
+                        liveStats(state)
+                    }
                     VStack(spacing: 4) {
                         if state.autoStarted {
                             Text("Auto")
@@ -196,6 +200,28 @@ struct DriveView: View {
         } message: { _ in
             Text("A run saved anyway is kept in History but never counts toward your ghost, average or predictions.")
         }
+    }
+
+    private var waitingCard: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Waiting for start point")
+                .font(.title2.weight(.bold))
+                .foregroundStyle(Theme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("Timing starts when you reach the start.")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Theme.card.opacity(0.94), in: RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous)
+                .stroke(Theme.cardStroke, lineWidth: 1)
+        )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Waiting for start point. Timing starts when you reach the start.")
     }
 
     private func liveStats(_ state: ActiveDriveState) -> some View {

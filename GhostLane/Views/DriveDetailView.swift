@@ -33,36 +33,54 @@ struct DriveDetailView: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            Map(position: $camera, interactionModes: [.pan, .zoom]) {
-                ForEach(heatmap.strokes) { stroke in
-                    MapPolyline(coordinates: stroke.points.map(\.coordinate))
-                        .stroke(speedColor(stroke.rgb), lineWidth: 5)
+            MapReader { proxy in
+                Map(position: $camera, interactionModes: [.pan, .zoom]) {
+                    ForEach(heatmap.strokes) { stroke in
+                        MapPolyline(coordinates: stroke.points.map(\.coordinate))
+                            .stroke(speedColor(stroke.rgb), lineWidth: 5)
+                    }
+                    if let first = points.first {
+                        Marker("Start", systemImage: "flag.fill", coordinate: first.geo.coordinate)
+                            .tint(Theme.accent)
+                    }
+                    if let last = points.last, points.count > 1 {
+                        Marker("End", systemImage: "flag.checkered", coordinate: last.geo.coordinate)
+                            .tint(Theme.good)
+                    }
+                    if let worst = comparison.worstLosingStretch, worst.mapPoints.count >= 2 {
+                        MapPolyline(coordinates: worst.mapPoints.map(\.coordinate))
+                            .stroke(Theme.behind, lineWidth: 8)
+                    }
+                    if let slowest = heatmap.slowest {
+                        Marker(slowestLabel(slowest), systemImage: "tortoise.fill", coordinate: slowest.midpoint.coordinate)
+                            .tint(Theme.warning)
+                    }
+                    ForEach(pinMarkers) { pin in
+                        Marker(pin.name, systemImage: "mappin", coordinate: pin.point.coordinate)
+                            .tint(Theme.accent)
+                    }
+                    if let pending = lastDropped {
+                        Marker("New pin", systemImage: "mappin.circle.fill", coordinate: pending.coordinate)
+                            .tint(Theme.good)
+                    }
                 }
-                if let first = points.first {
-                    Marker("Start", systemImage: "flag.fill", coordinate: first.geo.coordinate)
-                        .tint(Theme.accent)
+                .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
+                .mapControls {
+                    MapCompass()
                 }
-                if let last = points.last, points.count > 1 {
-                    Marker("End", systemImage: "flag.checkered", coordinate: last.geo.coordinate)
-                        .tint(Theme.good)
+                .gesture(dropPinGesture(proxy))
+                .onMapCameraChange { cameraCenter = $0.camera.centerCoordinate }
+                .accessibilityAction(named: "Drop a pin on the path") {
+                    if let raw = cameraCenter.map({ GeoPoint($0) }) ?? points.dropFirst(points.count / 2).first?.geo {
+                        dropPin(at: raw)
+                    }
                 }
-                if let worst = comparison.worstLosingStretch, worst.mapPoints.count >= 2 {
-                    MapPolyline(coordinates: worst.mapPoints.map(\.coordinate))
-                        .stroke(Theme.behind, lineWidth: 8)
-                }
-                if let slowest = heatmap.slowest {
-                    Marker(slowestLabel(slowest), systemImage: "tortoise.fill", coordinate: slowest.midpoint.coordinate)
-                        .tint(Theme.warning)
-                }
-            }
-            .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
-            .mapControls {
-                MapCompass()
             }
             .frame(maxHeight: .infinity)
             .frame(minHeight: 160)
             .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous))
             .accessibilityLabel(mapAccessibilityLabel)
+            .accessibilityHint("Touch and hold the path to drop a pin and start a segment")
 
             if !heatmap.strokes.isEmpty {
                 speedLegend
@@ -100,6 +118,8 @@ struct DriveDetailView: View {
 
             stretchComparison
 
+            segmentsRow
+
             if let reason = drive.notCountedReason {
                 Text(reason.label + ". " + reason.detail)
                     .font(.caption2)
@@ -127,6 +147,9 @@ struct DriveDetailView: View {
             Text("This run will not count toward your ghost, average or predictions.")
         }
         .task { loadTrack(resetCamera: true) }
+        .sheet(isPresented: $showingSegments) {
+            DriveSegmentsSheet(drive: drive, points: points)
+        }
     }
 
     private var speedLegend: some View {
@@ -289,6 +312,111 @@ struct DriveDetailView: View {
         .accessibilityHint(drive.ghostEligible
                            ? "Stops this run from counting toward your ghost"
                            : "Counts this run toward your ghost. If it's your best, it becomes the ghost.")
+    }
+
+
+    private var matchingSegments: [(segment: SavedSegment, pass: SegmentPass)] {
+        allSegments.compactMap { segment in
+            guard let pass = SegmentMatching.match(points: points, start: segment.start, end: segment.end) else {
+                return nil
+            }
+            return (segment, pass)
+        }
+    }
+
+    private struct TrackPin: Identifiable {
+        var id: String
+        var name: String
+        var point: GeoPoint
+    }
+
+    private var pinMarkers: [TrackPin] {
+        var pins: [TrackPin] = (drive.route?.checkpoints ?? []).map {
+            TrackPin(id: "cp-\($0.id.uuidString)", name: $0.name, point: $0.geo)
+        }
+        for (segment, _) in matchingSegments {
+            for (tag, point) in [("start", segment.start), ("end", segment.end)] {
+                let already = pins.contains { $0.point.distance(to: point) < 8 }
+                if !already {
+                    pins.append(TrackPin(id: "\(segment.id.uuidString)-\(tag)",
+                                         name: "\(segment.name) \(tag)",
+                                         point: point))
+                }
+            }
+        }
+        return pins
+    }
+
+    private var segmentsRow: some View {
+        Button { showingSegments = true } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "flag.checkered")
+                    .foregroundStyle(Theme.accent)
+                    .frame(width: 20)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Segments")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                    Text(segmentsRowSubtitle)
+                        .font(.caption2)
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                Spacer(minLength: 6)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.textSecondary)
+            }
+            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Segments, \(segmentsRowSubtitle)")
+        .accessibilityHint("Opens times and checkpoint splits. You can also touch and hold the map to add a segment.")
+    }
+
+    private var segmentsRowSubtitle: String {
+        if let pinHint { return pinHint }
+        let n = matchingSegments.count
+        let c = (drive.route?.checkpoints ?? []).count
+        if n == 0 && c == 0 { return "Touch and hold the map to add" }
+        var parts: [String] = []
+        if n > 0 { parts.append(n == 1 ? "1 segment" : "\(n) segments") }
+        if c > 0 { parts.append(c == 1 ? "1 checkpoint" : "\(c) checkpoints") }
+        return parts.joined(separator: " · ")
+    }
+
+    private func dropPinGesture(_ proxy: MapProxy) -> some Gesture {
+        LongPressGesture(minimumDuration: 0.45)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
+            .onEnded { value in
+                switch value {
+                case .second(true, let drag):
+                    guard let loc = drag?.location,
+                          let coord = proxy.convert(loc, from: .local) else { return }
+                    dropPin(at: GeoPoint(coord))
+                default: break
+                }
+            }
+    }
+
+    private func dropPin(at raw: GeoPoint) {
+        guard let snapped = SegmentMatching.snap(raw, to: points) else {
+            pinHint = "Pin needs to be on the drive's line."
+            return
+        }
+        if let start = lastDropped {
+            let name = SegmentMatching.nextSegmentName(existing: allSegments.map(\.name))
+            let segment = SavedSegment(name: name, start: start, end: snapped.point, sourceRouteID: drive.route?.id)
+            modelContext.insert(segment)
+            try? modelContext.save()
+            lastDropped = snapped.point
+            pinHint = "\(name) saved."
+        } else {
+            lastDropped = snapped.point
+            pinHint = "Pin dropped. Touch and hold again to end a segment."
+        }
     }
 
     private func applyOverride(count: Bool) {

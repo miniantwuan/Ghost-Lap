@@ -33,6 +33,64 @@ struct GeoPoint: Codable, Hashable {
         let lon = points.reduce(0.0) { $0 + $1.longitude } / n
         return GeoPoint(latitude: lat, longitude: lon)
     }
+
+    /// Meters east and north from this point to `other` on a local tangent plane (fine under a few km).
+    func eastNorth(to other: GeoPoint) -> (east: Double, north: Double) {
+        let midLat = (latitude + other.latitude) / 2 * .pi / 180
+        let metersPerDegLat = 111_320.0
+        let metersPerDegLon = 111_320.0 * cos(midLat)
+        return ((other.longitude - longitude) * metersPerDegLon,
+                (other.latitude - latitude) * metersPerDegLat)
+    }
+
+    /// A point `east` meters east and `north` meters north of this one.
+    func offset(east: Double, north: Double) -> GeoPoint {
+        let latRad = latitude * .pi / 180
+        let metersPerDegLat = 111_320.0
+        let metersPerDegLon = max(1e-9, 111_320.0 * cos(latRad))
+        return GeoPoint(latitude: latitude + north / metersPerDegLat,
+                        longitude: longitude + east / metersPerDegLon)
+    }
+
+    /// Closest point on the segment from `a` to `b` (inclusive ends) to `target`.
+    static func closestPoint(onSegmentFrom a: GeoPoint, to b: GeoPoint, target: GeoPoint)
+        -> (point: GeoPoint, fraction: Double, distance: Double) {
+        let ab = a.eastNorth(to: b)
+        let at = a.eastNorth(to: target)
+        let len2 = ab.east * ab.east + ab.north * ab.north
+        let u: Double
+        if len2 < 1e-6 {
+            u = 0
+        } else {
+            u = max(0, min(1, (at.east * ab.east + at.north * ab.north) / len2))
+        }
+        let point = a.offset(east: ab.east * u, north: ab.north * u)
+        return (point, u, point.distance(to: target))
+    }
+
+    /// First intersection of the directed segment `a` → `b` with the circle at `center` (the entry,
+    /// or `a` itself if it is already inside). Nil if the segment misses the circle.
+    static func firstIntersection(from a: GeoPoint, to b: GeoPoint, center: GeoPoint, radius: Double)
+        -> (point: GeoPoint, fraction: Double)? {
+        let r = max(0, radius)
+        if a.distance(to: center) <= r { return (a, 0) }
+        let ab = a.eastNorth(to: b)
+        let ac = a.eastNorth(to: center)
+        let qa = ab.east * ab.east + ab.north * ab.north
+        if qa < 1e-9 { return nil }
+        let qb = -2 * (ab.east * ac.east + ab.north * ac.north)
+        let qc = ac.east * ac.east + ac.north * ac.north - r * r
+        let disc = qb * qb - 4 * qa * qc
+        guard disc >= 0 else { return nil }
+        let root = sqrt(disc)
+        let u1 = (-qb - root) / (2 * qa)
+        let u2 = (-qb + root) / (2 * qa)
+        let u = [u1, u2].filter { $0 >= -1e-9 && $0 <= 1 + 1e-9 }.sorted().first
+        guard let u else { return nil }
+        let clamped = min(1, max(0, u))
+        return (a.offset(east: ab.east * clamped, north: ab.north * clamped), clamped)
+    }
+
 }
 
 /// One recorded GPS sample of a drive. `t` is seconds since the drive started.

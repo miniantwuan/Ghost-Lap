@@ -18,6 +18,8 @@ extension GhostLaneSchemaV1 {
         /// Auto-detect drive start (leaving start geofence) and end (arriving at destination).
         var autoDetect: Bool = true
         var createdAt: Date = Date()
+        /// Route-editor checkpoints (JSON `[CheckpointPin]`). Default empty, so older stores migrate.
+        var checkpointData: Data = Data()
 
         @Relationship(deleteRule: .cascade, inverse: \Drive.route)
         var drives: [Drive] = []
@@ -40,6 +42,11 @@ extension GhostLaneSchemaV1 {
             self.geofenceRadius = geofenceRadius
             self.autoDetect = autoDetect
             self.createdAt = Date()
+        }
+
+        var checkpoints: [CheckpointPin] {
+            get { CheckpointList.decode(checkpointData) }
+            set { checkpointData = CheckpointList.encode(newValue) }
         }
 
         var start: GeoPoint {

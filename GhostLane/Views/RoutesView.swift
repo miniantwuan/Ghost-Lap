@@ -6,6 +6,8 @@ struct RoutesView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(DriveCoordinator.self) private var coordinator
     @Query(sort: \SavedRoute.createdAt) private var routes: [SavedRoute]
+    @Query(sort: \SavedSegment.createdAt) private var segments: [SavedSegment]
+    @Query(sort: \Drive.departure, order: .reverse) private var drives: [Drive]
     @State private var editing: SavedRoute?
     @State private var showingNew = false
     /// A drive started while an editor was open: the editor was closed and its unsaved edits were not kept.
@@ -58,6 +60,19 @@ struct RoutesView: View {
                             Label("Delete", systemImage: "trash")
                         }
                         .disabled(locked)
+                    }
+                }
+                if !segments.isEmpty {
+                    Section("Segments") {
+                        ForEach(segments, id: \.id) { segment in
+                            NavigationLink {
+                                SegmentDetailView(segment: segment, locked: locked)
+                            } label: {
+                                segmentRow(segment)
+                            }
+                            .listRowBackground(Theme.card)
+                            .accessibilityHint("Opens this segment's best time and ranked list")
+                        }
                     }
                 }
             }
@@ -138,6 +153,49 @@ struct RoutesView: View {
                 .foregroundStyle(.tertiary)
                 .accessibilityHidden(true)
         }
+    }
+
+    private func segmentRow(_ segment: SavedSegment) -> some View {
+        let ranks = SegmentMatching.rankings(
+            start: segment.start,
+            end: segment.end,
+            drives: drives.map { ($0.id, $0.route?.name ?? "Route", $0.departure, $0.breadcrumbs) }
+        )
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(segment.name)
+                    .font(.headline)
+                    .foregroundStyle(Theme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let best = ranks.first {
+                    Text("Best \(TimeUtils.durationString(best.duration)) · \(best.routeName) · \(best.departure.formatted(.dateTime.month(.abbreviated).day()))")
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.85)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("No drive has passed this stretch yet")
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(segmentAccessibility(segment, ranks: ranks))
+    }
+
+    private func segmentAccessibility(_ segment: SavedSegment, ranks: [SegmentRanking]) -> String {
+        if let best = ranks.first {
+            return "\(segment.name), best \(TimeUtils.durationString(best.duration)), from \(best.routeName), \(best.departure.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))"
+        }
+        return "\(segment.name), no drive has passed this stretch yet"
     }
 
     @ViewBuilder

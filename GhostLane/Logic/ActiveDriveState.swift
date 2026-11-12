@@ -18,10 +18,14 @@ struct ActiveDriveState: Codable, Equatable {
     /// screen (active or inactive). Optional so older snapshots still decode. Used on relaunch so a
     /// stale GPS timestamp is not mistaken for the app having been away.
     var backgroundedAt: Date?
+    /// Manual Start was tapped outside the start circle: the official clock and track have not begun.
+    /// Optional so older snapshots still decode (false). Waiting is not a pause and not away time.
+    var waitingForStart: Bool
 
     init(routeID: UUID, routeName: String, startedAt: Date, autoStarted: Bool,
          points: [BreadcrumbPoint] = [], distanceMeters: Double = 0,
-         lastFixAt: Date? = nil, pauses: [DrivePause] = [], backgroundedAt: Date? = nil) {
+         lastFixAt: Date? = nil, pauses: [DrivePause] = [], backgroundedAt: Date? = nil,
+         waitingForStart: Bool = false) {
         self.routeID = routeID
         self.routeName = routeName
         self.startedAt = startedAt
@@ -31,13 +35,14 @@ struct ActiveDriveState: Codable, Equatable {
         self.lastFixAt = lastFixAt
         self.pauses = pauses
         self.backgroundedAt = backgroundedAt
+        self.waitingForStart = waitingForStart
     }
 
     private enum CodingKeys: String, CodingKey {
-        case routeID, routeName, startedAt, autoStarted, points, distanceMeters, lastFixAt, pauses, backgroundedAt
+        case routeID, routeName, startedAt, autoStarted, points, distanceMeters, lastFixAt, pauses, backgroundedAt, waitingForStart
     }
 
-    /// `lastFixAt`, `pauses` and `backgroundedAt` are optional in stored data (older snapshots omit them).
+    /// Newer keys are optional in stored data (older snapshots omit them).
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         routeID = try c.decode(UUID.self, forKey: .routeID)
@@ -49,6 +54,7 @@ struct ActiveDriveState: Codable, Equatable {
         lastFixAt = try c.decodeIfPresent(Date.self, forKey: .lastFixAt)
         pauses = try c.decodeIfPresent([DrivePause].self, forKey: .pauses) ?? []
         backgroundedAt = try c.decodeIfPresent(Date.self, forKey: .backgroundedAt)
+        waitingForStart = try c.decodeIfPresent(Bool.self, forKey: .waitingForStart) ?? false
     }
 
     /// Adds one GPS fix to the track. Returns false if it was skipped (closer than `minSpacing` meters to the last point).

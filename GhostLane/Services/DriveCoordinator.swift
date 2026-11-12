@@ -240,7 +240,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             authorization = manager.authorizationStatus
             // First: a drive that already arrived while the phone was locked is finished, not paused or cancelled.
             runPendingFinish()
-            if active != nil, pendingFinish == nil, let away = backgroundedAt {
+            if active != nil, pendingFinish == nil, let away = backgroundedAt,
+               StartGate.shouldApplyAwayRules(waitingForStart: active?.waitingForStart ?? false) {
                 applyReturn(from: away, now: now)
             }
             backgroundedAt = nil
@@ -255,10 +256,13 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             runGuard()
         } else {
             if active != nil {
-                backgroundedAt = backgroundedAt ?? now
-                if var state = active {
-                    state.backgroundedAt = backgroundedAt
-                    active = state
+                // Waiting for A is not away: do not start a pause clock.
+                if StartGate.shouldApplyAwayRules(waitingForStart: active?.waitingForStart ?? false) {
+                    backgroundedAt = backgroundedAt ?? now
+                    if var state = active {
+                        state.backgroundedAt = backgroundedAt
+                        active = state
+                    }
                 }
                 persistActiveDrive()
             }
@@ -275,6 +279,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     /// The app is back after a true background stretch that began at `away` (returned to the screen, or relaunched).
     private func applyReturn(from away: Date, now: Date = Date()) {
         guard var state = active, pendingFinish == nil else { return }
+        guard StartGate.shouldApplyAwayRules(waitingForStart: state.waitingForStart) else { return }
         let gap = now.timeIntervalSince(away)
         switch GhostEligibility.sceneVerdict(presence: .background, duration: gap) {
         case .ignore:
@@ -405,9 +410,16 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             return
         }
         statusMessage = nil
+        let recent = lastLocation.flatMap { loc -> GeoPoint? in
+            abs(loc.timestamp.timeIntervalSince(date)) < 30 ? GeoPoint(loc.coordinate) : nil
+        }
+        // Auto-start is unchanged (already leaving A). A manual Start outside the circle, or
+        // with no GPS yet, waits: the official clock and track begin at A.
+        let alreadyAtStart = auto || (recent.map { StartGate.isInside($0, route: route.geometry) } ?? false)
         var state = ActiveDriveState(routeID: route.id, routeName: route.name, startedAt: date,
-                                     autoStarted: auto, points: [], distanceMeters: 0)
-        if let loc = lastLocation, abs(loc.timestamp.timeIntervalSince(date)) < 30 {
+                                     autoStarted: auto, points: [], distanceMeters: 0,
+                                     waitingForStart: !alreadyAtStart)
+        if alreadyAtStart, let loc = lastLocation, recent != nil {
             state.points.append(BreadcrumbPoint(lat: loc.coordinate.latitude, lon: loc.coordinate.longitude,
                                                 t: 0, speed: BreadcrumbPoint.validSpeed(loc.speed)))
         }
@@ -434,6 +446,10 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     ///   but is never ghost-eligible (so it counts in no average, ghost, worst or prediction).
     func finishDrive(arrival: Date = Date(), reason: String? = nil, forceSave: Bool = false) {
         guard let state = active else { return }
+        if state.waitingForStart {
+            _ = cancelDrive(byUser: false)
+            return
+        }
         // Protected data may be unavailable while the phone is locked. Remember the arrival time and the
         // last fix and leave the drive open; it is finished from this record when protected data is available again
         // (before any "away" handling), see `runPendingFinish` (R4-M1).
@@ -522,6 +538,11 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     /// The Stop button. A drive that looks real is saved; one stopped away from the destination asks first
     /// (`stopOffer`: Save anyway / Discard / Keep driving); one that cannot be saved is discarded with the reason.
     func requestStop() {
+        if active?.waitingForStart == true {
+            // Not a timed run yet: Stop discards immediately, even if the car is moving toward A.
+            _ = cancelDrive(byUser: false)
+            return
+        }
         guard let state = active, let route = fetchRoute(id: state.routeID) else {
             finishDrive()
             return
@@ -613,7 +634,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     private func runGuard() {
         // A finish is waiting for the unlock: the drive already arrived, so no other verdict applies (R4-M1).
         if pendingFinish != nil { runPendingFinish(); return }
-        guard let state = active, let route = fetchRoute(id: state.routeID) else { return }
+        guard let state = active, !state.waitingForStart, let route = fetchRoute(id: state.routeID) else { return }
         let now = Date()
         let typical = typicalDuration(of: route)
         let here = lastLocation.map { GeoPoint($0.coordinate) }
@@ -714,22 +735,56 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             storage?.deleteActiveDrive()
             return
         }
-        if policy.trackingGapExceeded(silence) {
+        // Waiting for A is not a tracking gap and not away, even if the last fix is old.
+        if !state.waitingForStart, policy.trackingGapExceeded(silence) {
             storage?.deleteActiveDrive()
             statusMessage = DriveCancelReason.trackingGap.message
             return
         }
         // A shorter true-background absence is handled by `applyReturn` below, only if the snapshot
-        // stored `backgroundedAt` (not the last GPS timestamp).
+        // stored `backgroundedAt` (not the last GPS timestamp). Skipped while waiting for A.
         active = state
         if let route = fetchRoute(id: state.routeID) { prepareGhost(for: route) }
-        // Only a persisted true-background timestamp is "away". A stale GPS last-fix time is not
-        // (that was marking foreground runs as paused on relaunch).
-        if let away = GhostEligibility.restoreAwayStart(backgroundedAt: state.backgroundedAt,
+        if StartGate.shouldApplyAwayRules(waitingForStart: state.waitingForStart),
+           let away = GhostEligibility.restoreAwayStart(backgroundedAt: state.backgroundedAt,
                                                         lastFixAt: state.lastFixAt) {
             applyReturn(from: away)
         }
+        if state.waitingForStart, let route = fetchRoute(id: state.routeID) {
+            tryOpenStartGate(route: route, previous: nil,
+                             current: lastLocation.map { GeoPoint($0.coordinate) },
+                             currentTime: lastLocation?.timestamp ?? Date(),
+                             currentSpeed: lastLocation.flatMap { BreadcrumbPoint.validSpeed($0.speed) })
+        }
         updateIdleTimer()
+    }
+
+    /// Official clock and track begin at A. Call on the main actor only.
+    private func openStartGate(_ event: StartGate.Event, route: SavedRoute) {
+        guard var state = active, state.waitingForStart else { return }
+        state.waitingForStart = false
+        state.startedAt = event.time
+        state.points = [BreadcrumbPoint(lat: event.point.latitude, lon: event.point.longitude,
+                                        t: 0, speed: event.speed)]
+        state.distanceMeters = 0
+        state.pauses = []
+        state.backgroundedAt = nil
+        active = state
+        backgroundedAt = nil
+        prepareGhost(for: route)
+        persistActiveDrive()
+    }
+
+    private func tryOpenStartGate(route: SavedRoute,
+                                  previous: (point: GeoPoint, time: Date)?,
+                                  current: GeoPoint?,
+                                  currentTime: Date,
+                                  currentSpeed: Double?) {
+        guard let current, active?.waitingForStart == true else { return }
+        if let event = StartGate.evaluate(previous: previous, current: current, currentTime: currentTime,
+                                          currentSpeed: currentSpeed, route: route.geometry) {
+            openStartGate(event, route: route)
+        }
     }
 
     // MARK: Police reports
@@ -891,6 +946,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     private func handle(locations: [CLLocation]) {
         let good = locations.filter { $0.horizontalAccuracy >= 0 && $0.horizontalAccuracy <= 100 }
         guard let latest = good.last else { return }
+        let previousFix = lastLocation
         if let previous = lastLocation {
             if previous.distance(from: latest) >= 20 { lastMovementAt = Date() }
         } else {
@@ -919,6 +975,26 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         updateIdleTimer()
 
         if var state = active {
+            if state.waitingForStart {
+                if let route = fetchRoute(id: state.routeID) {
+                    tryOpenStartGate(route: route,
+                                     previous: previousFix.map { (GeoPoint($0.coordinate), $0.timestamp) },
+                                     current: GeoPoint(latest.coordinate),
+                                     currentTime: latest.timestamp,
+                                     currentSpeed: BreadcrumbPoint.validSpeed(latest.speed))
+                    // If the gate just opened, credit this fix past A on the official track.
+                    if var started = active, !started.waitingForStart {
+                        if started.appendFix(latitude: latest.coordinate.latitude, longitude: latest.coordinate.longitude,
+                                             rawSpeed: latest.speed, at: latest.timestamp) {
+                            pointsSincePersist += 1
+                        }
+                        active = started
+                    }
+                }
+                if pointsSincePersist >= 15 { persistActiveDrive() }
+                updateWarnings()
+                return
+            }
             for loc in good {
                 if state.appendFix(latitude: loc.coordinate.latitude, longitude: loc.coordinate.longitude,
                                    rawSpeed: loc.speed, at: loc.timestamp) {

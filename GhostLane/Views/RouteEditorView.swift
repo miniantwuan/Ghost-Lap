@@ -28,6 +28,11 @@ struct RouteEditorView: View {
     @State private var autoDetect: Bool
     @State private var picking: Target?
     @State private var wantsReturnTrip = false
+    @State private var checkpoints: [CheckpointPin]
+    @State private var addingCheckpoint = false
+    @State private var checkpointDraft: GeoPoint?
+    @State private var checkpointLabel = ""
+    @State private var editingCheckpointID: UUID?
     @FocusState private var nameFocused: Bool
 
     init(route: SavedRoute?) {
@@ -39,6 +44,7 @@ struct RouteEditorView: View {
         _end = State(initialValue: route?.end)
         _radius = State(initialValue: route?.geofenceRadius ?? 250)
         _autoDetect = State(initialValue: route?.autoDetect ?? true)
+        _checkpoints = State(initialValue: route?.checkpoints ?? [])
     }
 
     private var canSave: Bool {
@@ -95,6 +101,43 @@ struct RouteEditorView: View {
                 }
 
                 Section {
+                    ForEach(checkpoints) { pin in
+                        Button {
+                            editingCheckpointID = pin.id
+                            checkpointDraft = pin.geo
+                            checkpointLabel = pin.name
+                            addingCheckpoint = true
+                        } label: {
+                            LabeledContent(pin.name, value: describe(pin.geo, label: ""))
+                        }
+                        .accessibilityLabel("Checkpoint \(pin.name)")
+                        .accessibilityHint("Opens the map to move this checkpoint")
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) {
+                                checkpoints.removeAll { $0.id == pin.id }
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                        }
+                        .ghostFormRow()
+                    }
+                    Button {
+                        editingCheckpointID = nil
+                        checkpointDraft = nil
+                        checkpointLabel = CheckpointList.nextName(existing: checkpoints.map(\.name))
+                        addingCheckpoint = true
+                    } label: {
+                        Label("Add checkpoint", systemImage: "flag")
+                    }
+                    .accessibilityHint("Opens the map to drop a checkpoint")
+                    .ghostFormRow()
+                } header: {
+                    Text("Checkpoints")
+                } footer: {
+                    Text("Splits on a drive summary, versus your ghost if you have one.")
+                }
+
+                Section {
                     Toggle("Detect drive start and end", isOn: $autoDetect)
                         .ghostFormRow()
                     Stepper(value: $radius, in: 100...600, step: 50) {
@@ -138,6 +181,27 @@ struct RouteEditorView: View {
                     RoutePointEditor(title: "Destination", accent: Theme.good, point: $end, label: $endLabel)
                 }
             }
+            .sheet(isPresented: $addingCheckpoint, onDismiss: {
+                checkpointDraft = nil
+                checkpointLabel = ""
+                editingCheckpointID = nil
+            }) {
+                RoutePointEditor(title: "Checkpoint", accent: Theme.accent,
+                                 point: $checkpointDraft, label: $checkpointLabel,
+                                 onFinish: commitCheckpoint)
+            }
+        }
+    }
+
+    private func commitCheckpoint(point: GeoPoint, label: String) {
+        let name = label.trimmingCharacters(in: .whitespaces)
+        let resolved = name.isEmpty ? CheckpointList.nextName(existing: checkpoints.map(\.name)) : name
+        if let id = editingCheckpointID, let i = checkpoints.firstIndex(where: { $0.id == id }) {
+            checkpoints[i].name = resolved
+            checkpoints[i].latitude = point.latitude
+            checkpoints[i].longitude = point.longitude
+        } else {
+            checkpoints.append(CheckpointPin(name: resolved, point: point))
         }
     }
 
@@ -160,9 +224,11 @@ struct RouteEditorView: View {
             route.end = end
             route.geofenceRadius = radius
             route.autoDetect = autoDetect
+            route.checkpoints = checkpoints
         } else {
             let new = SavedRoute(name: trimmed, startLabel: startLabel, endLabel: endLabel,
                                  start: start, end: end, geofenceRadius: radius, autoDetect: autoDetect)
+            new.checkpoints = checkpoints
             modelContext.insert(new)
             UserDefaults.standard.set(new.id.uuidString, forKey: "selectedRouteID")
             userPickedRoute = true
@@ -197,6 +263,7 @@ struct RoutePointEditor: View {
 
     let title: String
     let accent: Color
+    var onFinish: ((GeoPoint, String) -> Void)? = nil
     @Binding var point: GeoPoint?
     @Binding var label: String
 
@@ -324,8 +391,11 @@ struct RoutePointEditor: View {
             .ghostChrome(title: title)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                        .disabled(point == nil)
+                    Button("Done") {
+                        if let point { onFinish?(point, label) }
+                        dismiss()
+                    }
+                    .disabled(point == nil)
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()

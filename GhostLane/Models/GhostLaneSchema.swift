@@ -3,8 +3,8 @@ import SwiftData
 /// The versioned description of the stored data (SwiftData `VersionedSchema`).
 ///
 /// THE PATTERN (Apple's): each schema version is an enum that owns its `@Model` classes as NESTED types
-/// (`Models/SavedRoute.swift`, `Drive.swift` and `PoliceSighting.swift` declare them in `extension GhostLaneSchemaV1`). The
-/// app's own names (`SavedRoute`, `Drive`, `PoliceSighting`) are `typealias`es to the classes of the LATEST version, through
+/// (`Models/SavedRoute.swift`, `Drive.swift`, `PoliceSighting.swift` and `SavedSegment.swift` declare them in `extension GhostLaneSchemaV1`). The
+/// app's own names (`SavedRoute`, `Drive`, `PoliceSighting`, `SavedSegment`) are `typealias`es to the classes of the LATEST version, through
 /// `GhostLaneCurrentSchema`. So the app code never names a version.
 ///
 /// V1 IS FROZEN: its classes must stay exactly as shipped, because they describe what is already on users' phones.
@@ -22,7 +22,7 @@ import SwiftData
 enum GhostLaneSchemaV1: VersionedSchema {
     static let versionIdentifier = Schema.Version(1, 0, 0)
     static var models: [any PersistentModel.Type] {
-        [SavedRoute.self, Drive.self, PoliceSighting.self]
+        [SavedRoute.self, Drive.self, PoliceSighting.self, SavedSegment.self]
     }
 }
 

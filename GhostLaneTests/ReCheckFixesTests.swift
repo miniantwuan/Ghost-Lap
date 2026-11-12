@@ -230,6 +230,7 @@ final class ReCheckFixesTests: XCTestCase {
         XCTAssertEqual(state.pauses, [])
         XCTAssertNil(state.lastFixAt)
         XCTAssertNil(state.backgroundedAt)
+        XCTAssertFalse(state.waitingForStart)
         XCTAssertEqual(state.points.count, 1)
         XCTAssertEqual(state.distanceMeters, 12.5)
         // And a full round trip keeps everything.
