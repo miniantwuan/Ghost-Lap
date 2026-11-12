@@ -296,13 +296,19 @@ struct HeatmapGradientStops: Equatable {
 }
 
 /// Relative speed heatmap: percentile scale, median then a short distance-weighted rolling
-/// average, perceptually even sequential ramp, mph legend, per-point (or ~50–100 m) vertices.
+/// average (for the tortoise / slowest stretch), plus a longer Gaussian on speed used
+/// only for color, perceptually even sequential ramp, mph legend, per-point vertices.
 enum SpeedHeatmap {
     static let defaultBucketCount = 9
     static let defaultSmoothWindow = 3
-    /// Rolling-average window on top of the median. A quarter mile flattened highway
-    /// variation into long plateaus; about 100 m still damps GPS jitter.
+    /// Rolling-average window on top of the median, used for the slowest-stretch marker.
+    /// A quarter mile flattened highway variation into long plateaus; about 100 m still
+    /// damps GPS jitter. Color uses `colorSmoothSigmaMeters` instead.
     static let rollingWindowMeters = 100.0
+    /// Color-only Gaussian σ, in meters, applied after the 3-point median. A 3σ radius
+    /// is about 420 m (the 300–400 m window). Symmetric, so there is no lag. In 120…150
+    /// so a slowdown longer than about 0.2 mi (~320 m) stays clearly visible.
+    static let colorSmoothSigmaMeters = 140.0
     /// Former window, kept so tests can compare the two.
     static let legacyRollingWindowMiles = 0.25
     static var legacyRollingWindowMeters: Double { legacyRollingWindowMiles * RouteDistance.metersPerMile }
@@ -443,9 +449,16 @@ enum SpeedHeatmap {
         for i in 1..<points.count {
             lengths.append(points[i - 1].geo.distance(to: points[i].geo))
         }
+        // 100 m series: slowest-stretch marker and any leftover stats. Timing / ghost
+        // / stretch chips do not use these speeds (they have their own path).
         let smoothed = distanceWeightedAverage(values: median, lengths: lengths)
-        let scale = scale(mphValues: smoothed.compactMap { $0 }, bucketCount: bucketCount)
-        let runs = vertexRuns(points: points, lengths: lengths, smoothedMph: smoothed, scale: scale)
+        // Color only: Gaussian after the median. Percentiles come from this series
+        // so the ramp still spans what is actually painted (a 0.25 mi dip is slightly
+        // shallower after 300–400 m smoothing; p5/p95 on the unsmoothed-for-color
+        // values would leave it short of the warm end).
+        let colorMph = gaussianSmooth(values: median, lengths: lengths)
+        let scale = scale(mphValues: colorMph.compactMap { $0 }, bucketCount: bucketCount)
+        let runs = vertexRuns(points: points, lengths: lengths, smoothedMph: colorMph, scale: scale)
         return DriveHeatmap(
             runs: runs,
             strokes: strokes(from: runs, scale: scale),
@@ -490,6 +503,53 @@ enum SpeedHeatmap {
                 if d > half { break }
                 if let v = values[j] {
                     let w = 1.0 - d / half
+                    sum += v * w
+                    weight += w
+                }
+                j += 1
+            }
+            return weight > 0 ? sum / weight : value
+        }
+    }
+
+    /// Distance-based Gaussian on speeds, for color only. Symmetric (forward and
+    /// backward), so a slowdown's minimum stays at its true center. `nil` samples
+    /// stay `nil` and are ignored by neighbors. Neighbors farther than 3σ are skipped.
+    static func gaussianSmooth(values: [Double?],
+                               lengths: [Double],
+                               sigmaMeters: Double = colorSmoothSigmaMeters) -> [Double?] {
+        guard values.count == lengths.count, !values.isEmpty else { return values }
+        let sigma = max(sigmaMeters, 1)
+        let radius = 3 * sigma
+        var mid = [Double](repeating: 0, count: values.count)
+        var cursor = 0.0
+        for i in 0..<lengths.count {
+            let len = max(0, lengths[i])
+            mid[i] = cursor + len / 2
+            cursor += len
+        }
+        let invTwoSigma2 = 1.0 / (2.0 * sigma * sigma)
+        return values.enumerated().map { i, value in
+            guard value != nil else { return nil }
+            var sum = 0.0
+            var weight = 0.0
+            var j = i
+            while j >= 0 {
+                let d = mid[i] - mid[j]
+                if d > radius { break }
+                if let v = values[j] {
+                    let w = exp(-d * d * invTwoSigma2)
+                    sum += v * w
+                    weight += w
+                }
+                j -= 1
+            }
+            j = i + 1
+            while j < values.count {
+                let d = mid[j] - mid[i]
+                if d > radius { break }
+                if let v = values[j] {
+                    let w = exp(-d * d * invTwoSigma2)
                     sum += v * w
                     weight += w
                 }
@@ -604,27 +664,39 @@ enum SpeedHeatmap {
     /// list's own cumulative distance. A chip highlight must not reuse the parent
     /// run's locations (that compressed the gradient into the first fraction of
     /// the stretch and left the rest a flat band of the last color).
-    static let minGradientStepMeters = 0.5
+    /// Intermediate vertices closer than this to the last kept point are dropped
+    /// (points, colors, and mph together) so the renderer never sees a zero-length
+    /// step. First and last vertices are always kept.
+    static let minGradientStepMeters = 5.0
 
     static func gradientStops(for vertices: [HeatmapVertex]) -> HeatmapGradientStops {
         guard vertices.count >= 2 else { return .empty }
+        var kept: [HeatmapVertex] = [vertices[0]]
+        let lastIndex = vertices.count - 1
+        for i in 1..<lastIndex {
+            let previous = kept[kept.count - 1]
+            if previous.point.distance(to: vertices[i].point) >= minGradientStepMeters {
+                kept.append(vertices[i])
+            }
+        }
+        let last = vertices[lastIndex]
+        if kept.count >= 2,
+           kept[kept.count - 1].point.distance(to: last.point) < minGradientStepMeters {
+            // Keep the true endpoint; replace the last intermediate so we do not
+            // add a near-zero step.
+            kept[kept.count - 1] = last
+        } else {
+            kept.append(last)
+        }
         var points: [GeoPoint] = []
         var colors: [RGBColor] = []
         var mph: [Double] = []
         var dist: [Double] = []
-        for vertex in vertices {
-            if let lastPoint = points.last,
-               lastPoint.distance(to: vertex.point) < minGradientStepMeters {
-                let prev = max(0, points.count - 2)
-                let d = points.count >= 2
-                    ? dist[prev] + points[prev].distance(to: vertex.point)
-                    : 0
-                points[points.count - 1] = vertex.point
-                colors[colors.count - 1] = vertex.rgb
-                mph[mph.count - 1] = vertex.mph
-                dist[dist.count - 1] = d
-                continue
-            }
+        points.reserveCapacity(kept.count)
+        colors.reserveCapacity(kept.count)
+        mph.reserveCapacity(kept.count)
+        dist.reserveCapacity(kept.count)
+        for vertex in kept {
             let d = points.isEmpty ? 0.0 : (dist[dist.count - 1] + points[points.count - 1].distance(to: vertex.point))
             points.append(vertex.point)
             colors.append(vertex.rgb)
@@ -635,8 +707,8 @@ enum SpeedHeatmap {
         let total = dist.last ?? 0
         let raw: [Double]
         if total <= 1e-9 {
-            let last = Double(points.count - 1)
-            raw = points.indices.map { last > 0 ? Double($0) / last : 0 }
+            let lastN = Double(points.count - 1)
+            raw = points.indices.map { lastN > 0 ? Double($0) / lastN : 0 }
         } else {
             raw = dist.map { $0 / total }
         }

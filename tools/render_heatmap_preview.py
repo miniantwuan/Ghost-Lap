@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Render a preview of Ghost Lap's summary heat map (palette, OKLab lerp,
-100 m smoothing, 5th–95th percentile scale, dark casing, selected-stretch outline).
+3-point median, color-only Gaussian σ = 140 m, 5th–95th percentile of the
+color-smoothed speeds, dark casing, selected-stretch outline).
 
 Not used by the app. Run:
 
     /tmp/hm-venv/bin/python tools/render_heatmap_preview.py
 
-Writes /workspace/feedback/heatmap-preview.png (not committed).
+Writes /workspace/feedback/heatmap-preview.png and
+/workspace/feedback/heatmap-preview-zoom.png (not committed).
 """
 from __future__ import annotations
 
@@ -20,11 +22,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.collections import LineCollection
-from matplotlib.colors import LinearSegmentedColormap
-from matplotlib.lines import Line2D
-from matplotlib.patches import FancyBboxPatch
 
-# Must stay in sync with SpeedHeatmap.rampHexes / slowestStopHex.
+# Must stay in sync with SpeedHeatmap.rampHexes / slowestStopHex / colorSmoothSigmaMeters.
 SLOWEST_STOP_HEX = 0xE8501E
 RAMP_HEXES = [
     SLOWEST_STOP_HEX,  # #E8501E deep red-orange (slow); not police #FF5C73 / #B82433
@@ -34,7 +33,7 @@ RAMP_HEXES = [
     0x1ACFCF,  # cyan
     0x2B6FFF,  # blue (fast)
 ]
-ROLLING_WINDOW_M = 100.0
+COLOR_SMOOTH_SIGMA_M = 140.0
 MEDIAN_WINDOW = 3
 METERS_PER_MILE = 1609.344
 BG = "#1f3a2a"
@@ -42,6 +41,8 @@ CASING = (0, 0, 0, 0.70)
 HALO = (1, 1, 1, 0.42)
 DIM = 0.38
 OUT = "/workspace/feedback/heatmap-preview.png"
+OUT_ZOOM = "/workspace/feedback/heatmap-preview-zoom.png"
+DPI = 420  # 3× the original 140 dpi
 
 
 def hex_to_rgb(h: int) -> tuple[float, float, float]:
@@ -85,6 +86,7 @@ def oklab_to_rgb(L: float, a: float, b: float) -> tuple[float, float, float]:
 
 RAMP = [hex_to_rgb(h) for h in RAMP_HEXES]
 RAMP_OKLAB = [rgb_to_oklab(*c) for c in RAMP]
+BG_RGB = tuple(int(BG[i : i + 2], 16) / 255 for i in (1, 3, 5))
 
 
 def ramp_color(t: float) -> tuple[float, float, float]:
@@ -105,6 +107,13 @@ def ramp_color(t: float) -> tuple[float, float, float]:
     return oklab_to_rgb(*lab)
 
 
+def lerp_oklab(c0, c1, t):
+    a = rgb_to_oklab(*c0)
+    b = rgb_to_oklab(*c1)
+    lab = tuple(a[k] + (b[k] - a[k]) * t for k in range(3))
+    return oklab_to_rgb(*lab)
+
+
 def percentile(values, p):
     s = sorted(v for v in values if math.isfinite(v))
     if not s:
@@ -120,6 +129,7 @@ def percentile(values, p):
 
 
 def median_smooth(values, window=MEDIAN_WINDOW):
+    """Port of SpeedHeatmap.medianSmoothOptional for non-nil values."""
     half = window // 2
     out = []
     for i, v in enumerate(values):
@@ -133,79 +143,90 @@ def median_smooth(values, window=MEDIAN_WINDOW):
     return out
 
 
-def rolling_average(values, lengths, window=ROLLING_WINDOW_M):
+def gaussian_smooth(values, lengths, sigma=COLOR_SMOOTH_SIGMA_M):
+    """Port of SpeedHeatmap.gaussianSmooth: symmetric Gaussian by midpoint distance."""
+    n = len(values)
+    sigma = max(sigma, 1.0)
+    radius = 3 * sigma
     mid = []
     cursor = 0.0
     for length in lengths:
-        length = max(0, length)
+        length = max(0.0, length)
         mid.append(cursor + length / 2)
         cursor += length
-    half = max(window, 1) / 2
+    inv = 1.0 / (2.0 * sigma * sigma)
     out = []
-    for i, value in enumerate(values):
+    for i in range(n):
         total = weight = 0.0
         j = i
         while j >= 0:
             d = mid[i] - mid[j]
-            if d > half:
+            if d > radius:
                 break
-            w = 1.0 - d / half
+            w = math.exp(-d * d * inv)
             total += values[j] * w
             weight += w
             j -= 1
         j = i + 1
-        while j < len(values):
+        while j < n:
             d = mid[j] - mid[i]
-            if d > half:
+            if d > radius:
                 break
-            w = 1.0 - d / half
+            w = math.exp(-d * d * inv)
             total += values[j] * w
             weight += w
             j += 1
-        out.append(total / weight if weight > 0 else value)
+        out.append(total / weight if weight > 0 else values[i])
     return out
 
 
-def synthetic_track(miles=52.0, step_m=40.0):
-    """A realistic 52 mi commute: 46–89 mph, smooth cruise, a few slowdowns."""
+def synthetic_track(miles=52.0, step_m=40.0, seed=42):
+    """A realistic 52 mi commute with ±2–3 mph GPS jitter and a 0.25 mi slowdown."""
     total = miles * METERS_PER_MILE
     n = int(total / step_m) + 1
-    # Path: a gentle S-curve so the line isn't a straight ruler.
     dist = np.linspace(0, total, n)
     u = dist / total
     x = dist / 1000.0
     y = 10.0 * np.sin(2 * math.pi * u) + 3.0 * np.sin(6 * math.pi * u)
-    # Speeds (mph) before smoothing.
+
+    # Underlying true speed (mph), before GPS noise. Dip is exactly 0.25 mi.
+    dip_half_m = 0.125 * METERS_PER_MILE
+    dip_center_m = 0.34 * total  # after a long cruise, before a faster stretch
     mph = np.zeros(n)
-    for i, t in enumerate(u):
-        if t < 0.04:  # leaving, 30 → 58
+    for i, (t, d) in enumerate(zip(u, dist)):
+        off = abs(d - dip_center_m)
+        if off <= dip_half_m:
+            # Smooth-edged 50 mph floor, 0.25 mi wide at the shoulders.
+            local = off / dip_half_m  # 0 at center, 1 at edge
+            s = 50 + (75 - 50) * (local ** 2)  # stays near 50 in the middle
+        elif t < 0.04:
             s = 30 + (58 - 30) * (t / 0.04)
-        elif t < 0.10:  # onto the highway, 58 → 74
+        elif t < 0.10:
             s = 58 + (74 - 58) * ((t - 0.04) / 0.06)
-        elif t < 0.28:  # cruise ~73 with a little wave
+        elif t < 0.28:
             s = 73 + 3 * math.sin((t - 0.10) / 0.18 * 4 * math.pi)
-        elif t < 0.36:  # construction, down to 52
-            local = (t - 0.28) / 0.08
-            dip = math.sin(local * math.pi)
-            s = 73 - 21 * dip
-        elif t < 0.62:  # cruise 74–78
+        elif t < 0.62:
             s = 76 + 3 * math.sin((t - 0.36) / 0.26 * 5 * math.pi)
-        elif t < 0.72:  # a faster stretch 80–89
+        elif t < 0.72:
             local = (t - 0.62) / 0.10
             s = 77 + 12 * math.sin(local * math.pi)
-        elif t < 0.90:  # back to 72–76
+        elif t < 0.90:
             s = 74 + 2.5 * math.sin((t - 0.72) / 0.18 * 3 * math.pi)
-        elif t < 0.96:  # exit, 74 → 50
+        elif t < 0.96:
             s = 74 - 24 * ((t - 0.90) / 0.06)
-        else:  # arrival, 50 → 32
+        else:
             s = 50 - 18 * ((t - 0.96) / 0.04)
-        # Small GPS-like jitter (median + 100 m window will damp this).
-        s += 1.2 * math.sin(i * 0.37) + 0.6 * math.sin(i * 1.1)
         mph[i] = s
-    # Segment speeds are at the mid-edge (n-1 values).
+
+    # Realistic per-point GPS speed noise, about ±2–3 mph. Fixed seed.
+    rng = np.random.default_rng(seed)
+    jitter = rng.normal(0.0, 1.7, size=n)
+    jitter = np.clip(jitter, -3.0, 3.0)
+    mph = mph + jitter
+
     lengths = np.diff(dist)
     raw = (mph[:-1] + mph[1:]) / 2
-    return x, y, dist, lengths, raw
+    return x, y, dist, lengths, raw, dip_center_m
 
 
 def color_for_mph(mph, lo, hi):
@@ -216,39 +237,115 @@ def color_for_mph(mph, lo, hi):
     return ramp_color(t)
 
 
-def draw_route(ax, x, y, colors, widths, alphas, casing=True, halo=False, halo_slice=None):
-    pts = np.column_stack([x, y])
-    segs = np.stack([pts[:-1], pts[1:]], axis=1)
+def blend_toward_bg(color, alpha):
+    """Blend toward BG instead of using alpha: MapKit draws one polyline at one opacity,
+    while stacked matplotlib caps would accumulate alpha."""
+    return tuple(cc * alpha + b * (1 - alpha) for cc, b in zip(color[:3], BG_RGB)) + (1.0,)
+
+
+def densify(x, y, colors, step):
+    """Interpolate the path so adjacent samples are at most `step` apart (same units as x, y).
+    Colors are lerped in OKLab. Returns vertex arrays (one longer than the segment count)."""
+    xs = [float(x[0])]
+    ys = [float(y[0])]
+    cs = [colors[0]]
+    for i in range(1, len(x)):
+        dx = float(x[i] - x[i - 1])
+        dy = float(y[i] - y[i - 1])
+        dist = math.hypot(dx, dy)
+        n = max(1, int(math.ceil(dist / step)))
+        c0 = colors[min(i - 1, len(colors) - 1)]
+        c1 = colors[min(i, len(colors) - 1)]
+        for k in range(1, n + 1):
+            t = k / n
+            xs.append(float(x[i - 1]) + dx * t)
+            ys.append(float(y[i - 1]) + dy * t)
+            cs.append(lerp_oklab(c0, c1, t) if k < n else c1)
+    return np.asarray(xs), np.asarray(ys), cs
+
+
+def draw_route(
+    ax,
+    x,
+    y,
+    colors,
+    width=3.2,
+    alphas=None,
+    casing=True,
+    halo=False,
+    halo_slice=None,
+    highlight_width=4.2,
+):
+    """One continuous path: casing is a single solid plot(); heat is a finely
+    subdivided LineCollection with butt caps so pieces never overlap."""
+    nseg = len(x) - 1
+    if alphas is None:
+        alphas = [1.0] * nseg
+    # Vertex alphas (for densify): use the incoming segment's alpha at each vertex.
+    vert_alpha = [alphas[0]] + list(alphas)
+    vert_colors = [blend_toward_bg(c, a)[:3] for c, a in zip(colors, vert_alpha)]
+
+    # Densify to ~8 m (x is in km) so each butt-capped piece is sub-pixel at 420 dpi.
+    xf, yf, cf = densify(x, y, vert_colors, step=0.008)
+
     if casing:
-        casing_colors = [(0, 0, 0, CASING[3] * a) for a in alphas]
-        lc_c = LineCollection(
-            segs,
-            colors=casing_colors,
-            linewidths=[w + 2.4 for w in widths],
-            capstyle="round",
-            joinstyle="round",
+        case_c = tuple(b * (1 - CASING[3]) for b in BG_RGB)
+        ax.plot(
+            xf,
+            yf,
+            color=case_c,
+            linewidth=width + 2.4,
+            solid_capstyle="round",
+            solid_joinstyle="round",
+            antialiased=True,
             zorder=2,
         )
-        ax.add_collection(lc_c)
     if halo and halo_slice is not None:
         lo, hi = halo_slice
-        hsegs = segs[lo:hi]
-        lc_h = LineCollection(
-            hsegs,
-            colors=[HALO] * len(hsegs),
-            linewidths=6.2,
-            capstyle="butt",
-            joinstyle="round",
-            zorder=3,
-        )
-        ax.add_collection(lc_h)
-    rgba = [(*c, a) for c, a in zip(colors, alphas)]
+        # halo_slice is in original segment indices; map to a distance range.
+        # Use the original (x, y) slice, then densify.
+        hx, hy = x[lo : hi + 1], y[lo : hi + 1]
+        if len(hx) >= 2:
+            hxf, hyf, _ = densify(hx, hy, [(1, 1, 1)] * len(hx), step=0.008)
+            ax.plot(
+                hxf,
+                hyf,
+                color=HALO,
+                linewidth=highlight_width + 2.0,
+                solid_capstyle="butt",
+                solid_joinstyle="round",
+                antialiased=True,
+                zorder=3,
+            )
+
+    pts = np.column_stack([xf, yf])
+    segs = np.stack([pts[:-1], pts[1:]], axis=1)
+    # Mid-segment color (OKLab already interpolated at vertices).
+    midc = [cf[i] + (1.0,) if len(cf[i]) == 3 else cf[i] for i in range(len(segs))]
+    # Highlight segments a touch wider: map back via original alphas, interpolated.
+    # Use a single width; the selected stretch is drawn on top separately if needed.
+    widths = width
+    if halo and halo_slice is not None:
+        # Two collections: dim rest, full-width highlight, both butt, no overlap.
+        lo, hi = halo_slice
+        # Approximate: color already blended; just use highlight_width on the
+        # densified range corresponding to original indices lo:hi.
+        # We'll compute densified index bounds by arc length fraction.
+        orig_dist = np.concatenate([[0], np.cumsum(np.hypot(np.diff(x), np.diff(y)))])
+        fine_dist = np.concatenate([[0], np.cumsum(np.hypot(np.diff(xf), np.diff(yf)))])
+        total = orig_dist[-1] if orig_dist[-1] > 0 else 1
+        d0 = orig_dist[lo] / total * fine_dist[-1]
+        d1 = orig_dist[min(hi, len(orig_dist) - 1)] / total * fine_dist[-1]
+        in_hi = (fine_dist[:-1] >= d0) & (fine_dist[:-1] < d1)
+        rest_w = np.where(in_hi, highlight_width, width)
+        widths = rest_w
     lc = LineCollection(
         segs,
-        colors=rgba,
+        colors=midc,
         linewidths=widths,
-        capstyle="round",
+        capstyle="butt",
         joinstyle="round",
+        antialiaseds=True,
         zorder=4,
     )
     ax.add_collection(lc)
@@ -280,29 +377,56 @@ def legend_bar(fig, lo, mid, hi, left, bottom, width, height):
     ax.set_facecolor(BG)
 
 
+def setup_axes(ax, x, y, pad_x_frac=0.06, pad_y_frac=0.35, xlim=None, ylim=None):
+    ax.set_aspect("equal")
+    if xlim is None:
+        pad_x = (x.max() - x.min()) * pad_x_frac
+        xlim = (x.min() - pad_x, x.max() + pad_x)
+    if ylim is None:
+        pad_y = (y.max() - y.min()) * pad_y_frac
+        ylim = (y.min() - pad_y, y.max() + pad_y)
+    ax.set_xlim(*xlim)
+    ax.set_ylim(*ylim)
+    ax.set_facecolor(BG)
+    ax.axis("off")
+
+
 def main():
-    x, y, dist, lengths, raw = synthetic_track()
-    smooth = rolling_average(median_smooth(list(raw)), list(lengths))
-    lo = percentile(smooth, 0.05)
-    hi = percentile(smooth, 0.95)
+    x, y, dist, lengths, raw, dip_center = synthetic_track()
+    median = median_smooth(list(raw))
+    color = gaussian_smooth(median, list(lengths))
+    lo = percentile(color, 0.05)
+    hi = percentile(color, 0.95)
     mid = (lo + hi) / 2
-    print(f"scale p5={lo:.1f} mid={mid:.1f} p95={hi:.1f}  min={min(smooth):.1f} max={max(smooth):.1f} mean={sum(smooth)/len(smooth):.1f}")
-    # Color per segment (n-1), then a vertex color for the line collection.
-    seg_colors = [color_for_mph(v, lo, hi) for v in smooth]
-    # For a 52 mi / 8 stretch chip, pick stretch 3 (a construction slowdown) as the selection.
+    print(
+        f"scale p5={lo:.1f} mid={mid:.1f} p95={hi:.1f}  "
+        f"min={min(color):.1f} max={max(color):.1f} mean={sum(color)/len(color):.1f}  "
+        f"sigma={COLOR_SMOOTH_SIGMA_M} m"
+    )
+    # Vertex colors: n points, segment colors live on n-1 edges; use edge i for vertex i+1.
+    # For a continuous path we want a color at every vertex. Use the smoothed speed
+    # at the incoming segment, and the first segment's color at vertex 0.
+    seg_colors = [color_for_mph(v, lo, hi) for v in color]
+    vert_colors = [seg_colors[0]] + seg_colors  # length n, matches x,y
+
     total = dist[-1]
-    stretch = 2  # 0-based, stretch 3
+    # Select the stretch that contains the 0.25 mi slowdown.
+    stretch_frac = dip_center / total
     count = 8
+    stretch = min(count - 1, int(stretch_frac * count))
     s0 = total * stretch / count
     s1 = total * (stretch + 1) / count
-    # segment i goes from dist[i] to dist[i+1]
-    sel = [(dist[i] + dist[i + 1]) / 2 >= s0 and (dist[i] + dist[i + 1]) / 2 < s1 for i in range(len(smooth))]
+    sel = [
+        (dist[i] + dist[i + 1]) / 2 >= s0 and (dist[i] + dist[i + 1]) / 2 < s1
+        for i in range(len(color))
+    ]
     sel_lo = next(i for i, v in enumerate(sel) if v)
     sel_hi = len(sel) - 1 - next(i for i, v in enumerate(reversed(sel)) if v) + 1
 
-    fig = plt.figure(figsize=(11.2, 7.6), dpi=140, facecolor="#12141a")
+    fig = plt.figure(figsize=(11.2, 7.6), dpi=DPI, facecolor=BG)
     fig.suptitle(
-        "Ghost Lap heat map preview  ·  52 mi synthetic commute  ·  5th–95th percentile",
+        "Ghost Lap heat map preview  ·  52 mi synthetic commute  ·  "
+        "color Gaussian σ = 140 m  ·  5th–95th of color-smoothed speeds",
         color="white",
         fontsize=13,
         fontweight="bold",
@@ -311,13 +435,7 @@ def main():
 
     ax1 = fig.add_axes([0.04, 0.38, 0.92, 0.54])
     ax1.set_title("Whole drive", color="#e8e8e8", fontsize=11, loc="left", pad=6)
-    draw_route(
-        ax1, x, y, seg_colors,
-        widths=[3.2] * len(seg_colors),
-        alphas=[1.0] * len(seg_colors),
-        casing=True,
-    )
-    # start / end dots
+    draw_route(ax1, x, y, vert_colors, width=3.2, casing=True)
     ax1.scatter([x[0]], [y[0]], s=36, c="#7df5e0", zorder=5, edgecolors="black", linewidths=0.6)
     ax1.scatter([x[-1]], [y[-1]], s=36, c="#73f299", zorder=5, edgecolors="black", linewidths=0.6)
     ax1.text(x[0], y[0] + 2.4, "Start", color="white", fontsize=8, ha="center")
@@ -325,38 +443,134 @@ def main():
 
     ax2 = fig.add_axes([0.04, 0.08, 0.92, 0.26])
     ax2.set_title(
-        "Stretch 3 selected  ·  heat colors kept, thin white halo, rest at 38%",
+        f"Stretch {stretch + 1} selected  ·  heat colors kept, thin white halo, rest at 38%",
         color="#e8e8e8",
         fontsize=11,
         loc="left",
         pad=6,
     )
-    widths = [4.2 if s else 3.2 for s in sel]
     alphas = [1.0 if s else DIM for s in sel]
+    # Vertex alphas: first vertex follows first segment.
+    vert_alphas = [alphas[0]] + alphas
+    # draw_route expects alphas per original segment (n-1). Pass those.
     draw_route(
-        ax2, x, y, seg_colors,
-        widths=widths,
+        ax2,
+        x,
+        y,
+        vert_colors,
+        width=3.2,
         alphas=alphas,
         casing=True,
         halo=True,
         halo_slice=(sel_lo, sel_hi),
+        highlight_width=4.2,
     )
 
     legend_bar(fig, lo, mid, hi, 0.22, 0.015, 0.56, 0.028)
-
-    # Caption of the slowest stop so the police-red choice is visible in the file.
     fig.text(
         0.04,
         0.018,
         f"Slowest stop #E8501E (deep red-orange), not police #FF5C73.  "
-        f"Scale {int(round(lo))}–{int(round(hi))} mph.",
+        f"Scale {int(round(lo))}–{int(round(hi))} mph.  "
+        f"Color σ = {int(COLOR_SMOOTH_SIGMA_M)} m.  "
+        f"±2–3 mph GPS jitter, 0.25 mi slowdown.",
         color="#bbbbbb",
         fontsize=7.5,
     )
 
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    fig.savefig(OUT, facecolor=fig.get_facecolor())
+    fig.savefig(OUT, facecolor=fig.get_facecolor(), bbox_inches="tight", pad_inches=0.35)
     print("wrote", OUT, os.path.getsize(OUT), "bytes")
+
+    # Zoomed crop: cruise approaching the 0.25 mi slowdown, the dip itself, and cruise after.
+    # 3 mi window. A short, wide axes (equal aspect) so the path fills the width.
+    z0 = dip_center - 1.5 * METERS_PER_MILE
+    z1 = dip_center + 1.5 * METERS_PER_MILE
+    mask = (dist >= z0) & (dist <= z1)
+    idx = np.where(mask)[0]
+    lo_i, hi_i = int(idx[0]), int(idx[-1])
+    hi_i = min(len(x) - 1, hi_i + 1)
+    zx, zy = x[lo_i : hi_i + 1], y[lo_i : hi_i + 1]
+    zc = vert_colors[lo_i : hi_i + 1]
+
+    # Height is chosen so equal-aspect x-span fills the axes width.
+    span_x = float(zx.max() - zx.min())
+    span_y = float(zy.max() - zy.min())
+    pad_x = span_x * 0.06
+    pad_y = span_y * 0.45 + 0.15
+    vis_x = span_x + 2 * pad_x
+    vis_y = span_y + 2 * pad_y
+    fig_w = 11.0
+    ax_w, ax_left, ax_bot, ax_h_frac = 0.94, 0.03, 0.20, None
+    # axes height in inches = axes width in inches * vis_y / vis_x
+    ax_w_in = fig_w * ax_w
+    ax_h_in = ax_w_in * vis_y / vis_x
+    # title + legend room
+    fig_h = ax_h_in / 0.68 + 0.15
+    figz = plt.figure(figsize=(fig_w, fig_h), dpi=DPI, facecolor=BG)
+    axz = figz.add_axes([ax_left, ax_bot, ax_w, 0.68])
+    axz.set_title(
+        "Zoom  ·  cruise + 0.25 mi slowdown  ·  color Gaussian σ = 140 m  ·  420 dpi",
+        color="#e8e8e8",
+        fontsize=12,
+        loc="left",
+        pad=8,
+    )
+    draw_route(axz, zx, zy, zc, width=6.5, casing=True)
+    axz.set_xlim(zx.min() - pad_x, zx.max() + pad_x)
+    axz.set_ylim(zy.min() - pad_y, zy.max() + pad_y)
+    dip_i = int(np.argmin(np.abs(dist - dip_center)))
+    axz.annotate(
+        "0.25 mi slowdown",
+        xy=(x[dip_i], y[dip_i]),
+        xytext=(x[dip_i], y[dip_i] + pad_y * 0.62),
+        color="white",
+        fontsize=9,
+        ha="center",
+        arrowprops=dict(arrowstyle="->", color="white", lw=0.8),
+    )
+    legend_bar(figz, lo, mid, hi, 0.22, 0.05, 0.56, 0.07)
+    figz.text(
+        0.04,
+        0.018,
+        "No green/cyan flicker on the cruise; slowdown reaches warm colors; edges are a single path.",
+        color="#bbbbbb",
+        fontsize=8,
+    )
+    figz.savefig(OUT_ZOOM, facecolor=figz.get_facecolor(), bbox_inches="tight", pad_inches=0.3)
+    print("wrote", OUT_ZOOM, os.path.getsize(OUT_ZOOM), "bytes")
+
+    # Diagnostics for flicker in the zoom window (cruise portions only).
+    cruise_idx = [i for i in range(lo_i, hi_i) if abs(dist[i] - dip_center) > 0.2 * METERS_PER_MILE]
+    if cruise_idx:
+        hues = []
+        for i in cruise_idx:
+            c = vert_colors[i]
+            r, g, b = c
+            mx, mn = max(c), min(c)
+            d = mx - mn
+            if d < 1e-9:
+                h = 0
+            elif mx == r:
+                h = (g - b) / d * 60
+            elif mx == g:
+                h = (2 + (b - r) / d) * 60
+            else:
+                h = (4 + (r - g) / d) * 60
+            if h < 0:
+                h += 360
+            hues.append(h)
+        crossings = 0
+        # green ~120–150, cyan ~170–200; a crossing of 160 is a named-color flip
+        for a, b in zip(hues, hues[1:]):
+            if (a - 160) * (b - 160) < 0:
+                crossings += 1
+        print(f"zoom-cruise hue range {min(hues):.0f}–{max(hues):.0f}, threshold crossings {crossings}")
+        print(f"zoom-cruise color mph {min(color[i] for i in cruise_idx if i < len(color)):.2f}–"
+              f"{max(color[i] for i in cruise_idx if i < len(color)):.2f}")
+    dip_vals = [color[i] for i in range(len(color)) if abs(dist[i] - dip_center) < 80]
+    print(f"dip-center color mph ≈ {sum(dip_vals)/len(dip_vals) if dip_vals else 'n/a'}")
+    return 0
 
 
 if __name__ == "__main__":

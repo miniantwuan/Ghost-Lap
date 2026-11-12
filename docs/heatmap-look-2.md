@@ -81,6 +81,21 @@ Writes `/workspace/feedback/heatmap-preview.png`. The PNG is **not** committed. 
 - `testNormalizationDirectionSlowIsWarmFastIsBlue` — 45 → 0, 85 → 1, 65 → 0.5; 70 vs 86 clearly separated; 70 stays green (`g > b`).
 - `testGradientLocationsUseThisPathNotParentRange` — a full run is 0…1 and strictly increasing; a first-eighth slice still spans 0…1 even though parent `location` is under 0.3.
 - `testSanitizeLocationsForcesZeroOneAndMonotonic`.
+- `testColorSmoothSigmaIsInTheChosenRange` — σ is 120…150 m (140 m).
+- `testColorSmoothKillsFlickerOnANoisyCruise` — ±2–3 mph per-point jitter on a 74 mph cruise is damped under 1 mph; sign changes of the color series are few; the color index does not chatter across a mid threshold.
+- `testQuarterMileSlowdownStaysWarmAndCentered` — a 0.25 mi dip stays warm (hue under 80°, t under 0.35), is not flattened to cruise, and its minimum is within 50 m of the true center (no lag).
+- `testGradientStopsDedupeUnderFiveMetersAndStayMonotonic` — intermediate points closer than 5 m are dropped with their colors; first and last are kept; locations are 0…1 and strictly increasing. A two-point path shorter than 5 m still keeps both ends.
+
+## Color flicker (after d2fa1f4)
+
+Anthony said the d2fa1f4 preview still looked jagged. A 420 dpi re-render showed clean edges: the jaggedness was the low-dpi preview, where overlapping round-capped `LineCollection` pieces stacked. The real issue was **color flicker** — short alternating green/cyan dashes along the cruise — driven by per-point GPS speed noise of about ±2–3 mph sitting on the green/cyan boundary. `MKGradientPolylineRenderer` would show the same thing on the device. The 100 m rolling average was not enough.
+
+What changed:
+
+- **Color-only smoothing.** After the 3-point median, speed used *for color* is a symmetric Gaussian by midpoint distance, σ = 140 m (3σ radius ≈ 420 m, in the 300–400 m window). Forward plus backward, so there is no lag. A slowdown longer than about 0.2 mi (~320 m) still clearly shows (a 0.25 mi dip to 50 mph bottoms around 59 mph after smoothing, still warm). Timing, ghost stats, stretch chips, and the tortoise slowest-stretch marker are unchanged: they still use their own series, and the tortoise still uses the existing median + 100 m average.
+- **Percentiles from the color-smoothed speeds.** The 5th–95th scale is computed on the Gaussian series, so the ramp still spans what is actually painted. After 300–400 m smoothing a 0.25 mi dip is slightly shallower than the raw (or 100 m) values; keeping p5/p95 on those more extreme numbers would leave the dip short of the warm end of the legend.
+- **Dedupe.** `gradientStops(for:)` drops intermediate vertices closer than 5 m, together with their colors and mph, and always keeps the first and last points. Locations stay strictly monotonic (first = 0, last = 1) via `sanitizeLocations`. The renderer never sees a zero-length step.
+- **Preview.** `tools/render_heatmap_preview.py` renders at 420 dpi (3×). Each run is one continuous path: the casing is a single `plot()`, the heat is a finely subdivided `LineCollection` with butt caps (no overlapping pieces). Dimming blends toward the background (`#1f3a2a`) instead of stacking alpha. The synthetic track includes ±2–3 mph GPS jitter (fixed seed) and a real 0.25 mi slowdown, and it ports the exact Gaussian. Writes `/workspace/feedback/heatmap-preview.png` and a zoomed crop of cruise + slowdown to `/workspace/feedback/heatmap-preview-zoom.png` (neither is committed).
 
 ## Compile and device risks
 
@@ -96,5 +111,6 @@ Unverified on a device until Anthony opens the new build:
 
 - Muted standard map and the dark casing on real terrain.
 - The new ramp on the real 52 mi track (cruise should read green, slowdowns red-orange/yellow, faster stretches cyan-blue; 70 vs 86 should be obviously different).
+- Color-only Gaussian on real GPS jitter: cruise should not flicker green/cyan dashes; a slowdown of about 0.2 mi or more should still show as warm.
 - Stretch highlight: heat colors along the stretch, thin white halo, 38% dim on the rest, square (not blob) ends.
-- `setColors` with `location(atPointIndex:)` on a long GPS polyline, and chip-tap vs pan still not fighting the camera.
+- `setColors` with `location(atPointIndex:)` on a long GPS polyline (now also with 5 m deduped vertices), and chip-tap vs pan still not fighting the camera.

@@ -382,6 +382,158 @@ final class SpeedHeatmapTests: XCTestCase {
         XCTAssertEqual(SpeedHeatmap.sanitizeLocations(already), already)
     }
 
+    func testColorSmoothSigmaIsInTheChosenRange() {
+        XCTAssertGreaterThanOrEqual(SpeedHeatmap.colorSmoothSigmaMeters, 120)
+        XCTAssertLessThanOrEqual(SpeedHeatmap.colorSmoothSigmaMeters, 150)
+    }
+
+    func testColorSmoothKillsFlickerOnANoisyCruise() {
+        // 5 mi of 74 mph cruise, 40 m samples, ±2–3 mph per-point jitter
+        // (the flicker Anthony would see on a highway run).
+        let step = 40.0
+        let count = Int((5.0 * RouteDistance.metersPerMile / step).rounded())
+        var raw: [Double?] = []
+        raw.reserveCapacity(count)
+        for i in 0..<count {
+            // Deterministic GPS-like jitter: about ±2.5 mph, not a slow wave.
+            let jitter = 2.5 * ((i % 2 == 0) ? 1.0 : -1.0) + 0.6 * sin(Double(i) * 1.7)
+            raw.append(74 + jitter)
+        }
+        let lengths = Array(repeating: step, count: count)
+        let median = SpeedHeatmap.medianSmoothOptional(raw)
+        let color = SpeedHeatmap.gaussianSmooth(values: median, lengths: lengths)
+        let values = color.compactMap { $0 }
+        XCTAssertEqual(values.count, count)
+
+        // Residual wobble is well under 1 mph — not enough to flip green/cyan.
+        let mean = values.reduce(0, +) / Double(values.count)
+        let maxDev = values.map { abs($0 - mean) }.max() ?? 99
+        XCTAssertLessThan(maxDev, 1.0, "max deviation after color smooth: \(maxDev)")
+
+        // Sign changes of the first difference (above a 0.05 mph floor) are rare.
+        // Alternating raw jitter changes sign almost every sample.
+        func signChanges(_ series: [Double], floor: Double = 0.05) -> Int {
+            var changes = 0
+            var previous: Double?
+            for i in 1..<series.count {
+                let d = series[i] - series[i - 1]
+                guard abs(d) >= floor else { continue }
+                if let previous, previous * d < 0 { changes += 1 }
+                previous = d
+            }
+            return changes
+        }
+        let rawValues = raw.compactMap { $0 }
+        XCTAssertGreaterThan(signChanges(rawValues), count / 3)
+        XCTAssertLessThan(signChanges(values), 8,
+                          "color-smoothed cruise still flickers: \(signChanges(values)) sign changes")
+
+        // Color index (normalized position on the ramp) is nearly constant.
+        let scale = SpeedHeatmap.scale(mphValues: values)
+        var crossings = 0
+        var previousT = scale.normalized(values[0])
+        let midT = 0.7
+        for mph in values.dropFirst() {
+            let t = scale.normalized(mph)
+            if (previousT - midT) * (t - midT) < 0 { crossings += 1 }
+            previousT = t
+        }
+        XCTAssertLessThanOrEqual(crossings, 1, "color index crossed a mid threshold \(crossings) times")
+    }
+
+    func testQuarterMileSlowdownStaysWarmAndCentered() {
+        // 3 mi cruise at 76, a 0.25 mi dip to 50, then 3 mi cruise. 40 m samples.
+        let step = 40.0
+        let cruise = Int((3.0 * RouteDistance.metersPerMile / step).rounded())
+        let dip = Int((0.25 * RouteDistance.metersPerMile / step).rounded())
+        XCTAssertGreaterThanOrEqual(dip * Int(step), 350) // about 0.22 mi at least
+        var raw: [Double?] = Array(repeating: 76, count: cruise)
+        raw += Array(repeating: 50, count: dip)
+        raw += Array(repeating: 76, count: cruise)
+        let lengths = Array(repeating: step, count: raw.count)
+        let median = SpeedHeatmap.medianSmoothOptional(raw)
+        let color = SpeedHeatmap.gaussianSmooth(values: median, lengths: lengths)
+        let values = color.compactMap { $0 }
+        XCTAssertEqual(values.count, raw.count)
+
+        // No lag: the minimum sits at the true dip center, within 50 m.
+        let trueCenter = Double(cruise) * step + Double(dip) * step / 2
+        var minValue = Double.greatestFiniteMagnitude
+        var minIndex = 0
+        for (i, v) in values.enumerated() {
+            if v < minValue {
+                minValue = v
+                minIndex = i
+            }
+        }
+        let minAt = Double(minIndex) * step + step / 2
+        XCTAssertLessThan(abs(minAt - trueCenter), 50,
+                          "min at \(minAt) m, true center \(trueCenter) m")
+
+        // The dip still reaches warm colors (red-orange / orange / yellow).
+        // Percentiles come from the color-smoothed series, so the ramp spans it.
+        let scale = SpeedHeatmap.scale(mphValues: values)
+        let t = scale.normalized(minValue)
+        XCTAssertLessThan(t, 0.35, "dip t=\(t) mph=\(minValue) should be on the warm half")
+        let warm = scale.color(forMph: minValue)
+        XCTAssertLessThan(warm.hueDegrees, 80, "dip hue \(warm.hueDegrees) should be warm")
+        XCTAssertGreaterThan(warm.r, warm.b)
+        // A 0.25 mi dip must not be flattened to cruise.
+        XCTAssertLessThan(minValue, 62, "0.25 mi dip flattened to \(minValue) mph")
+        XCTAssertGreaterThan(minValue, 48) // Gaussian shallows it a little, not below the floor
+    }
+
+    func testGradientStopsDedupeUnderFiveMetersAndStayMonotonic() {
+        // Midpoints every ~1–3 m should be dropped; first and last always kept.
+        // Distances along a meridian: 1 deg ≈ 111_320 m.
+        func vertex(meters: Double, mph: Double, location: Double) -> HeatmapVertex {
+            let deg = meters / 111_320.0
+            return HeatmapVertex(point: GeoPoint(latitude: 40 + deg, longitude: -74),
+                                 mph: mph,
+                                 rgb: SpeedHeatmap.rampColor(normalized: (mph - 50) / 30),
+                                 location: location,
+                                 distanceMeters: meters)
+        }
+        let verts: [HeatmapVertex] = [
+            vertex(meters: 0, mph: 50, location: 0),
+            vertex(meters: 2, mph: 52, location: 0.05),     // drop (< 5 m from first)
+            vertex(meters: 3, mph: 53, location: 0.08),     // drop
+            vertex(meters: 20, mph: 60, location: 0.4),     // keep
+            vertex(meters: 22, mph: 62, location: 0.45),    // drop (< 5 m from 20)
+            vertex(meters: 40, mph: 70, location: 1),       // last, keep
+        ]
+        let stops = SpeedHeatmap.gradientStops(for: verts)
+        XCTAssertTrue(stops.isUsable)
+        XCTAssertEqual(stops.points.count, 3, "expected first, 20 m, last; got \(stops.points.count)")
+        XCTAssertEqual(stops.colors.count, stops.points.count)
+        XCTAssertEqual(stops.mph.count, stops.points.count)
+        XCTAssertEqual(stops.locations.count, stops.points.count)
+        // First and last coordinates preserved.
+        XCTAssertEqual(stops.points.first!.latitude, verts.first!.point.latitude, accuracy: 1e-9)
+        XCTAssertEqual(stops.points.last!.latitude, verts.last!.point.latitude, accuracy: 1e-9)
+        XCTAssertEqual(stops.mph.last ?? -1, 70, accuracy: 0.01)
+        // No zero-length or under-5 m steps, except we always keep first+last
+        // (here the kept intermediates are 20 m and 20 m apart).
+        for i in 1..<stops.points.count {
+            let d = stops.points[i - 1].distance(to: stops.points[i])
+            XCTAssertGreaterThanOrEqual(d, SpeedHeatmap.minGradientStepMeters - 0.1, "step \(i) is \(d) m")
+        }
+        XCTAssertEqual(stops.locations.first ?? -1, 0, accuracy: 1e-12)
+        XCTAssertEqual(stops.locations.last ?? -1, 1, accuracy: 1e-12)
+        for i in 1..<stops.locations.count {
+            XCTAssertGreaterThan(stops.locations[i], stops.locations[i - 1])
+        }
+
+        // A two-point path shorter than 5 m still keeps both ends.
+        let short = SpeedHeatmap.gradientStops(for: [
+            vertex(meters: 0, mph: 50, location: 0),
+            vertex(meters: 3, mph: 60, location: 0.2), // parent location ignored
+        ])
+        XCTAssertTrue(short.isUsable)
+        XCTAssertEqual(short.points.count, 2)
+        XCTAssertEqual(short.locations, [0, 1])
+    }
+
     private func breadcrumbs(speedsMph: [Double]) -> [BreadcrumbPoint] {
         breadcrumbs(speedsMph: speedsMph, stepMeters: 0.001 * 111_320)
     }
