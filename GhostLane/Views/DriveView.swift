@@ -8,11 +8,16 @@ import MapKit
 struct DriveView: View {
     @Environment(DriveCoordinator.self) private var coordinator
     @Query(sort: \SavedRoute.createdAt) private var routes: [SavedRoute]
+    @Query(sort: \PoliceSighting.timestamp, order: .reverse) private var sightings: [PoliceSighting]
+    @Query(sort: \SavedSegment.createdAt) private var segments: [SavedSegment]
     @AppStorage("selectedRouteID") private var selectedRouteID: String = ""
     @State private var confirmDiscard = false
     @State private var showingNewRoute = false
     @State private var now = Date()
     @State private var driveCamera: MapCameraPosition = .userLocation(followsHeading: false, fallback: .automatic)
+    /// Usual-path points for "along the route" report filtering, filled when a drive starts — not on the GPS tick.
+    @State private var usualPathCache: [GeoPoint] = []
+    @State private var usualPathRouteID: UUID?
     /// Refreshed by a timer so the Discard menu is not rebuilt inside a TimelineView (it could close while open).
     @State private var moving = false
     private let movingClock = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
@@ -130,17 +135,29 @@ struct DriveView: View {
     }
 
     private func drivingScreen(_ state: ActiveDriveState) -> some View {
-        ZStack(alignment: .top) {
+        let route = routes.first { $0.id == state.routeID } ?? self.route
+        // Built from @Query + the saved route, not from the GPS callback. A newly saved
+        // report is in `sightings` as soon as `reportPolice` inserts it, so its pin appears
+        // on the next view turn — the Map content is this list, not a one-shot snapshot.
+        let pins = liveMapPins(route: route, driveStartedAt: state.startedAt)
+        return ZStack(alignment: .top) {
             Map(position: $driveCamera, interactionModes: MapInteractionModes()) {
                 UserAnnotation()
                 if state.points.count > 1 {
                     MapPolyline(coordinates: state.points.coordinates)
                         .stroke(Theme.accent, lineWidth: 6)
                 }
+                ForEach(pins) { pin in
+                    Marker(pin.title, systemImage: pin.systemImage,
+                           coordinate: CLLocationCoordinate2D(latitude: pin.latitude,
+                                                              longitude: pin.longitude))
+                        .tint(Self.livePinTint(pin.kind))
+                }
             }
             .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
             .mapControlVisibility(.hidden)
             .accessibilityLabel("Live drive map")
+            .allowsHitTesting(false)
 
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top, spacing: 8) {
@@ -175,6 +192,11 @@ struct DriveView: View {
         }
         .onAppear {
             driveCamera = .userLocation(followsHeading: false, fallback: .automatic)
+            // Decode the ghost path once, when the drive screen appears, not on every location tick.
+            if let route {
+                usualPathCache = route.ghostDrive?.breadcrumbs.map(\.geo) ?? []
+                usualPathRouteID = route.id
+            }
         }
         .onChange(of: coordinator.ghostVoiceOver?.sequence) {
             if let text = coordinator.ghostVoiceOver?.text {
@@ -388,6 +410,40 @@ struct DriveView: View {
             }
         }
         .ghostCard()
+    }
+
+    /// Pins for the live map: saved start and destination (whole drive), checkpoints,
+    /// segment ends, and this phone's police reports along the route. Police red is only
+    /// used for police markers. No SwiftData work is done in the location callback.
+    private func liveMapPins(route: SavedRoute?, driveStartedAt: Date) -> [LiveMapPin] {
+        let path = (route != nil && usualPathRouteID == route?.id) ? usualPathCache : []
+        let checkpoints = (route?.checkpoints ?? []).map {
+            LiveMapPins.Checkpoint(id: $0.id, name: $0.name, point: $0.geo)
+        }
+        let routeID = route?.id
+        let segs = segments.compactMap { seg -> LiveMapPins.Segment? in
+            if let routeID, let source = seg.sourceRouteID, source != routeID { return nil }
+            return LiveMapPins.Segment(id: seg.id, name: seg.name, start: seg.start, end: seg.end)
+        }
+        let reports = sightings.map {
+            LiveMapPins.Report(id: $0.id, point: $0.location, timestamp: $0.timestamp)
+        }
+        return LiveMapPins.build(start: route?.start,
+                                 end: route?.end,
+                                 checkpoints: checkpoints,
+                                 segments: segs,
+                                 reports: reports,
+                                 driveStartedAt: driveStartedAt,
+                                 usualPath: path)
+    }
+
+    /// Same tints as the summary start flag / finish pin and the Reports-tab police marker.
+    private static func livePinTint(_ kind: LiveMapPin.Kind) -> Color {
+        switch kind {
+        case .start, .checkpoint, .segmentEnd: return Theme.accent
+        case .destination, .segmentStart: return Theme.good
+        case .police: return Theme.warning
+        }
     }
 
     /// Updates `moving` from the latest fix, only while a drive is in progress.
