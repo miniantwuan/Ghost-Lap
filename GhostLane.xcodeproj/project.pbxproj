@@ -11,12 +11,14 @@
 		06B25019D9ECC8F89E55971D /* GroupDCopyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44645832EEB93079D137B546 /* GroupDCopyTests.swift */;};
 		091429EA0F8BC43D394A12C0 /* SavedSegment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32987F43DDD0B1F9570683FA /* SavedSegment.swift */;};
 		0AB3271079CDE0BF0F35C02E /* DriveCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0CF8EEAB66AB9B306B2F592 /* DriveCoordinator.swift */;};
+		0CDBB9D5A8FBF3995539AEED /* HeatmapStrokeGeometryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 111219379BFCD64D914A8212 /* HeatmapStrokeGeometryTests.swift */;};
 		185C9CDE03A99F5CD0ADAE2F /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 758E4D5667A087F34814CDDF /* PrivacyInfo.xcprivacy */;};
 		1B46B674DC7AB357B3DFD54B /* DriveTrack.swift in Sources */ = {isa = PBXBuildFile; fileRef = D239C2D16CA434D5986348D6 /* DriveTrack.swift */;};
 		1D5831391A8BA8EDDBA2ACCD /* DrivePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BD306B119E82E6CF98F8719 /* DrivePolicy.swift */;};
 		2106D81D35693981F65B1591 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C0656C1F096F7449EE4CE12 /* RootView.swift */;};
 		26784CFBE978FE985A061CB1 /* ActiveDriveState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A51E775316086B78AC3A653 /* ActiveDriveState.swift */;};
 		2FCEF88AAF8A3ACEC022BB3F /* GhostLaneApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBE48CAE6B0258990FC158AB /* GhostLaneApp.swift */;};
+		32DB40E53ECC226A29C3A62A /* HeatmapStrokeGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = E033EC975D423C8EC175BE9C /* HeatmapStrokeGeometry.swift */;};
 		3306C13393A7B4F97E07A017 /* SightingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C9372268B9EA808610072B0 /* SightingsView.swift */;};
 		34D85C3708B5DAB29A008343 /* SegmentMatchingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA443CBAAC7F4823B65D277E /* SegmentMatchingTests.swift */;};
 		38498FA4ECF688B6FDCEB96F /* GhostComparerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AB1134FDB291D0A3D78EA10 /* GhostComparerTests.swift */;};
@@ -104,6 +106,7 @@
 		0C9372268B9EA808610072B0 /* SightingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SightingsView.swift; sourceTree = "<group>";};
 		0D1B39A21CC59AE8752F74E3 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>";};
 		0D1FC5B52DB621B50381417D /* RouteEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteEditorView.swift; sourceTree = "<group>";};
+		111219379BFCD64D914A8212 /* HeatmapStrokeGeometryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeatmapStrokeGeometryTests.swift; sourceTree = "<group>";};
 		113E6FAB5FF01407E99F87B5 /* GhostComparer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhostComparer.swift; sourceTree = "<group>";};
 		197EA494A9B6D1CFC895BEFD /* GhostComparison.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhostComparison.swift; sourceTree = "<group>";};
 		1AB1134FDB291D0A3D78EA10 /* GhostComparerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhostComparerTests.swift; sourceTree = "<group>";};
@@ -165,6 +168,7 @@
 		DDCB4284D38AACBA4DF990F5 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>";};
 		DDD262B9A65E561C59C0F8E5 /* GhostLaneSchema.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhostLaneSchema.swift; sourceTree = "<group>";};
 		DFDED23FA58339F9273F6C84 /* GhostLaneTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = GhostLaneTests.xctest; sourceTree = BUILT_PRODUCTS_DIR;};
+		E033EC975D423C8EC175BE9C /* HeatmapStrokeGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeatmapStrokeGeometry.swift; sourceTree = "<group>";};
 		E308D6324447DB37A8B3F781 /* SegmentViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SegmentViews.swift; sourceTree = "<group>";};
 		E514722AB8F7602E497D549F /* PoliceSightingV1.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PoliceSightingV1.swift; sourceTree = "<group>";};
 		E539D113036A3EDA3ADF0359 /* SegmentPlacement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SegmentPlacement.swift; sourceTree = "<group>";};
@@ -238,6 +242,7 @@
 				FC255C6F0187971CC40E06DF /* GhostEligibilityTests.swift */,
 				44645832EEB93079D137B546 /* GroupDCopyTests.swift */,
 				F579179B8D8F5A3B63467286 /* GroupETests.swift */,
+				111219379BFCD64D914A8212 /* HeatmapStrokeGeometryTests.swift */,
 				EF2DC1FC0ADADFB373935C86 /* LiveGhostGapTests.swift */,
 				443E705A0A4D2C346747785F /* PredictionEngineTests.swift */,
 				2D0BD9EF3E950B0DC8E0532C /* ProtectedStorageTests.swift */,
@@ -301,6 +306,7 @@
 				113E6FAB5FF01407E99F87B5 /* GhostComparer.swift */,
 				197EA494A9B6D1CFC895BEFD /* GhostComparison.swift */,
 				578A01F5DDECAAFAA188DCC5 /* GhostEligibility.swift */,
+				E033EC975D423C8EC175BE9C /* HeatmapStrokeGeometry.swift */,
 				38AFC059F0E1D299967073AA /* LaunchStorePolicy.swift */,
 				039F8C7CF4F4A4D93725A6FA /* LiveGhostGap.swift */,
 				40B2C3035D1F9861B92C6ECC /* LocationAccessPolicy.swift */,
@@ -469,6 +475,7 @@
 				7991FCD02DF692F1BEA3EB4C /* GhostComparer.swift in Sources */,
 				4D49E27DBEF88069C0A40FD5 /* GhostComparison.swift in Sources */,
 				90264FE723860F15BFFAC7C8 /* GhostEligibility.swift in Sources */,
+				32DB40E53ECC226A29C3A62A /* HeatmapStrokeGeometry.swift in Sources */,
 				53A8EE6F86230E9690DD620F /* LaunchStorePolicy.swift in Sources */,
 				936F35C18EF8E3B42568BBB7 /* LiveGhostGap.swift in Sources */,
 				56D5BF99BC8A2D5B63741996 /* LocationAccessPolicy.swift in Sources */,
@@ -524,6 +531,7 @@
 				EA9E12A1EC1BE409DB66FE7B /* GhostEligibilityTests.swift in Sources */,
 				06B25019D9ECC8F89E55971D /* GroupDCopyTests.swift in Sources */,
 				9B42EB48CAED6690620F573F /* GroupETests.swift in Sources */,
+				0CDBB9D5A8FBF3995539AEED /* HeatmapStrokeGeometryTests.swift in Sources */,
 				E4501321EDCDB2705DAF2263 /* LiveGhostGapTests.swift in Sources */,
 				8BFF339EA4DE0F140917324B /* PredictionEngineTests.swift in Sources */,
 				D032D58A4C1043B1D542C95F /* ProtectedStorageTests.swift in Sources */,

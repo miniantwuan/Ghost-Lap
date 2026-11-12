@@ -3,6 +3,7 @@ import SwiftUI
 import MapKit
 import CoreLocation
 import UIKit
+import QuartzCore
 
 /// A request to programmatically fit the map to a bounding box. The `id` is what
 /// triggers a camera update — the same bounds with the same id are not reapplied,
@@ -42,8 +43,9 @@ struct HeatmapMapPin: Equatable, Identifiable {
     }
 }
 
-/// Summary map: one true-gradient polyline per speed run (MKGradientPolylineRenderer),
-/// a stable MKMapView identity, and a "Whole drive" control overlaid when a stretch is focused.
+/// Summary map: the heat line is drawn in a UIView over a stable MKMapView, so
+/// pinch/pan keep a sharp constant-width stroke instead of scaled MapKit tiles.
+/// A "Whole drive" control is overlaid when a stretch is focused.
 struct HeatmapRouteMap: View {
     var runs: [HeatmapRun]
     var pins: [HeatmapMapPin]
@@ -118,6 +120,180 @@ private final class HeatmapPinAnnotation: NSObject, MKAnnotation {
     }
 }
 
+/// Weak proxy so CADisplayLink does not retain the coordinator or the stroke view.
+/// The link is added to the main run loop (`.common`, so it also fires during a
+/// pinch/pan tracking run loop). The @objc tick therefore runs on the main thread.
+/// The project compiles with Swift 5 / minimal concurrency; this proxy also
+/// avoids a Swift 6 MainActor isolation error on the selector.
+private final class HeatmapDisplayLinkProxy: NSObject {
+    weak var strokeView: HeatmapStrokeView?
+
+    @objc func tick(_ link: CADisplayLink) {
+        strokeView?.setNeedsDisplay()
+    }
+}
+
+/// Non-interactive overlay that projects each run into view coordinates and
+/// strokes the casing plus heat line at the native screen scale. Redrawn every
+/// frame while the camera moves, so the line stays locked to the road.
+private final class HeatmapStrokeView: UIView {
+    weak var mapView: MKMapView?
+    var pathStops: [HeatmapGradientStops] = []
+    var highlightStops: HeatmapGradientStops?
+    var dimBase = false
+
+    static let lineWidth: CGFloat = 3
+    static let highlightWidth: CGFloat = 4
+    static let casingExtra: CGFloat = 2
+    static let dimAlpha: CGFloat = 0.38
+    /// Opaque near-black. A translucent casing blended at the edges, which
+    /// is part of what made the overlay look fuzzy.
+    static let casingColor = UIColor(red: 11.0 / 255.0, green: 15.0 / 255.0, blue: 20.0 / 255.0, alpha: 1)
+    static let highlightHaloColor = UIColor(white: 1, alpha: 0.42)
+    static let cullPadding: CGFloat = 64
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        configure()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        configure()
+    }
+
+    private func configure() {
+        isUserInteractionEnabled = false
+        isOpaque = false
+        backgroundColor = .clear
+        contentMode = .redraw
+        clearsContextBeforeDrawing = true
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if let scale = window?.screen.scale, scale > 0 {
+            contentScaleFactor = scale
+            layer.contentsScale = scale
+        }
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let map = mapView, let ctx = UIGraphicsGetCurrentContext() else { return }
+        ctx.setShouldAntialias(true)
+        ctx.setAllowsAntialiasing(true)
+        let cull = bounds.insetBy(dx: -Self.cullPadding, dy: -Self.cullPadding)
+
+        if dimBase {
+            // Composite the whole dimmed path as one layer so overlapping
+            // round caps do not accumulate opacity at the joints.
+            ctx.saveGState()
+            ctx.setAlpha(Self.dimAlpha)
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+            drawPathStops(ctx, map: map, width: Self.lineWidth, cull: cull)
+            ctx.endTransparencyLayer()
+            ctx.restoreGState()
+        } else {
+            drawPathStops(ctx, map: map, width: Self.lineWidth, cull: cull)
+        }
+
+        if let highlight = highlightStops, highlight.isUsable {
+            let projected = projectAndThin(highlight, map: map)
+            strokeSolid(ctx,
+                        points: projected.map(\.point),
+                        width: Self.highlightWidth + Self.casingExtra,
+                        color: Self.highlightHaloColor.cgColor)
+            strokeHeat(ctx, vertices: projected, width: Self.highlightWidth, cull: cull)
+        }
+    }
+
+    private func drawPathStops(_ ctx: CGContext, map: MKMapView, width: CGFloat, cull: CGRect) {
+        for stops in pathStops where stops.isUsable {
+            let projected = projectAndThin(stops, map: map)
+            strokeSolid(ctx,
+                        points: projected.map(\.point),
+                        width: width + Self.casingExtra,
+                        color: Self.casingColor.cgColor)
+            strokeHeat(ctx, vertices: projected, width: width, cull: cull)
+        }
+    }
+
+    private struct ProjectedVertex {
+        var point: CGPoint
+        var color: RGBColor
+    }
+
+    private func projectAndThin(_ stops: HeatmapGradientStops, map: MKMapView) -> [ProjectedVertex] {
+        let count = stops.points.count
+        guard count >= 2, count == stops.colors.count else { return [] }
+        var raw: [HeatmapScreenPoint] = []
+        raw.reserveCapacity(count)
+        for point in stops.points {
+            let coord = CLLocationCoordinate2D(latitude: point.latitude, longitude: point.longitude)
+            let screen = map.convert(coord, toPointTo: self)
+            raw.append(HeatmapScreenPoint(x: Double(screen.x), y: Double(screen.y)))
+        }
+        let indices = HeatmapStrokeGeometry.thinScreenPoints(
+            raw, minSpacing: HeatmapStrokeGeometry.defaultMinPixelSpacing)
+        return indices.map { i in
+            let p = raw[i]
+            let color: RGBColor
+            if stops.locations.count == stops.colors.count, i < stops.locations.count {
+                color = HeatmapStrokeGeometry.color(at: stops.locations[i],
+                                                    colors: stops.colors,
+                                                    locations: stops.locations)
+            } else {
+                color = stops.colors[i]
+            }
+            return ProjectedVertex(point: CGPoint(x: p.x, y: p.y), color: color)
+        }
+    }
+
+    private func strokeSolid(_ ctx: CGContext, points: [CGPoint], width: CGFloat, color: CGColor) {
+        guard points.count >= 2 else { return }
+        let path = CGMutablePath()
+        path.move(to: points[0])
+        for i in 1..<points.count {
+            path.addLine(to: points[i])
+        }
+        ctx.saveGState()
+        ctx.setStrokeColor(color)
+        ctx.setLineWidth(width)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.addPath(path)
+        ctx.strokePath()
+        ctx.restoreGState()
+    }
+
+    private func strokeHeat(_ ctx: CGContext, vertices: [ProjectedVertex], width: CGFloat, cull: CGRect) {
+        guard vertices.count >= 2 else { return }
+        ctx.saveGState()
+        ctx.setLineWidth(width)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        let minX = Double(cull.minX)
+        let minY = Double(cull.minY)
+        let maxX = Double(cull.maxX)
+        let maxY = Double(cull.maxY)
+        for i in 0..<(vertices.count - 1) {
+            let a = vertices[i]
+            let b = vertices[i + 1]
+            guard HeatmapStrokeGeometry.segmentMayBeVisible(
+                x0: Double(a.point.x), y0: Double(a.point.y),
+                x1: Double(b.point.x), y1: Double(b.point.y),
+                minX: minX, minY: minY, maxX: maxX, maxY: maxY) else { continue }
+            let c = a.color
+            let ui = UIColor(red: CGFloat(c.r), green: CGFloat(c.g), blue: CGFloat(c.b), alpha: 1)
+            ctx.setStrokeColor(ui.cgColor)
+            ctx.move(to: a.point)
+            ctx.addLine(to: b.point)
+            ctx.strokePath()
+        }
+        ctx.restoreGState()
+    }
+}
+
 private struct HeatmapMapRepresentable: UIViewRepresentable {
     var runs: [HeatmapRun]
     var pins: [HeatmapMapPin]
@@ -132,8 +308,13 @@ private struct HeatmapMapRepresentable: UIViewRepresentable {
         Coordinator()
     }
 
-    func makeUIView(context: Context) -> HeatmapMKMapView {
+    func makeUIView(context: Context) -> UIView {
+        let container = UIView()
+        container.backgroundColor = .clear
+
         let map = HeatmapMKMapView()
+        map.frame = container.bounds
+        map.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         map.delegate = context.coordinator
         map.isPitchEnabled = false
         map.isRotateEnabled = false
@@ -145,134 +326,93 @@ private struct HeatmapMapRepresentable: UIViewRepresentable {
         config.pointOfInterestFilter = .excludingAll
         config.showsTraffic = false
         map.preferredConfiguration = config
+
+        let stroke = HeatmapStrokeView(frame: container.bounds)
+        stroke.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        stroke.mapView = map
+
+        container.addSubview(map)
+        container.addSubview(stroke)
+
         let tap = UITapGestureRecognizer(target: context.coordinator,
                                          action: #selector(Coordinator.didTap(_:)))
         tap.cancelsTouchesInView = false
         map.addGestureRecognizer(tap)
         context.coordinator.tapRecognizer = tap
         context.coordinator.map = map
+        context.coordinator.strokeView = stroke
         map.onLayout = { [weak coordinator = context.coordinator] in
             coordinator?.applyCameraIfNeeded()
+            coordinator?.strokeView?.setNeedsDisplay()
         }
-        context.coordinator.apply(self, to: map)
-        return map
+        context.coordinator.apply(self)
+        return container
     }
 
-    func updateUIView(_ map: HeatmapMKMapView, context: Context) {
-        context.coordinator.apply(self, to: map)
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.apply(self)
+    }
+
+    static func dismantleUIView(_ uiView: UIView, coordinator: Coordinator) {
+        coordinator.invalidateDisplayLink()
+        coordinator.map?.delegate = nil
+        coordinator.map?.onLayout = nil
+        coordinator.strokeView?.mapView = nil
+        coordinator.map = nil
+        coordinator.strokeView = nil
     }
 
     final class Coordinator: NSObject, MKMapViewDelegate {
-        weak var map: MKMapView?
+        weak var map: HeatmapMKMapView?
+        weak var strokeView: HeatmapStrokeView?
         weak var tapRecognizer: UITapGestureRecognizer?
         var onTap: ((GeoPoint) -> Void)?
         var onCameraChange: ((GeoPoint) -> Void)?
         var tapsEnabled = false
-        var pathOverlays: [MKPolyline] = []
-        var pathCasings: [MKPolyline] = []
-        var pathColors: [[UIColor]] = []
-        var pathLocations: [[CGFloat]] = []
-        var pathRenderers: [ObjectIdentifier: MKGradientPolylineRenderer] = [:]
-        var casingRenderers: [ObjectIdentifier: MKPolylineRenderer] = [:]
         var pathSignature = ""
-        var highlightOverlay: MKPolyline?
-        var highlightCasing: MKPolyline?
-        var highlightColors: [UIColor] = []
-        var highlightLocations: [CGFloat] = []
-        var highlightRenderer: MKGradientPolylineRenderer?
-        var highlightCasingRenderer: MKPolylineRenderer?
         var highlightSignature = ""
         var pinSignature = ""
         var appliedCameraID = -1
         var pendingRequest = HeatmapCameraRequest.none
         var programmaticCamera = false
         var dimBase = false
+        /// True between regionWillChange and regionDidChange, so a trailing
+        /// `mapViewDidChangeVisibleRegion` after "did" does not restart the link.
+        var cameraMoving = false
+        var displayLink: CADisplayLink?
+        var displayLinkProxy: HeatmapDisplayLinkProxy?
 
-        static let lineWidth: CGFloat = 3
-        static let highlightWidth: CGFloat = 4
-        static let casingExtra: CGFloat = 2
-        static let dimAlpha: CGFloat = 0.38
-        static let casingColor = UIColor(white: 0, alpha: 0.70)
-        static let highlightHaloColor = UIColor(white: 1, alpha: 0.42)
-        static let casingDimAlpha: CGFloat = 0.55
-
-        func apply(_ parent: HeatmapMapRepresentable, to map: MKMapView) {
-            self.map = map
+        func apply(_ parent: HeatmapMapRepresentable) {
             onTap = parent.onTap
             onCameraChange = parent.onCameraChange
             tapsEnabled = parent.tapsEnabled
             tapRecognizer?.isEnabled = parent.tapsEnabled
             dimBase = parent.dimBase
             pendingRequest = parent.cameraRequest
-            updatePath(parent.runs, on: map)
-            updateHighlight(parent.highlight, on: map)
-            updatePins(parent.pins, on: map)
-            applyDim()
+            strokeView?.dimBase = parent.dimBase
+            updatePath(parent.runs)
+            updateHighlight(parent.highlight)
+            if let map {
+                updatePins(parent.pins, on: map)
+            }
+            strokeView?.setNeedsDisplay()
             applyCameraIfNeeded()
         }
 
-        func applyDim() {
-            let heatAlpha: CGFloat = dimBase ? Self.dimAlpha : 1
-            let caseAlpha: CGFloat = dimBase ? Self.casingDimAlpha : 1
-            for renderer in pathRenderers.values where renderer.alpha != heatAlpha {
-                renderer.alpha = heatAlpha
-                renderer.setNeedsDisplay()
-            }
-            for renderer in casingRenderers.values where renderer.alpha != caseAlpha {
-                renderer.alpha = caseAlpha
-                renderer.setNeedsDisplay()
-            }
-        }
-
-        func updatePath(_ runs: [HeatmapRun], on map: MKMapView) {
+        func updatePath(_ runs: [HeatmapRun]) {
             let sig = Self.signature(runs)
-            if sig == pathSignature { return }
+            if sig == pathSignature, strokeView?.pathStops.isEmpty == false { return }
             pathSignature = sig
-            var stale: [MKOverlay] = []
-            stale.append(contentsOf: pathCasings)
-            stale.append(contentsOf: pathOverlays)
-            if !stale.isEmpty { map.removeOverlays(stale) }
-            pathOverlays = []
-            pathCasings = []
-            pathColors = []
-            pathLocations = []
-            pathRenderers = [:]
-            casingRenderers = [:]
-            // One casing + one gradient polyline per continuous run. Casings first so
-            // the heat stroke paints on top. Broken only on real GPS holes (separate runs).
-            for run in runs {
-                guard let painted = Self.paint(run.vertices),
-                      let casing = Self.polyline(painted.points),
-                      let heat = Self.polyline(painted.points) else { continue }
-                pathCasings.append(casing)
-                pathOverlays.append(heat)
-                pathColors.append(painted.colors)
-                pathLocations.append(painted.locations)
+            let stops = runs.compactMap { run -> HeatmapGradientStops? in
+                let painted = SpeedHeatmap.gradientStops(for: run.vertices)
+                return painted.isUsable ? painted : nil
             }
-            if !pathCasings.isEmpty {
-                map.addOverlays(pathCasings, level: .aboveRoads)
-            }
-            if !pathOverlays.isEmpty {
-                map.addOverlays(pathOverlays, level: .aboveRoads)
-            }
-            restackHighlight(on: map)
+            strokeView?.pathStops = stops
         }
 
-        func restackHighlight(on map: MKMapView) {
-            if let casing = highlightCasing {
-                map.removeOverlay(casing)
-                map.addOverlay(casing, level: .aboveLabels)
-            }
-            if let heat = highlightOverlay {
-                map.removeOverlay(heat)
-                map.addOverlay(heat, level: .aboveLabels)
-            }
-        }
-
-        func updateHighlight(_ vertices: [HeatmapVertex], on map: MKMapView) {
+        func updateHighlight(_ vertices: [HeatmapVertex]) {
             let sig: String
-            if vertices.count >= 2 {
-                let first = vertices.first!, last = vertices.last!
+            if vertices.count >= 2, let first = vertices.first, let last = vertices.last {
                 sig = String(format: "%d:%.2f:%.2f:%.3f:%.3f",
                              vertices.count, first.distanceMeters, last.distanceMeters,
                              first.rgb.r, last.rgb.b)
@@ -281,27 +421,13 @@ private struct HeatmapMapRepresentable: UIViewRepresentable {
             }
             if sig == highlightSignature { return }
             highlightSignature = sig
-            var stale: [MKOverlay] = []
-            if let existing = highlightCasing { stale.append(existing) }
-            if let existing = highlightOverlay { stale.append(existing) }
-            if !stale.isEmpty { map.removeOverlays(stale) }
-            highlightOverlay = nil
-            highlightCasing = nil
-            highlightRenderer = nil
-            highlightCasingRenderer = nil
-            highlightColors = []
-            highlightLocations = []
-            // Locations are recomputed from THIS stretch's own path (gradientStops),
-            // so the heat colors run the full length instead of flattening after 0.12.
-            guard let painted = Self.paint(vertices),
-                  let casing = Self.polyline(painted.points),
-                  let heat = Self.polyline(painted.points) else { return }
-            highlightCasing = casing
-            highlightOverlay = heat
-            highlightColors = painted.colors
-            highlightLocations = painted.locations
-            map.addOverlay(casing, level: .aboveLabels)
-            map.addOverlay(heat, level: .aboveLabels)
+            // Locations are recomputed from THIS stretch's own path (gradientStops).
+            if vertices.count >= 2 {
+                let painted = SpeedHeatmap.gradientStops(for: vertices)
+                strokeView?.highlightStops = painted.isUsable ? painted : nil
+            } else {
+                strokeView?.highlightStops = nil
+            }
         }
 
         func updatePins(_ pins: [HeatmapMapPin], on map: MKMapView) {
@@ -335,6 +461,33 @@ private struct HeatmapMapRepresentable: UIViewRepresentable {
             map.setVisibleMapRect(rect, edgePadding: pad, animated: pendingRequest.id > 1)
         }
 
+        func startDisplayLink() {
+            cameraMoving = true
+            guard displayLink == nil else { return }
+            let proxy = HeatmapDisplayLinkProxy()
+            proxy.strokeView = strokeView
+            // CADisplayLink(target:selector:) and add(to:forMode:) are iOS 3+.
+            // Do not use a closure-based initializer (not available on iOS 17).
+            let link = CADisplayLink(target: proxy, selector: #selector(HeatmapDisplayLinkProxy.tick(_:)))
+            link.add(to: RunLoop.main, forMode: .common)
+            displayLink = link
+            displayLinkProxy = proxy
+        }
+
+        func stopDisplayLink(finalRedraw: Bool) {
+            displayLink?.invalidate()
+            displayLink = nil
+            displayLinkProxy = nil
+            if finalRedraw {
+                strokeView?.setNeedsDisplay()
+            }
+        }
+
+        func invalidateDisplayLink() {
+            cameraMoving = false
+            stopDisplayLink(finalRedraw: false)
+        }
+
         @objc func didTap(_ gesture: UITapGestureRecognizer) {
             guard tapsEnabled, gesture.state == .ended, let map else { return }
             let point = gesture.location(in: map)
@@ -342,55 +495,28 @@ private struct HeatmapMapRepresentable: UIViewRepresentable {
             onTap?(GeoPoint(latitude: coord.latitude, longitude: coord.longitude))
         }
 
-        func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
-            if let poly = overlay as? MKPolyline {
-                if pathCasings.contains(where: { $0 === poly }) {
-                    if let existing = casingRenderers[ObjectIdentifier(poly)] { return existing }
-                    let renderer = Self.makeCasingRenderer(poly,
-                                                           width: Self.lineWidth + Self.casingExtra,
-                                                           color: Self.casingColor,
-                                                           cap: .round)
-                    renderer.alpha = dimBase ? Self.casingDimAlpha : 1
-                    casingRenderers[ObjectIdentifier(poly)] = renderer
-                    return renderer
-                }
-                if let idx = pathOverlays.firstIndex(where: { $0 === poly }) {
-                    if let existing = pathRenderers[ObjectIdentifier(poly)] { return existing }
-                    let fallback: [CGFloat] = (idx < pathLocations.count) ? pathLocations[idx] : []
-                    let colors: [UIColor] = (idx < pathColors.count) ? pathColors[idx] : []
-                    let renderer = Self.makeHeatRenderer(poly,
-                                                         colors: colors,
-                                                         fallbackLocations: fallback,
-                                                         width: Self.lineWidth,
-                                                         cap: .round)
-                    renderer.alpha = dimBase ? Self.dimAlpha : 1
-                    pathRenderers[ObjectIdentifier(poly)] = renderer
-                    return renderer
-                }
-                if let casing = highlightCasing, casing === poly {
-                    if let existing = highlightCasingRenderer { return existing }
-                    // Soft white halo, butt caps so the stretch ends are not blobs.
-                    let renderer = Self.makeCasingRenderer(poly,
-                                                           width: Self.highlightWidth + Self.casingExtra,
-                                                           color: Self.highlightHaloColor,
-                                                           cap: .butt)
-                    renderer.alpha = 1
-                    highlightCasingRenderer = renderer
-                    return renderer
-                }
-                if let highlight = highlightOverlay, highlight === poly {
-                    if let existing = highlightRenderer { return existing }
-                    let renderer = Self.makeHeatRenderer(poly,
-                                                         colors: highlightColors,
-                                                         fallbackLocations: highlightLocations,
-                                                         width: Self.highlightWidth,
-                                                         cap: .butt)
-                    renderer.alpha = 1
-                    highlightRenderer = renderer
-                    return renderer
-                }
+        func mapView(_ mapView: MKMapView, regionWillChangeAnimated animated: Bool) {
+            startDisplayLink()
+        }
+
+        func mapViewDidChangeVisibleRegion(_ mapView: MKMapView) {
+            // Start only while a region change is in flight. Starting after
+            // regionDidChange would leave the link running with no matching stop.
+            if cameraMoving {
+                startDisplayLink()
             }
-            return MKOverlayRenderer(overlay: overlay)
+            strokeView?.setNeedsDisplay()
+        }
+
+        func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
+            cameraMoving = false
+            stopDisplayLink(finalRedraw: true)
+            if programmaticCamera {
+                programmaticCamera = false
+                return
+            }
+            let center = mapView.centerCoordinate
+            onCameraChange?(GeoPoint(latitude: center.latitude, longitude: center.longitude))
         }
 
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
@@ -410,83 +536,6 @@ private struct HeatmapMapRepresentable: UIViewRepresentable {
             view.canShowCallout = false
             view.displayPriority = .required
             return view
-        }
-
-        func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
-            if programmaticCamera {
-                programmaticCamera = false
-                return
-            }
-            let center = mapView.centerCoordinate
-            onCameraChange?(GeoPoint(latitude: center.latitude, longitude: center.longitude))
-        }
-
-        struct PaintedPath {
-            var points: [GeoPoint]
-            var colors: [UIColor]
-            var locations: [CGFloat]
-        }
-
-        static func paint(_ vertices: [HeatmapVertex]) -> PaintedPath? {
-            let stops = SpeedHeatmap.gradientStops(for: vertices)
-            guard stops.isUsable else { return nil }
-            let colors = stops.colors.map {
-                UIColor(red: CGFloat($0.r), green: CGFloat($0.g), blue: CGFloat($0.b), alpha: 1)
-            }
-            let locations = stops.locations.map { CGFloat($0) }
-            return PaintedPath(points: stops.points, colors: colors, locations: locations)
-        }
-
-        static func polyline(_ points: [GeoPoint]) -> MKPolyline? {
-            guard points.count >= 2 else { return nil }
-            var coords = points.map {
-                CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude)
-            }
-            return coords.withUnsafeMutableBufferPointer { buffer in
-                guard let base = buffer.baseAddress else { return nil }
-                return MKPolyline(coordinates: base, count: buffer.count)
-            }
-        }
-
-        static func makeCasingRenderer(_ poly: MKPolyline,
-                                       width: CGFloat,
-                                       color: UIColor,
-                                       cap: CGLineCap) -> MKPolylineRenderer {
-            let renderer = MKPolylineRenderer(polyline: poly)
-            renderer.strokeColor = color
-            renderer.fillColor = .clear
-            renderer.lineWidth = width
-            renderer.lineCap = cap
-            renderer.lineJoin = .round
-            return renderer
-        }
-
-        static func makeHeatRenderer(_ poly: MKPolyline,
-                                     colors: [UIColor],
-                                     fallbackLocations: [CGFloat],
-                                     width: CGFloat,
-                                     cap: CGLineCap) -> MKGradientPolylineRenderer {
-            let renderer = MKGradientPolylineRenderer(polyline: poly)
-            var locations = unitLocations(fallback: fallbackLocations)
-            // A count mismatch would skip setColors and leave MapKit's default
-            // system-blue stroke — the flat periwinkle band on Anthony's phone.
-            if colors.count >= 2, locations.count != colors.count {
-                let last = CGFloat(colors.count - 1)
-                locations = colors.indices.map { last > 0 ? CGFloat($0) / last : 0 }
-            }
-            if colors.count >= 2, colors.count == locations.count {
-                renderer.setColors(colors, locations: locations)
-            }
-            renderer.lineWidth = width
-            renderer.lineCap = cap
-            renderer.lineJoin = .round
-            return renderer
-        }
-
-        /// Our cumulative-distance locations (one per polyline vertex), sanitized to a
-        /// strictly increasing 0...1 sequence for `setColors(_:locations:)`.
-        static func unitLocations(fallback: [CGFloat]) -> [CGFloat] {
-            SpeedHeatmap.sanitizeLocations(fallback.map { Double($0) }).map { CGFloat($0) }
         }
 
         static func signature(_ runs: [HeatmapRun]) -> String {
