@@ -48,6 +48,14 @@ struct HistoryView: View {
     private func historyContent(_ route: SavedRoute) -> some View {
         let drives = route.drives.sorted { $0.departure > $1.departure }
         let stats = route.stats
+        let pathSummaries = AlternateRoutes.pathSummaries(drives.map {
+            AlternateRoutes.PathDrive(id: $0.id,
+                                      duration: $0.duration,
+                                      ghostEligible: $0.ghostEligible,
+                                      groupId: $0.alternateGroupId,
+                                      splitMeters: $0.splitMeters,
+                                      rejoinMeters: $0.rejoinMeters)
+        })
         VStack(spacing: 0) {
             RoutePickerBar(routes: routes, selectedID: $selectedRouteID)
                 .padding(.horizontal, 16)
@@ -87,8 +95,23 @@ struct HistoryView: View {
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 8, trailing: 16))
 
-                    DurationChart(drives: drives.filter { $0.ghostEligible }, mode: chartMode, bestID: stats.bestID)
+                    DurationChart(drives: drives.filter {
+                                    AlternateRoutes.countsTowardGhost(eligible: $0.ghostEligible,
+                                                                      groupId: $0.alternateGroupId)
+                                }, mode: chartMode, bestID: stats.bestID)
                         .listRowBackground(Color.clear)
+                }
+            }
+            if pathSummaries.contains(where: { $0.groupId != nil }) {
+                Section {
+                    ForEach(pathSummaries) { summary in
+                        SegmentListRow(name: summary.title,
+                                       bestDuration: summary.bestDuration,
+                                       timedCount: summary.driveCount)
+                            .listRowBackground(Theme.card)
+                    }
+                } header: {
+                    SectionTitle("Paths")
                 }
             }
             Section {
@@ -168,6 +191,10 @@ struct DriveRow: View {
                     Text("GHOST")
                         .font(.caption2.weight(.heavy))
                         .foregroundStyle(Theme.good)
+                } else if drive.alternateGroupId != nil {
+                    Text("ALTERNATE")
+                        .font(.caption2.weight(.heavy))
+                        .foregroundStyle(Theme.textSecondary)
                 }
             }
         }

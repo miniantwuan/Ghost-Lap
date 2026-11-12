@@ -1,7 +1,7 @@
 import Foundation
 import SwiftData
 
-extension GhostLaneSchemaV2 {
+extension GhostLaneSchemaV3 {
     /// A one-tap "police seen here" report made by the user.
     @Model
     final class PoliceSighting {

@@ -178,7 +178,7 @@ struct RoutesView: View {
         if let best = route.stats?.best {
             Text("Ghost \(TimeUtils.durationString(best))")
         }
-        if let meters = RouteDistance.medianMeters(route.drives.filter { $0.ghostEligible }.map(\.distanceMeters)) {
+        if let meters = RouteDistance.medianMeters(route.drives.filter { AlternateRoutes.countsTowardGhost(eligible: $0.ghostEligible, groupId: $0.alternateGroupId) }.map(\.distanceMeters)) {
             Text(RouteDistance.milesString(meters))
         }
     }

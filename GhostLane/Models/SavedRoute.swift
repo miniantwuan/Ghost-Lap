@@ -1,7 +1,7 @@
 import Foundation
 import SwiftData
 
-extension GhostLaneSchemaV2 {
+extension GhostLaneSchemaV3 {
     /// A route the user drives repeatedly (e.g. home -> work).
     @Model
     final class SavedRoute {
@@ -64,15 +64,23 @@ extension GhostLaneSchemaV2 {
             RouteGeometry(start: start, end: end, radius: max(geofenceRadius, 100))
         }
 
-        /// The ghost: the quickest run that was never paused.
-        var ghostDrive: Drive? {
-            drives.filter { $0.ghostEligible }.min(by: { $0.duration < $1.duration })
+        /// Drives that stayed on the usual path (including runs that are not counted).
+        var usualPathDrives: [Drive] {
+            drives.filter { $0.alternateGroupId == nil }
         }
 
-        /// Clean runs only (paused runs are excluded via the shared `DriveRecord.countable` filter): used for predictions,
-        /// typical time, average, ghost, worst, so they all agree.
-        var records: [DriveRecord] { DriveRecord.countable(drives.map { $0.record }) }
-        var stats: RouteStats? { RouteStats(drives: drives.map { $0.record }) }
+        /// The ghost: the quickest counted run on the usual path. Alternates never become the ghost.
+        var ghostDrive: Drive? {
+            usualPathDrives.filter {
+                AlternateRoutes.countsTowardGhost(eligible: $0.ghostEligible, groupId: $0.alternateGroupId)
+            }.min(by: { $0.duration < $1.duration })
+        }
+
+        /// Clean usual-path runs only (paused runs and alternates are excluded): used for predictions,
+        /// typical time, average, ghost, worst, so they all agree and a faster alternate cannot
+        /// replace the main route's ghost.
+        var records: [DriveRecord] { DriveRecord.countable(usualPathDrives.map { $0.record }) }
+        var stats: RouteStats? { RouteStats(drives: usualPathDrives.map { $0.record }) }
     }
 }
 

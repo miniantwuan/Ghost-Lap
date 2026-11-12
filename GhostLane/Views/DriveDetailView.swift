@@ -32,7 +32,29 @@ struct DriveDetailView: View {
     }
 
     private var otherBest: TimeInterval? {
-        drive.route?.drives.filter { $0.ghostEligible && $0.id != drive.id }.map(\.duration).min()
+        drive.route?.drives.filter {
+            AlternateRoutes.countsTowardGhost(eligible: $0.ghostEligible, groupId: $0.alternateGroupId)
+                && $0.id != drive.id
+        }.map(\.duration).min()
+    }
+
+    /// Split-to-rejoin time versus the other branch's best. Nil when this run is not an alternate,
+    /// or when the other branch cannot be timed. Kept off the screen when nil (no blank band).
+    private var splitComparisonValue: AlternateRoutes.SplitComparison? {
+        guard drive.alternateGroupId != nil,
+              let splitM = drive.splitMeters,
+              let rejoinM = drive.rejoinMeters,
+              let usual = drive.route?.ghostDrive?.breadcrumbs,
+              let split = AlternateRoutes.point(along: usual, at: splitM),
+              let rejoin = AlternateRoutes.point(along: usual, at: rejoinM) else { return nil }
+        let others = (drive.route?.drives ?? []).filter {
+            AlternateRoutes.countsTowardGhost(eligible: $0.ghostEligible, groupId: $0.alternateGroupId)
+                && $0.id != drive.id
+        }.map(\.breadcrumbs)
+        return AlternateRoutes.comparison(thisPoints: points.isEmpty ? drive.breadcrumbs : points,
+                                          split: split,
+                                          rejoin: rejoin,
+                                          otherDrives: others)
     }
 
     private var standing: GhostStanding {
@@ -79,6 +101,8 @@ struct DriveDetailView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .ghostCard(tint: (isBest ? Theme.good : Theme.ghost).opacity(0.45), padding: 10)
+
+            splitComparisonRow
 
             stretchComparison
 
@@ -159,7 +183,37 @@ struct DriveDetailView: View {
     }
 
     @ViewBuilder
+    @ViewBuilder
+    private var splitComparisonRow: some View {
+        if let comparison = splitComparisonValue {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("From the split")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Text(comparison.copy)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Self.splitComparisonColor(comparison.delta))
+                    .multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(comparison.spoken)
+        }
+    }
+
+    /// Ahead is green, behind is amber, even is secondary. Never police red.
+    private static func splitComparisonColor(_ delta: TimeInterval) -> Color {
+        switch GhostDeltaStyle.state(delta) {
+        case .ahead: return Theme.good
+        case .behind: return Theme.behind
+        case .even: return Theme.textSecondary
+        }
+    }
+
     private var stretchComparison: some View {
+
         if comparison.isReady {
             VStack(alignment: .leading, spacing: 6) {
                 stretchChips
@@ -472,7 +526,7 @@ struct DriveDetailView: View {
                                       duration: drive.duration,
                                       distanceMeters: drive.distanceMeters)
         let ghostPoints = drive.route?.drives
-            .filter { $0.ghostEligible && $0.id != drive.id }
+            .filter { AlternateRoutes.countsTowardGhost(eligible: $0.ghostEligible, groupId: $0.alternateGroupId) && $0.id != drive.id }
             .min(by: { $0.duration < $1.duration })?
             .breadcrumbs ?? []
         comparison = GhostComparison.compare(drive: points, ghost: ghostPoints)

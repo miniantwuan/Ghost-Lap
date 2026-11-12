@@ -57,7 +57,7 @@ struct DriveSegmentsSheet: View {
 
     private var ghostPoints: [BreadcrumbPoint] {
         drive.route?.drives
-            .filter { $0.ghostEligible && $0.id != drive.id }
+            .filter { AlternateRoutes.countsTowardGhost(eligible: $0.ghostEligible, groupId: $0.alternateGroupId) && $0.id != drive.id }
             .min(by: { $0.duration < $1.duration })?
             .breadcrumbs ?? []
     }
@@ -142,7 +142,7 @@ struct DriveSegmentsSheet: View {
         SegmentMatching.rankings(
             start: segment.start,
             end: segment.end,
-            drives: drives.map { ($0.id, $0.route?.name ?? "Route", $0.departure, $0.breadcrumbs) }
+            drives: drives.filter { $0.alternateGroupId == nil }.map { ($0.id, $0.route?.name ?? "Route", $0.departure, $0.breadcrumbs) }
         )
     }
 
@@ -214,7 +214,7 @@ struct SegmentDetailView: View {
         SegmentMatching.rankings(
             start: segment.start,
             end: segment.end,
-            drives: drives.map { ($0.id, $0.route?.name ?? "Route", $0.departure, $0.breadcrumbs) }
+            drives: drives.filter { $0.alternateGroupId == nil }.map { ($0.id, $0.route?.name ?? "Route", $0.departure, $0.breadcrumbs) }
         )
     }
 

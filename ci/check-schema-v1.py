@@ -17,12 +17,12 @@ import sys
 from pathlib import Path
 
 SHIPPED = "fbd2c82"
-# (shipped basename at fbd2c82, V1 snapshot filename, V2-only stored properties)
-# V1 files are named *V1.swift so they do not collide with the live V2 sources in one target.
+# (shipped basename at fbd2c82, V1 snapshot filename, V2 snapshot filename, V2-only stored properties)
+# Snapshot files are named *V1.swift / *V2.swift so they do not collide with live sources in one target.
 MODELS = [
-    ("Drive.swift", "DriveV1.swift", {"countOverride"}),
-    ("SavedRoute.swift", "SavedRouteV1.swift", {"checkpointData"}),
-    ("PoliceSighting.swift", "PoliceSightingV1.swift", set()),
+    ("Drive.swift", "DriveV1.swift", "DriveV2.swift", {"countOverride"}),
+    ("SavedRoute.swift", "SavedRouteV1.swift", "SavedRouteV2.swift", {"checkpointData"}),
+    ("PoliceSighting.swift", "PoliceSightingV1.swift", "PoliceSightingV2.swift", set()),
 ]
 
 
@@ -172,9 +172,7 @@ def main() -> int:
     elif v1_id.group(1).strip() != "Schema.Version(1, 0, 0)":
         fail(f"unexpected V1 versionIdentifier {v1_id.group(1).strip()!r}", errors)
 
-    if "typealias GhostLaneCurrentSchema = GhostLaneSchemaV2" not in schema:
-        fail("GhostLaneCurrentSchema must be GhostLaneSchemaV2", errors)
-
+    # CurrentSchema may be V3 or later; V1 and V2 must remain in the migration plan.
     if "GhostLaneSchemaV2.self" not in schema or "GhostLaneSchemaV1.self" not in schema:
         fail("migration plan schemas must include SchemaV1 and SchemaV2", errors)
 
@@ -209,11 +207,11 @@ def main() -> int:
         if needed not in v2_models_src:
             fail(f"V2 models array missing {needed}", errors)
 
-    v2_segment = repo / "GhostLane" / "Models" / "SavedSegment.swift"
+    v2_segment = repo / "GhostLane" / "Models" / "V2" / "SavedSegmentV2.swift"
     if not v2_segment.is_file() or "extension GhostLaneSchemaV2" not in v2_segment.read_text():
-        fail("SavedSegment must exist as a V2 model", errors)
+        fail("SavedSegment must exist as a frozen V2 model (Models/V2/SavedSegmentV2.swift)", errors)
 
-    for shipped_name, v1_name, extra in MODELS:
+    for shipped_name, v1_name, v2_name, extra in MODELS:
         shipped = git_show(repo, f"{SHIPPED}:GhostLane/Models/{shipped_name}")
         v1_path = repo / "GhostLane" / "Models" / "V1" / v1_name
         if not v1_path.is_file():
@@ -247,17 +245,20 @@ def main() -> int:
         if "SavedSegment" in v1:
             fail(f"{v1_name}: V1 snapshot must not mention SavedSegment", errors)
 
-        # V2 must be the shipped properties plus the documented additions (PoliceSighting unchanged).
-        v2_path = repo / "GhostLane" / "Models" / shipped_name
+        # Frozen V2 must be the shipped properties plus the documented additions (PoliceSighting unchanged).
+        v2_path = repo / "GhostLane" / "Models" / "V2" / v2_name
+        if not v2_path.is_file():
+            fail(f"missing V2 snapshot {v2_path}", errors)
+            continue
         v2 = v2_path.read_text()
         if "extension GhostLaneSchemaV2" not in v2:
-            fail(f"{shipped_name}: live model must be an extension of GhostLaneSchemaV2", errors)
+            fail(f"{v2_name}: V2 snapshot must be an extension of GhostLaneSchemaV2", errors)
         v2_props = stored_properties(v2)
         v2_names = {p["name"] for p in v2_props}
         expected = names | extra
         if v2_names != expected:
             fail(
-                f"{shipped_name}: V2 stored properties {sorted(v2_names)} != V1 plus additions {sorted(expected)}",
+                f"{v2_name}: V2 stored properties {sorted(v2_names)} != V1 plus additions {sorted(expected)}",
                 errors,
             )
         # Types/defaults/attributes of shared properties must be unchanged from fbd2c82.
@@ -265,7 +266,7 @@ def main() -> int:
         for p in v2_props:
             if p["name"] in shipped_by and p != shipped_by[p["name"]]:
                 fail(
-                    f"{shipped_name}: V2 property {p['name']} changed vs {SHIPPED}: {p} vs {shipped_by[p['name']]}",
+                    f"{v2_name}: V2 property {p['name']} changed vs {SHIPPED}: {p} vs {shipped_by[p['name']]}",
                     errors,
                 )
 

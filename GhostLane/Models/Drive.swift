@@ -1,7 +1,7 @@
 import Foundation
 import SwiftData
 
-extension GhostLaneSchemaV2 {
+extension GhostLaneSchemaV3 {
     /// One timed run of a route.
     @Model
     final class Drive {
@@ -25,6 +25,15 @@ extension GhostLaneSchemaV2 {
         /// User override of automatic eligibility. `nil` = automatic (default, so older stores migrate),
         /// `true` = Count this run, `false` = Don't count this run.
         var countOverride: Bool? = nil
+        /// Shared identifier for drives that took the same branch off the usual path.
+        /// `nil` (default, so older stores migrate untouched) means this run stayed on the usual path.
+        var alternateGroupId: UUID? = nil
+        /// Distance along the usual path, in meters, of the last on-path point before this branch.
+        /// `nil` when this run is not an alternate.
+        var splitMeters: Double? = nil
+        /// Distance along the usual path, in meters, of the first point back on the path (or the end B).
+        /// `nil` when this run is not an alternate.
+        var rejoinMeters: Double? = nil
 
         init(departure: Date,
              arrival: Date,
@@ -59,6 +68,11 @@ extension GhostLaneSchemaV2 {
 
         var breadcrumbs: [BreadcrumbPoint] {
             Breadcrumbs.decode(breadcrumbData)
+        }
+
+        /// Whether this run is a branch off the usual path (and must not become the route's ghost).
+        var isAlternate: Bool {
+            alternateGroupId != nil
         }
     }
 }

@@ -506,10 +506,31 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
                           distanceMeters: distance, wasAutoStarted: state.autoStarted, route: route,
                           ghostEligible: eligible,
                           savedAnyway: savedAnyway)
+        // Detect a branch against the usual path (the prior ghost) before insert, so a faster
+        // shortcut cannot become the ghost. Existing drives stay nil until a later run is detected.
+        let usualPoints = route.ghostDrive?.breadcrumbs ?? []
+        var prototypes: [UUID: [BreadcrumbPoint]] = [:]
+        var prototypeDuration: [UUID: Double] = [:]
+        for prior in route.drives {
+            guard let g = prior.alternateGroupId else { continue }
+            let better = prototypeDuration[g].map { prior.duration < $0 } ?? true
+            if better {
+                prototypes[g] = prior.breadcrumbs
+                prototypeDuration[g] = prior.duration
+            }
+        }
+        let existing = prototypes.map { AlternateRoutes.ExistingBranch(groupId: $0.key, points: $0.value) }
+        if let assignment = AlternateRoutes.assignment(drive: points, usual: usualPoints, existing: existing) {
+            drive.alternateGroupId = assignment.groupId
+            drive.splitMeters = assignment.detection.splitMeters
+            drive.rejoinMeters = assignment.detection.rejoinMeters
+        }
         container.mainContext.insert(drive)
         try? container.mainContext.save()
 
-        let wasBest = drive.ghostEligible && (priorStats == nil || duration < (priorStats?.best ?? .infinity))
+        let wasBest = AlternateRoutes.countsTowardGhost(eligible: drive.ghostEligible,
+                                                        groupId: drive.alternateGroupId)
+            && (priorStats == nil || duration < (priorStats?.best ?? .infinity))
         lastResult = DriveResult(routeName: route.name, duration: duration, wasBest: wasBest,
                                  previousBest: priorStats?.best, average: priorStats?.average,
                                  autoStarted: state.autoStarted,
