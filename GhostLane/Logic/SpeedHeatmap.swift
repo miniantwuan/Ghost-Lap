@@ -31,6 +31,26 @@ struct RGBColor: Equatable {
         return min(d, 360 - d)
     }
 
+    init(r: Double, g: Double, b: Double) {
+        self.r = r
+        self.g = g
+        self.b = b
+    }
+
+    /// 0xRRGGBB, components in 0...1.
+    init(hex: UInt32) {
+        self.r = Double((hex >> 16) & 0xFF) / 255.0
+        self.g = Double((hex >> 8) & 0xFF) / 255.0
+        self.b = Double(hex & 0xFF) / 255.0
+    }
+
+    var hex: UInt32 {
+        let r = UInt32((min(1, max(0, self.r)) * 255).rounded())
+        let g = UInt32((min(1, max(0, self.g)) * 255).rounded())
+        let b = UInt32((min(1, max(0, self.b)) * 255).rounded())
+        return (r << 16) | (g << 8) | b
+    }
+
     /// Euclidean distance in OKLab (about 0.1 is a clearly visible step).
     func perceptualDistance(to other: RGBColor) -> Double {
         let a = okLab
@@ -261,6 +281,20 @@ struct DriveHeatmap: Equatable {
     }
 }
 
+/// Colors and unit-distance locations for one continuous gradient polyline.
+struct HeatmapGradientStops: Equatable {
+    var points: [GeoPoint]
+    var colors: [RGBColor]
+    var mph: [Double]
+    var locations: [Double]
+    var distanceMeters: [Double]
+
+    static let empty = HeatmapGradientStops(points: [], colors: [], mph: [],
+                                            locations: [], distanceMeters: [])
+
+    var isUsable: Bool { points.count >= 2 && points.count == colors.count && colors.count == locations.count }
+}
+
 /// Relative speed heatmap: percentile scale, median then a short distance-weighted rolling
 /// average, perceptually even sequential ramp, mph legend, per-point (or ~50–100 m) vertices.
 enum SpeedHeatmap {
@@ -279,16 +313,24 @@ enum SpeedHeatmap {
     /// Adjacent segments merge only when their continuous colors are this close (tests).
     static let mergeColorEpsilon = 0.012
 
-    /// Sequential amber (slow) → gold → green → teal → blue → indigo (fast).
-    /// Interpolated in OKLab. Amber, not police red (`Theme.warning`).
-    static let ramp: [RGBColor] = [
-        RGBColor(r: 0.95, g: 0.52, b: 0.10),
-        RGBColor(r: 0.96, g: 0.78, b: 0.20),
-        RGBColor(r: 0.55, g: 0.84, b: 0.28),
-        RGBColor(r: 0.16, g: 0.74, b: 0.62),
-        RGBColor(r: 0.22, g: 0.50, b: 0.90),
-        RGBColor(r: 0.40, g: 0.24, b: 0.78),
+    /// Slowest stop as 0xRRGGBB. Deep red-orange, visibly more orange than the
+    /// police reds (`Theme.warning` #FF5C73, `Theme.reportFill` #B82433). Change
+    /// this one value to `0xE02020` (or similar) if Anthony ever wants true red.
+    static let slowestStopHex: UInt32 = 0xE8501E
+
+    /// Classic high-contrast speed ramp, slow → fast, 0xRRGGBB.
+    /// Mid (t = 0.5) is green. Blue is only the fast end; no indigo.
+    /// Interpolated in OKLab by `rampColor(normalized:)`.
+    static let rampHexes: [UInt32] = [
+        slowestStopHex, // #E8501E deep red-orange (slow)
+        0xF18C14,       // orange
+        0xF5D220,       // yellow
+        0x3DCC3A,       // green (mid)
+        0x1ACFCF,       // cyan
+        0x2B6FFF,       // blue (fast)
     ]
+
+    static var ramp: [RGBColor] { rampHexes.map { RGBColor(hex: $0) } }
 
     static func mph(fromMetersPerSecond mps: Double) -> Double {
         SpeedBucket.mph(fromMetersPerSecond: mps)
@@ -556,6 +598,79 @@ enum SpeedHeatmap {
     static func interpolate(_ a: GeoPoint, _ b: GeoPoint, t: Double) -> GeoPoint {
         GeoPoint(latitude: a.latitude + (b.latitude - a.latitude) * t,
                  longitude: a.longitude + (b.longitude - a.longitude) * t)
+    }
+
+    /// Colors and 0...1 locations for one gradient polyline, from *this* vertex
+    /// list's own cumulative distance. A chip highlight must not reuse the parent
+    /// run's locations (that compressed the gradient into the first fraction of
+    /// the stretch and left the rest a flat band of the last color).
+    static let minGradientStepMeters = 0.5
+
+    static func gradientStops(for vertices: [HeatmapVertex]) -> HeatmapGradientStops {
+        guard vertices.count >= 2 else { return .empty }
+        var points: [GeoPoint] = []
+        var colors: [RGBColor] = []
+        var mph: [Double] = []
+        var dist: [Double] = []
+        for vertex in vertices {
+            if let lastPoint = points.last,
+               lastPoint.distance(to: vertex.point) < minGradientStepMeters {
+                let prev = max(0, points.count - 2)
+                let d = points.count >= 2
+                    ? dist[prev] + points[prev].distance(to: vertex.point)
+                    : 0
+                points[points.count - 1] = vertex.point
+                colors[colors.count - 1] = vertex.rgb
+                mph[mph.count - 1] = vertex.mph
+                dist[dist.count - 1] = d
+                continue
+            }
+            let d = points.isEmpty ? 0.0 : (dist[dist.count - 1] + points[points.count - 1].distance(to: vertex.point))
+            points.append(vertex.point)
+            colors.append(vertex.rgb)
+            mph.append(vertex.mph)
+            dist.append(d)
+        }
+        guard points.count >= 2 else { return .empty }
+        let total = dist.last ?? 0
+        let raw: [Double]
+        if total <= 1e-9 {
+            let last = Double(points.count - 1)
+            raw = points.indices.map { last > 0 ? Double($0) / last : 0 }
+        } else {
+            raw = dist.map { $0 / total }
+        }
+        return HeatmapGradientStops(points: points,
+                                    colors: colors,
+                                    mph: mph,
+                                    locations: sanitizeLocations(raw),
+                                    distanceMeters: dist)
+    }
+
+    /// First is 0, last is 1, strictly increasing, every value in 0...1.
+    static func sanitizeLocations(_ raw: [Double]) -> [Double] {
+        guard raw.count >= 2 else { return raw.map { min(1, max(0, $0)) } }
+        var out = raw.map { min(1, max(0, $0)) }
+        out[0] = 0
+        out[out.count - 1] = 1
+        let minStep = 1.0 / Double(max(10_000, out.count * 4))
+        for i in 1..<out.count where out[i] <= out[i - 1] {
+            out[i] = min(1, out[i - 1] + minStep)
+        }
+        out[out.count - 1] = 1
+        if out[out.count - 2] >= 1 - minStep / 2 {
+            let peak = max(out[out.count - 2], minStep)
+            let target = 1 - minStep
+            for i in 1..<(out.count - 1) {
+                out[i] = (out[i] / peak) * target
+            }
+            out[0] = 0
+            for i in 1..<out.count where out[i] <= out[i - 1] {
+                out[i] = min(1, out[i - 1] + minStep)
+            }
+            out[out.count - 1] = 1
+        }
+        return out
     }
 
     /// One short stroke per adjacent vertex pair, for tests and any leftover callers.

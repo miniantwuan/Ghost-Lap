@@ -182,10 +182,10 @@ final class SpeedHeatmapTests: XCTestCase {
         var distances: [Double] = []
         for i in 0..<(swatches.count - 1) {
             let a = swatches[i], b = swatches[i + 1]
-            // No single 4% step should jump a large RGB amount (the old yellow→green did).
-            XCTAssertLessThan(abs(a.r - b.r), 0.12, "red channel jump at step \(i)")
-            XCTAssertLessThan(abs(a.g - b.g), 0.12, "green channel jump at step \(i)")
-            XCTAssertLessThan(abs(a.b - b.b), 0.12, "blue channel jump at step \(i)")
+            // OKLab keeps steps even; sRGB channels can move more around yellow→green.
+            XCTAssertLessThan(abs(a.r - b.r), 0.22, "red channel jump at step \(i)")
+            XCTAssertLessThan(abs(a.g - b.g), 0.22, "green channel jump at step \(i)")
+            XCTAssertLessThan(abs(a.b - b.b), 0.22, "blue channel jump at step \(i)")
             let d = a.perceptualDistance(to: b)
             XCTAssertGreaterThan(d, 0.0005)
             XCTAssertLessThan(d, 0.08, "perceptual jump at step \(i): \(d)")
@@ -195,7 +195,7 @@ final class SpeedHeatmapTests: XCTestCase {
         for d in distances {
             XCTAssertLessThan(d, mean * 3.5, "ramp steps should be roughly even; mean \(mean)")
         }
-        // Ends of the scale stay visually distinct (slow amber vs fast indigo).
+        // Ends of the scale stay visually distinct (slow red-orange vs fast blue).
         XCTAssertGreaterThan(swatches.first!.perceptualDistance(to: swatches.last!), 0.25)
     }
 
@@ -270,6 +270,116 @@ final class SpeedHeatmapTests: XCTestCase {
         for run in result.runs {
             XCTAssertGreaterThanOrEqual(run.vertices.count, 2)
         }
+    }
+
+    func testSlowestStopIsRedOrangeNotPoliceRed() {
+        XCTAssertEqual(SpeedHeatmap.rampHexes[0], SpeedHeatmap.slowestStopHex)
+        XCTAssertEqual(SpeedHeatmap.slowestStopHex, 0xE8501E)
+        XCTAssertEqual(SpeedHeatmap.ramp.first, RGBColor(hex: SpeedHeatmap.slowestStopHex))
+        let slow = SpeedHeatmap.ramp[0]
+        XCTAssertGreaterThan(slow.hueDegrees, 8)
+        XCTAssertLessThan(slow.hueDegrees, 30, "slowest stop should sit in the orange-red hues, got \(slow.hueDegrees)")
+        let police = RGBColor(r: ColorContrast.warning.r, g: ColorContrast.warning.g, b: ColorContrast.warning.b)
+        let report = RGBColor(r: ColorContrast.reportFill.r, g: ColorContrast.reportFill.g, b: ColorContrast.reportFill.b)
+        XCTAssertGreaterThan(RGBColor.circularHueDelta(slow.hueDegrees, police.hueDegrees), 15)
+        XCTAssertGreaterThan(slow.perceptualDistance(to: police), 0.08)
+        XCTAssertGreaterThan(slow.perceptualDistance(to: report), 0.10)
+        // Switching to true red is a one-line change of slowestStopHex.
+        XCTAssertEqual(SpeedHeatmap.rampHexes.first, SpeedHeatmap.slowestStopHex)
+    }
+
+    func testRampStopsHaveDistinctHuesAndMidIsGreen() {
+        let stops = SpeedHeatmap.ramp
+        XCTAssertEqual(stops.count, SpeedHeatmap.rampHexes.count)
+        XCTAssertGreaterThanOrEqual(stops.count, 5)
+        for i in 0..<(stops.count - 1) {
+            let d = RGBColor.circularHueDelta(stops[i].hueDegrees, stops[i + 1].hueDegrees)
+            XCTAssertGreaterThan(d, 15, "stops \(i) and \(i + 1): \(stops[i].hueDegrees) vs \(stops[i + 1].hueDegrees)")
+            XCTAssertFalse(SpeedHeatmap.colorsNearlyEqual(stops[i], stops[i + 1]))
+        }
+        let mid = SpeedHeatmap.rampColor(normalized: 0.5)
+        XCTAssertGreaterThan(mid.g, mid.r)
+        XCTAssertGreaterThan(mid.g, mid.b)
+        let fast = SpeedHeatmap.ramp.last!
+        XCTAssertGreaterThan(fast.b, fast.r)
+        XCTAssertGreaterThan(fast.b, 0.7)
+        XCTAssertGreaterThan(fast.hueDegrees, 180)
+        XCTAssertLessThan(fast.hueDegrees, 270, "fast end should be blue, not indigo/purple")
+    }
+
+    func testNormalizationDirectionSlowIsWarmFastIsBlue() {
+        let scale = HeatmapScale(lowerMph: 45, upperMph: 85, bucketCount: 9)
+        XCTAssertEqual(scale.normalized(45), 0, accuracy: 0.001)
+        XCTAssertEqual(scale.normalized(85), 1, accuracy: 0.001)
+        XCTAssertEqual(scale.normalized(65), 0.5, accuracy: 0.001)
+        // Inverted scaling would paint 45 mph with the last (blue) stop.
+        let slow = scale.color(forMph: 46)
+        let mid = scale.color(forMph: 65)
+        let fast = scale.color(forMph: 85)
+        XCTAssertLessThan(slow.perceptualDistance(to: SpeedHeatmap.ramp[0]), 0.08)
+        XCTAssertLessThan(fast.perceptualDistance(to: SpeedHeatmap.ramp.last!), 0.08)
+        XCTAssertGreaterThan(mid.g, mid.r)
+        XCTAssertGreaterThan(mid.g, mid.b)
+        // Typical commute percentiles (46–85): 70 vs 86 must look clearly different,
+        // and 70 should still be green/warm, not already blue.
+        let c70 = scale.color(forMph: 70)
+        let c86 = scale.color(forMph: 86)
+        XCTAssertGreaterThan(RGBColor.circularHueDelta(c70.hueDegrees, c86.hueDegrees), 30)
+        XCTAssertGreaterThan(c70.perceptualDistance(to: c86), 0.12)
+        XCTAssertGreaterThan(c70.g, c70.b)
+    }
+
+    func testGradientLocationsUseThisPathNotParentRange() {
+        var mph: [Double] = []
+        for i in 0..<100 {
+            mph.append(50 + Double(i) * 30.0 / 99.0)
+        }
+        let result = SpeedHeatmap.build(points: breadcrumbs(speedsMph: mph, stepMeters: 100))
+        XCTAssertTrue(result.hasPath)
+        let full = SpeedHeatmap.gradientStops(for: result.vertices)
+        XCTAssertTrue(full.isUsable)
+        XCTAssertEqual(full.locations.first ?? -1, 0, accuracy: 1e-9)
+        XCTAssertEqual(full.locations.last ?? -1, 1, accuracy: 1e-9)
+        for i in 1..<full.locations.count {
+            XCTAssertGreaterThan(full.locations[i], full.locations[i - 1], "not strictly increasing at \(i)")
+        }
+        // Evenly spaced samples → locations follow cumulative-distance fraction.
+        let lastIndex = Double(full.locations.count - 1)
+        XCTAssertGreaterThan(lastIndex, 10)
+        for i in full.locations.indices {
+            XCTAssertEqual(full.locations[i], Double(i) / lastIndex, accuracy: 0.03)
+        }
+
+        // A chip covering the first eighth must still span 0...1, not 0...0.125
+        // (the parent-run locations that used to flatten the highlight).
+        let start = result.vertices.first!.distanceMeters
+        let end = start + (result.vertices.last!.distanceMeters - start) * 0.125
+        let slice = result.vertices(from: start, to: end)
+        XCTAssertGreaterThanOrEqual(slice.count, 2)
+        if let parentEnd = slice.last?.location {
+            XCTAssertLessThan(parentEnd, 0.3)
+        }
+        let stops = SpeedHeatmap.gradientStops(for: slice)
+        XCTAssertTrue(stops.isUsable)
+        XCTAssertEqual(stops.locations.first ?? -1, 0, accuracy: 1e-9)
+        XCTAssertEqual(stops.locations.last ?? -1, 1, accuracy: 1e-9)
+        for i in 1..<stops.locations.count {
+            XCTAssertGreaterThan(stops.locations[i], stops.locations[i - 1])
+        }
+    }
+
+    func testSanitizeLocationsForcesZeroOneAndMonotonic() {
+        let messy = [0.05, 0.05, 0.2, 0.2, 0.9]
+        let out = SpeedHeatmap.sanitizeLocations(messy)
+        XCTAssertEqual(out.first ?? -1, 0, accuracy: 1e-12)
+        XCTAssertEqual(out.last ?? -1, 1, accuracy: 1e-12)
+        for i in 1..<out.count {
+            XCTAssertGreaterThan(out[i], out[i - 1])
+            XCTAssertGreaterThanOrEqual(out[i], 0)
+            XCTAssertLessThanOrEqual(out[i], 1)
+        }
+        let already = [0.0, 0.25, 0.5, 0.75, 1.0]
+        XCTAssertEqual(SpeedHeatmap.sanitizeLocations(already), already)
     }
 
     private func breadcrumbs(speedsMph: [Double]) -> [BreadcrumbPoint] {

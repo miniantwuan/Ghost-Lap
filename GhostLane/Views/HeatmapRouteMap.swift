@@ -141,7 +141,7 @@ private struct HeatmapMapRepresentable: UIViewRepresentable {
         map.showsCompass = false
         map.showsUserLocation = false
         map.overrideUserInterfaceStyle = .dark
-        let config = MKStandardMapConfiguration(elevationStyle: .flat)
+        let config = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted)
         config.pointOfInterestFilter = .excludingAll
         config.showsTraffic = false
         map.preferredConfiguration = config
@@ -169,14 +169,18 @@ private struct HeatmapMapRepresentable: UIViewRepresentable {
         var onCameraChange: ((GeoPoint) -> Void)?
         var tapsEnabled = false
         var pathOverlays: [MKPolyline] = []
+        var pathCasings: [MKPolyline] = []
         var pathColors: [[UIColor]] = []
         var pathLocations: [[CGFloat]] = []
         var pathRenderers: [ObjectIdentifier: MKGradientPolylineRenderer] = [:]
+        var casingRenderers: [ObjectIdentifier: MKPolylineRenderer] = [:]
         var pathSignature = ""
         var highlightOverlay: MKPolyline?
+        var highlightCasing: MKPolyline?
         var highlightColors: [UIColor] = []
         var highlightLocations: [CGFloat] = []
         var highlightRenderer: MKGradientPolylineRenderer?
+        var highlightCasingRenderer: MKPolylineRenderer?
         var highlightSignature = ""
         var pinSignature = ""
         var appliedCameraID = -1
@@ -185,8 +189,12 @@ private struct HeatmapMapRepresentable: UIViewRepresentable {
         var dimBase = false
 
         static let lineWidth: CGFloat = 3
-        static let highlightWidth: CGFloat = 4.5
-        static let dimAlpha: CGFloat = 0.34
+        static let highlightWidth: CGFloat = 4
+        static let casingExtra: CGFloat = 2
+        static let dimAlpha: CGFloat = 0.38
+        static let casingColor = UIColor(white: 0, alpha: 0.70)
+        static let highlightHaloColor = UIColor(white: 1, alpha: 0.42)
+        static let casingDimAlpha: CGFloat = 0.55
 
         func apply(_ parent: HeatmapMapRepresentable, to map: MKMapView) {
             self.map = map
@@ -204,9 +212,14 @@ private struct HeatmapMapRepresentable: UIViewRepresentable {
         }
 
         func applyDim() {
-            let alpha: CGFloat = dimBase ? Self.dimAlpha : 1
-            for renderer in pathRenderers.values where renderer.alpha != alpha {
-                renderer.alpha = alpha
+            let heatAlpha: CGFloat = dimBase ? Self.dimAlpha : 1
+            let caseAlpha: CGFloat = dimBase ? Self.casingDimAlpha : 1
+            for renderer in pathRenderers.values where renderer.alpha != heatAlpha {
+                renderer.alpha = heatAlpha
+                renderer.setNeedsDisplay()
+            }
+            for renderer in casingRenderers.values where renderer.alpha != caseAlpha {
+                renderer.alpha = caseAlpha
                 renderer.setNeedsDisplay()
             }
         }
@@ -215,27 +228,44 @@ private struct HeatmapMapRepresentable: UIViewRepresentable {
             let sig = Self.signature(runs)
             if sig == pathSignature { return }
             pathSignature = sig
-            if !pathOverlays.isEmpty {
-                map.removeOverlays(pathOverlays)
-            }
+            var stale: [MKOverlay] = []
+            stale.append(contentsOf: pathCasings)
+            stale.append(contentsOf: pathOverlays)
+            if !stale.isEmpty { map.removeOverlays(stale) }
             pathOverlays = []
+            pathCasings = []
             pathColors = []
             pathLocations = []
             pathRenderers = [:]
-            for run in runs where run.vertices.count >= 2 {
-                guard let line = Self.polyline(run.vertices) else { continue }
-                let painted = Self.paint(run.vertices)
-                pathOverlays.append(line)
+            casingRenderers = [:]
+            // One casing + one gradient polyline per continuous run. Casings first so
+            // the heat stroke paints on top. Broken only on real GPS holes (separate runs).
+            for run in runs {
+                guard let painted = Self.paint(run.vertices),
+                      let casing = Self.polyline(painted.points),
+                      let heat = Self.polyline(painted.points) else { continue }
+                pathCasings.append(casing)
+                pathOverlays.append(heat)
                 pathColors.append(painted.colors)
                 pathLocations.append(painted.locations)
+            }
+            if !pathCasings.isEmpty {
+                map.addOverlays(pathCasings, level: .aboveRoads)
             }
             if !pathOverlays.isEmpty {
                 map.addOverlays(pathOverlays, level: .aboveRoads)
             }
-            // Keep a focused stretch above the (possibly replaced) base path.
-            if let highlight = highlightOverlay {
-                map.removeOverlay(highlight)
-                map.addOverlay(highlight, level: .aboveLabels)
+            restackHighlight(on: map)
+        }
+
+        func restackHighlight(on map: MKMapView) {
+            if let casing = highlightCasing {
+                map.removeOverlay(casing)
+                map.addOverlay(casing, level: .aboveLabels)
+            }
+            if let heat = highlightOverlay {
+                map.removeOverlay(heat)
+                map.addOverlay(heat, level: .aboveLabels)
             }
         }
 
@@ -251,19 +281,27 @@ private struct HeatmapMapRepresentable: UIViewRepresentable {
             }
             if sig == highlightSignature { return }
             highlightSignature = sig
-            if let existing = highlightOverlay {
-                map.removeOverlay(existing)
-            }
+            var stale: [MKOverlay] = []
+            if let existing = highlightCasing { stale.append(existing) }
+            if let existing = highlightOverlay { stale.append(existing) }
+            if !stale.isEmpty { map.removeOverlays(stale) }
             highlightOverlay = nil
+            highlightCasing = nil
             highlightRenderer = nil
+            highlightCasingRenderer = nil
             highlightColors = []
             highlightLocations = []
-            guard vertices.count >= 2, let line = Self.polyline(vertices) else { return }
-            let painted = Self.paint(vertices)
-            highlightOverlay = line
+            // Locations are recomputed from THIS stretch's own path (gradientStops),
+            // so the heat colors run the full length instead of flattening after 0.12.
+            guard let painted = Self.paint(vertices),
+                  let casing = Self.polyline(painted.points),
+                  let heat = Self.polyline(painted.points) else { return }
+            highlightCasing = casing
+            highlightOverlay = heat
             highlightColors = painted.colors
             highlightLocations = painted.locations
-            map.addOverlay(line, level: .aboveLabels)
+            map.addOverlay(casing, level: .aboveLabels)
+            map.addOverlay(heat, level: .aboveLabels)
         }
 
         func updatePins(_ pins: [HeatmapMapPin], on map: MKMapView) {
@@ -306,32 +344,47 @@ private struct HeatmapMapRepresentable: UIViewRepresentable {
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
             if let poly = overlay as? MKPolyline {
+                if pathCasings.contains(where: { $0 === poly }) {
+                    if let existing = casingRenderers[ObjectIdentifier(poly)] { return existing }
+                    let renderer = Self.makeCasingRenderer(poly,
+                                                           width: Self.lineWidth + Self.casingExtra,
+                                                           color: Self.casingColor,
+                                                           cap: .round)
+                    renderer.alpha = dimBase ? Self.casingDimAlpha : 1
+                    casingRenderers[ObjectIdentifier(poly)] = renderer
+                    return renderer
+                }
                 if let idx = pathOverlays.firstIndex(where: { $0 === poly }) {
-                    if let existing = pathRenderers[ObjectIdentifier(poly)] {
-                        return existing
-                    }
-                    let renderer = MKGradientPolylineRenderer(polyline: poly)
-                    if idx < pathColors.count, idx < pathLocations.count,
-                       pathColors[idx].count == pathLocations[idx].count,
-                       pathColors[idx].count >= 2 {
-                        renderer.setColors(pathColors[idx], locations: pathLocations[idx])
-                    }
-                    renderer.lineWidth = Self.lineWidth
-                    renderer.lineCap = .round
-                    renderer.lineJoin = .round
+                    if let existing = pathRenderers[ObjectIdentifier(poly)] { return existing }
+                    let fallback: [CGFloat] = (idx < pathLocations.count) ? pathLocations[idx] : []
+                    let colors: [UIColor] = (idx < pathColors.count) ? pathColors[idx] : []
+                    let renderer = Self.makeHeatRenderer(poly,
+                                                         colors: colors,
+                                                         fallbackLocations: fallback,
+                                                         width: Self.lineWidth,
+                                                         cap: .round)
                     renderer.alpha = dimBase ? Self.dimAlpha : 1
                     pathRenderers[ObjectIdentifier(poly)] = renderer
                     return renderer
                 }
+                if let casing = highlightCasing, casing === poly {
+                    if let existing = highlightCasingRenderer { return existing }
+                    // Soft white halo, butt caps so the stretch ends are not blobs.
+                    let renderer = Self.makeCasingRenderer(poly,
+                                                           width: Self.highlightWidth + Self.casingExtra,
+                                                           color: Self.highlightHaloColor,
+                                                           cap: .butt)
+                    renderer.alpha = 1
+                    highlightCasingRenderer = renderer
+                    return renderer
+                }
                 if let highlight = highlightOverlay, highlight === poly {
                     if let existing = highlightRenderer { return existing }
-                    let renderer = MKGradientPolylineRenderer(polyline: poly)
-                    if highlightColors.count == highlightLocations.count, highlightColors.count >= 2 {
-                        renderer.setColors(highlightColors, locations: highlightLocations)
-                    }
-                    renderer.lineWidth = Self.highlightWidth
-                    renderer.lineCap = .round
-                    renderer.lineJoin = .round
+                    let renderer = Self.makeHeatRenderer(poly,
+                                                         colors: highlightColors,
+                                                         fallbackLocations: highlightLocations,
+                                                         width: Self.highlightWidth,
+                                                         cap: .butt)
                     renderer.alpha = 1
                     highlightRenderer = renderer
                     return renderer
@@ -368,10 +421,26 @@ private struct HeatmapMapRepresentable: UIViewRepresentable {
             onCameraChange?(GeoPoint(latitude: center.latitude, longitude: center.longitude))
         }
 
-        static func polyline(_ vertices: [HeatmapVertex]) -> MKPolyline? {
-            guard vertices.count >= 2 else { return nil }
-            var coords = vertices.map {
-                CLLocationCoordinate2D(latitude: $0.point.latitude, longitude: $0.point.longitude)
+        struct PaintedPath {
+            var points: [GeoPoint]
+            var colors: [UIColor]
+            var locations: [CGFloat]
+        }
+
+        static func paint(_ vertices: [HeatmapVertex]) -> PaintedPath? {
+            let stops = SpeedHeatmap.gradientStops(for: vertices)
+            guard stops.isUsable else { return nil }
+            let colors = stops.colors.map {
+                UIColor(red: CGFloat($0.r), green: CGFloat($0.g), blue: CGFloat($0.b), alpha: 1)
+            }
+            let locations = stops.locations.map { CGFloat($0) }
+            return PaintedPath(points: stops.points, colors: colors, locations: locations)
+        }
+
+        static func polyline(_ points: [GeoPoint]) -> MKPolyline? {
+            guard points.count >= 2 else { return nil }
+            var coords = points.map {
+                CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude)
             }
             return coords.withUnsafeMutableBufferPointer { buffer in
                 guard let base = buffer.baseAddress else { return nil }
@@ -379,37 +448,66 @@ private struct HeatmapMapRepresentable: UIViewRepresentable {
             }
         }
 
-        static func paint(_ vertices: [HeatmapVertex]) -> (colors: [UIColor], locations: [CGFloat]) {
-            var colors: [UIColor] = []
-            var locations: [CGFloat] = []
-            colors.reserveCapacity(vertices.count)
-            locations.reserveCapacity(vertices.count)
-            var last: CGFloat = -1
-            for (index, vertex) in vertices.enumerated() {
-                var location = CGFloat(min(1, max(0, vertex.location)))
-                if index == 0 { location = 0 }
-                if index == vertices.count - 1 { location = 1 }
-                if location <= last {
-                    location = min(1, last + 0.00001)
-                }
-                last = location
-                locations.append(location)
-                colors.append(UIColor(red: CGFloat(vertex.rgb.r),
-                                      green: CGFloat(vertex.rgb.g),
-                                      blue: CGFloat(vertex.rgb.b),
-                                      alpha: 1))
+        static func makeCasingRenderer(_ poly: MKPolyline,
+                                       width: CGFloat,
+                                       color: UIColor,
+                                       cap: CGLineCap) -> MKPolylineRenderer {
+            let renderer = MKPolylineRenderer(polyline: poly)
+            renderer.strokeColor = color
+            renderer.fillColor = .clear
+            renderer.lineWidth = width
+            renderer.lineCap = cap
+            renderer.lineJoin = .round
+            return renderer
+        }
+
+        static func makeHeatRenderer(_ poly: MKPolyline,
+                                     colors: [UIColor],
+                                     fallbackLocations: [CGFloat],
+                                     width: CGFloat,
+                                     cap: CGLineCap) -> MKGradientPolylineRenderer {
+            let renderer = MKGradientPolylineRenderer(polyline: poly)
+            var locations = unitLocations(for: poly, renderer: renderer, fallback: fallbackLocations)
+            // A count mismatch would skip setColors and leave MapKit's default
+            // system-blue stroke — the flat periwinkle band on Anthony's phone.
+            if colors.count >= 2, locations.count != colors.count {
+                let last = CGFloat(colors.count - 1)
+                locations = colors.indices.map { last > 0 ? CGFloat($0) / last : 0 }
             }
-            if locations.count >= 2 {
-                locations[0] = 0
-                if locations[locations.count - 1] < 1 {
-                    locations[locations.count - 1] = 1
-                }
-                for i in 1..<locations.count where locations[i] <= locations[i - 1] {
-                    locations[i] = min(1, locations[i - 1] + 0.00001)
-                }
-                locations[locations.count - 1] = 1
+            if colors.count >= 2, colors.count == locations.count {
+                renderer.setColors(colors, locations: locations)
             }
-            return (colors, locations)
+            renderer.lineWidth = width
+            renderer.lineCap = cap
+            renderer.lineJoin = .round
+            return renderer
+        }
+
+        /// Prefer the renderer's own unit distances so stops line up with the polyline;
+        /// fall back to our cumulative-distance locations if the API returns junk.
+        static func unitLocations(for polyline: MKPolyline,
+                                  renderer: MKGradientPolylineRenderer,
+                                  fallback: [CGFloat]) -> [CGFloat] {
+            let count = polyline.pointCount
+            var measured: [CGFloat] = []
+            measured.reserveCapacity(count)
+            if count >= 2 {
+                for index in 0..<count {
+                    measured.append(renderer.location(atPointIndex: index))
+                }
+            }
+            let chosen: [CGFloat]
+            if measured.count == count,
+               count >= 2,
+               (measured.first ?? 1) < 0.1,
+               (measured.last ?? 0) > 0.5 {
+                chosen = measured
+            } else if fallback.count == count {
+                chosen = fallback
+            } else {
+                chosen = fallback
+            }
+            return SpeedHeatmap.sanitizeLocations(chosen.map { Double($0) }).map { CGFloat($0) }
         }
 
         static func signature(_ runs: [HeatmapRun]) -> String {

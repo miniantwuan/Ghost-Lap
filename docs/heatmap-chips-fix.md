@@ -2,6 +2,8 @@
 
 Written 12 Nov 2026 (America/New_York) by the iOS developer. Follow-up to Anthony’s TestFlight drive of 12 Nov, 6:45–7:29 AM ET (52.0 mi, screenshot `/workspace/feedback/r6-gradient-stretches.jpg`). The heat map held long flat orange stretches then jumped to cyan and purple, the line was thick and blocky, the map clipped the 52 mi path, stretch chips did nothing useful when tapped (and sometimes made the map blink), and there was blank space under **Don't count this run**. One local commit, pushed to `main` without `[skip ci]`. No Codemagic workflow was started. No schema change.
 
+Look follow-up (same day, after `e9fe8f4` was on Anthony’s phone): chip zoom worked, but the selected stretch was a flat periwinkle band with blobby ends, and the whole-drive line was about 90% blue with blotchy cyan/green dashes. Palette, casing, muted map, highlight, and location normalization are in `docs/heatmap-look-2.md`.
+
 ## 1. Smooth heat map
 
 The 5th–95th percentile scale and real-mph legend stay. What looked clunky:
