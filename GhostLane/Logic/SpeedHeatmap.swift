@@ -88,11 +88,11 @@ struct SlowestStretch: Equatable {
     var speedMph: Double
 }
 
-/// One contiguous stretch that shares a relative speed bucket (one `MapPolyline`).
+/// One contiguous stretch of nearly the same continuous color (one `MapPolyline`).
 struct HeatmapStroke: Equatable, Identifiable {
     let id: Int
     let points: [GeoPoint]
-    /// Index into this drive's relative scale (`0 ..< scale.bucketCount`).
+    /// Kept for tests and callers; no longer a 9-step quantization of the route color.
     let bucket: Int
     let rgb: RGBColor
 }
@@ -111,10 +111,16 @@ struct DriveHeatmap: Equatable {
         slowest: nil)
 }
 
-/// Relative speed heatmap: percentile scale, light smoothing, multi-hue ramp, mph legend.
+/// Relative speed heatmap: percentile scale, median then a distance-weighted rolling average,
+/// continuous multi-hue ramp, mph legend.
 enum SpeedHeatmap {
     static let defaultBucketCount = 9
     static let defaultSmoothWindow = 3
+    /// Rolling-average window on top of the median, about a quarter mile.
+    static let rollingWindowMiles = 0.25
+    static var rollingWindowMeters: Double { rollingWindowMiles * RouteDistance.metersPerMile }
+    /// Adjacent segments merge only when their continuous colors are this close (not 9-step buckets).
+    static let mergeColorEpsilon = 0.012
 
     /// Turbo-like red → orange → yellow → green → cyan → blue → violet.
     static let ramp: [RGBColor] = [
@@ -226,13 +232,64 @@ enum SpeedHeatmap {
                 raw.append(nil)
             }
         }
-        let smoothed = medianSmoothOptional(raw, window: window)
+        let median = medianSmoothOptional(raw, window: window)
+        var lengths: [Double] = []
+        lengths.reserveCapacity(raw.count)
+        for i in 1..<points.count {
+            lengths.append(points[i - 1].geo.distance(to: points[i].geo))
+        }
+        let smoothed = distanceWeightedAverage(values: median, lengths: lengths)
         let scale = scale(mphValues: smoothed.compactMap { $0 }, bucketCount: bucketCount)
         return DriveHeatmap(
             strokes: strokes(points: points, smoothedMph: smoothed, scale: scale),
             scale: scale,
             legend: legend(for: scale),
             slowest: slowestStretch(points: points, smoothedMph: smoothed, window: max(window, 3)))
+    }
+
+    /// Distance-weighted linear rolling average. `windowMeters` is the full window (about 0.25 mi);
+    /// a sample at the edge of the half-window has weight 0, the sample itself has weight 1.
+    /// `nil` samples stay `nil` and are ignored by neighbors.
+    static func distanceWeightedAverage(values: [Double?],
+                                        lengths: [Double],
+                                        windowMeters: Double = rollingWindowMeters) -> [Double?] {
+        guard values.count == lengths.count, !values.isEmpty else { return values }
+        var mid = [Double](repeating: 0, count: values.count)
+        var cursor = 0.0
+        for i in 0..<lengths.count {
+            let len = max(0, lengths[i])
+            mid[i] = cursor + len / 2
+            cursor += len
+        }
+        let half = max(windowMeters, 1) / 2
+        return values.enumerated().map { i, value in
+            guard value != nil else { return nil }
+            var sum = 0.0
+            var weight = 0.0
+            var j = i
+            while j >= 0 {
+                let d = mid[i] - mid[j]
+                if d > half { break }
+                if let v = values[j] {
+                    let w = 1.0 - d / half
+                    sum += v * w
+                    weight += w
+                }
+                j -= 1
+            }
+            j = i + 1
+            while j < values.count {
+                let d = mid[j] - mid[i]
+                if d > half { break }
+                if let v = values[j] {
+                    let w = 1.0 - d / half
+                    sum += v * w
+                    weight += w
+                }
+                j += 1
+            }
+            return weight > 0 ? sum / weight : value
+        }
     }
 
     static func strokes(points: [BreadcrumbPoint],
@@ -242,39 +299,48 @@ enum SpeedHeatmap {
         var result: [HeatmapStroke] = []
         var current: [GeoPoint] = []
         var currentBucket: Int?
+        var currentRGB: RGBColor?
         var nextID = 0
 
-        func flush() {
-            guard let bucket = currentBucket, current.count >= 2 else {
+        func flush(bucket: Int?, rgb: RGBColor?) {
+            guard current.count >= 2, let rgb else {
                 current = []
                 currentBucket = nil
+                currentRGB = nil
                 return
             }
             result.append(HeatmapStroke(id: nextID,
                                         points: current,
-                                        bucket: bucket,
-                                        rgb: scale.color(forBucket: bucket)))
+                                        bucket: bucket ?? 0,
+                                        rgb: rgb))
             nextID += 1
             current = []
             currentBucket = nil
+            currentRGB = nil
         }
 
         for i in 1..<points.count {
             guard let mph = smoothedMph[i - 1] else {
-                flush()
+                flush(bucket: currentBucket, rgb: currentRGB)
                 continue
             }
+            let rgb = scale.color(forMph: mph)
             let bucket = scale.bucketIndex(mph)
-            if bucket == currentBucket {
+            if let currentRGB, colorsNearlyEqual(currentRGB, rgb) {
                 current.append(points[i].geo)
             } else {
-                flush()
+                flush(bucket: currentBucket, rgb: currentRGB)
                 current = [points[i - 1].geo, points[i].geo]
                 currentBucket = bucket
+                currentRGB = rgb
             }
         }
-        flush()
+        flush(bucket: currentBucket, rgb: currentRGB)
         return result
+    }
+
+    static func colorsNearlyEqual(_ a: RGBColor, _ b: RGBColor, epsilon: Double = mergeColorEpsilon) -> Bool {
+        abs(a.r - b.r) < epsilon && abs(a.g - b.g) < epsilon && abs(a.b - b.b) < epsilon
     }
 
     /// Lowest-mean run of `window` consecutive valid segments (a sustained stretch, not one sample).

@@ -22,6 +22,9 @@ extension GhostLaneSchemaV1 {
         var ghostEligible: Bool = true
         /// True when the driver stopped away from the destination and chose "Save anyway". (Default value, so older stores migrate.)
         var savedAnyway: Bool = false
+        /// User override of automatic eligibility. `nil` = automatic (default, so older stores migrate),
+        /// `true` = Count this run, `false` = Don't count this run.
+        var countOverride: Bool? = nil
 
         init(departure: Date,
              arrival: Date,
@@ -30,7 +33,8 @@ extension GhostLaneSchemaV1 {
              wasAutoStarted: Bool,
              route: SavedRoute?,
              ghostEligible: Bool = true,
-             savedAnyway: Bool = false) {
+             savedAnyway: Bool = false,
+             countOverride: Bool? = nil) {
             self.id = UUID()
             self.departure = departure
             self.arrival = arrival
@@ -42,10 +46,11 @@ extension GhostLaneSchemaV1 {
             self.route = route
             self.ghostEligible = ghostEligible
             self.savedAnyway = savedAnyway
+            self.countOverride = countOverride
         }
 
         var notCountedReason: NotCountedReason? {
-            NotCountedReason.of(ghostEligible: ghostEligible, savedAnyway: savedAnyway)
+            NotCountedReason.of(ghostEligible: ghostEligible, savedAnyway: savedAnyway, override: countOverride)
         }
 
         var record: DriveRecord {

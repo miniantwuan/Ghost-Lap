@@ -185,6 +185,11 @@ final class DriveSafetyTests: XCTestCase {
         XCTAssertNil(NotCountedReason.summary(stoppedEarly: 0, paused: 0))
         XCTAssertEqual(NotCountedReason.summary(stoppedEarly: 1, paused: 2), "(1 stopped early, 2 paused not counted)")
         XCTAssertEqual(NotCountedReason.summary(stoppedEarly: 0, paused: 1), "(1 paused not counted)")
+        XCTAssertNil(NotCountedReason.of(ghostEligible: true, savedAnyway: true, override: true),
+                     "counting a saved-anyway run hides the reason")
+        XCTAssertEqual(NotCountedReason.of(ghostEligible: false, savedAnyway: false, override: false), .declined)
+        XCTAssertEqual(NotCountedReason.declined.label, "Not counted")
+        XCTAssertTrue(NotCountedReason.declined.detail.contains("You chose not to count"))
     }
 
     func testEditorClosedMessage() {

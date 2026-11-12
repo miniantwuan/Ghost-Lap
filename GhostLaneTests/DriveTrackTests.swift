@@ -63,8 +63,8 @@ final class DriveTrackTests: XCTestCase {
         XCTAssertEqual(merged.first?.points.count, 3)
 
         let split = DriveTrack.heatmapStrokes(points: [a, b, c, d])
-        XCTAssertEqual(split.count, 2)
-        XCTAssertNotEqual(split[0].bucket, split[1].bucket)
+        XCTAssertGreaterThanOrEqual(split.count, 2)
+        XCTAssertNotEqual(split.first?.rgb, split.last?.rgb)
         XCTAssertEqual(split[0].points.last, split[1].points.first)
     }
 

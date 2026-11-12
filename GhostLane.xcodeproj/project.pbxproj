@@ -42,6 +42,7 @@
 		879D95F83FD680FD4991F99F /* TestFlightFixes1Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BCE33829FECA49053D0E043 /* TestFlightFixes1Tests.swift */;};
 		88579CC78CDEC09A79AFABE4 /* TimeUtils.swift in Sources */ = {isa = PBXBuildFile; fileRef = 625C6FF30CED03B9B066BE17 /* TimeUtils.swift */;};
 		8BFF339EA4DE0F140917324B /* PredictionEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 443E705A0A4D2C346747785F /* PredictionEngineTests.swift */;};
+		90264FE723860F15BFFAC7C8 /* GhostEligibility.swift in Sources */ = {isa = PBXBuildFile; fileRef = 578A01F5DDECAAFAA188DCC5 /* GhostEligibility.swift */;};
 		936F35C18EF8E3B42568BBB7 /* LiveGhostGap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 039F8C7CF4F4A4D93725A6FA /* LiveGhostGap.swift */;};
 		991A3AD2849E3E4C6B680E48 /* UIAuditFixesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0E8F0A3B1E5AC529F2A69B6 /* UIAuditFixesTests.swift */;};
 		998EE01AF4D55CBD92862436 /* TestFlightFixes2Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 968E015B7BC53080C064AFE6 /* TestFlightFixes2Tests.swift */;};
@@ -64,6 +65,7 @@
 		DDD2D0767D6E047EC52EE22C /* ReportPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF953214053A1D60F0289FD6 /* ReportPolicy.swift */;};
 		E4501321EDCDB2705DAF2263 /* LiveGhostGapTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF2DC1FC0ADADFB373935C86 /* LiveGhostGapTests.swift */;};
 		E4BB5FD17E824D1127E79B5A /* DriveSafety.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6A5B640C42EC25FF58B7D6A /* DriveSafety.swift */;};
+		EA9E12A1EC1BE409DB66FE7B /* GhostEligibilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC255C6F0187971CC40E06DF /* GhostEligibilityTests.swift */;};
 		EC3F10A3258E7BD8A86D95A9 /* SpeedHeatmapTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A39DCF5F4DF4B3D2EFCC6367 /* SpeedHeatmapTests.swift */;};
 		FB1B0A33FCC4936D4F5E5DAF /* SightingAnalyzerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25D5A72142CFAA6075A568D3 /* SightingAnalyzerTests.swift */;};
 		FC5AF5EE05889F89312CABD0 /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64F544A6CBBD455A1DCBA1D1 /* HistoryView.swift */;};
@@ -107,6 +109,7 @@
 		4D86AE8B658E096083F5BB0C /* AppStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStore.swift; sourceTree = "<group>";};
 		544C035E94EA7524599E04C3 /* RouteStats.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteStats.swift; sourceTree = "<group>";};
 		55D1FEE10278C8E751F17D38 /* RoutesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoutesView.swift; sourceTree = "<group>";};
+		578A01F5DDECAAFAA188DCC5 /* GhostEligibility.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhostEligibility.swift; sourceTree = "<group>";};
 		58A417E55F90ED6278C3E123 /* SavedRoute.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedRoute.swift; sourceTree = "<group>";};
 		5936CCEDF0D3ED7D09951D18 /* GeoMath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeoMath.swift; sourceTree = "<group>";};
 		5C20B5DE7DF0C35D7B9D4DB2 /* ReCheckFixesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReCheckFixesTests.swift; sourceTree = "<group>";};
@@ -143,6 +146,7 @@
 		F540CD26FC60E3A10924446C /* GhostComparisonTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhostComparisonTests.swift; sourceTree = "<group>";};
 		F579179B8D8F5A3B63467286 /* GroupETests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroupETests.swift; sourceTree = "<group>";};
 		FBE48CAE6B0258990FC158AB /* GhostLaneApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhostLaneApp.swift; sourceTree = "<group>";};
+		FC255C6F0187971CC40E06DF /* GhostEligibilityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhostEligibilityTests.swift; sourceTree = "<group>";};
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -191,6 +195,7 @@
 				056A18F661FCAA70CB9BC902 /* DriveTrackTests.swift */,
 				1AB1134FDB291D0A3D78EA10 /* GhostComparerTests.swift */,
 				F540CD26FC60E3A10924446C /* GhostComparisonTests.swift */,
+				FC255C6F0187971CC40E06DF /* GhostEligibilityTests.swift */,
 				44645832EEB93079D137B546 /* GroupDCopyTests.swift */,
 				F579179B8D8F5A3B63467286 /* GroupETests.swift */,
 				EF2DC1FC0ADADFB373935C86 /* LiveGhostGapTests.swift */,
@@ -248,6 +253,7 @@
 				5936CCEDF0D3ED7D09951D18 /* GeoMath.swift */,
 				113E6FAB5FF01407E99F87B5 /* GhostComparer.swift */,
 				197EA494A9B6D1CFC895BEFD /* GhostComparison.swift */,
+				578A01F5DDECAAFAA188DCC5 /* GhostEligibility.swift */,
 				38AFC059F0E1D299967073AA /* LaunchStorePolicy.swift */,
 				039F8C7CF4F4A4D93725A6FA /* LiveGhostGap.swift */,
 				40B2C3035D1F9861B92C6ECC /* LocationAccessPolicy.swift */,
@@ -409,6 +415,7 @@
 				ADEEB2574E29A51F032098C2 /* GeoMath.swift in Sources */,
 				7991FCD02DF692F1BEA3EB4C /* GhostComparer.swift in Sources */,
 				4D49E27DBEF88069C0A40FD5 /* GhostComparison.swift in Sources */,
+				90264FE723860F15BFFAC7C8 /* GhostEligibility.swift in Sources */,
 				53A8EE6F86230E9690DD620F /* LaunchStorePolicy.swift in Sources */,
 				936F35C18EF8E3B42568BBB7 /* LiveGhostGap.swift in Sources */,
 				56D5BF99BC8A2D5B63741996 /* LocationAccessPolicy.swift in Sources */,
@@ -451,6 +458,7 @@
 				CED14129AFE9E6EB856F1821 /* DriveTrackTests.swift in Sources */,
 				38498FA4ECF688B6FDCEB96F /* GhostComparerTests.swift in Sources */,
 				5FA4135BF480ABA252A24DA9 /* GhostComparisonTests.swift in Sources */,
+				EA9E12A1EC1BE409DB66FE7B /* GhostEligibilityTests.swift in Sources */,
 				06B25019D9ECC8F89E55971D /* GroupDCopyTests.swift in Sources */,
 				9B42EB48CAED6690620F573F /* GroupETests.swift in Sources */,
 				E4501321EDCDB2705DAF2263 /* LiveGhostGapTests.swift in Sources */,

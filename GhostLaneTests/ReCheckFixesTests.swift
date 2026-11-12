@@ -229,6 +229,7 @@ final class ReCheckFixesTests: XCTestCase {
         let state = try JSONDecoder().decode(ActiveDriveState.self, from: Data(json.utf8))
         XCTAssertEqual(state.pauses, [])
         XCTAssertNil(state.lastFixAt)
+        XCTAssertNil(state.backgroundedAt)
         XCTAssertEqual(state.points.count, 1)
         XCTAssertEqual(state.distanceMeters, 12.5)
         // And a full round trip keeps everything.

@@ -227,41 +227,56 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         }
     }
 
-    /// The scene is on screen (active or inactive) or in the background.
-    /// With no background location mode, iOS suspends the app in the background, so tracking stops.
-    /// What happens to a drive in progress when the app comes back (`DrivePolicy.pauseVerdict`):
-    /// away under 15 s: ignored; up to 5 min: the drive is paused (gap marked, no distance credited across it) and
-    /// resumes, but it can never become the ghost; over 5 min: the drive ends and nothing is saved.
-    func setForeground(_ foreground: Bool) {
+    /// Scene presence changed. Only true `.background` is "away". `.inactive` (Control Center,
+    /// Notification Center, banners, auto-lock dim, Siri, an incoming-call UI) stays on screen:
+    /// GPS keeps running and the run stays eligible. What happens when the app comes back from a
+    /// real background (`GhostEligibility.sceneVerdict`): under 15 s ignored; up to 5 min paused
+    /// (gap marked, no distance credited across it, never the ghost); over 5 min, the drive ends
+    /// and nothing is saved.
+    func setPresence(_ presence: AppPresence, now: Date = Date()) {
+        let foreground = presence != .background
         isForeground = foreground
         if foreground {
             authorization = manager.authorizationStatus
             // First: a drive that already arrived while the phone was locked is finished, not paused or cancelled.
             runPendingFinish()
             if active != nil, pendingFinish == nil, let away = backgroundedAt {
-                applyReturn(from: away)
+                applyReturn(from: away, now: now)
             }
             backgroundedAt = nil
-            lastMovementAt = Date()   // opening the app restarts the screen-awake timeout
+            if var state = active {
+                state.backgroundedAt = nil
+                active = state
+            }
+            lastMovementAt = now   // opening the app restarts the screen-awake timeout
             if isAuthorized { startTracking() }
             refreshPatterns()
             syncGeofencesIfStale()
             runGuard()
         } else {
             if active != nil {
-                backgroundedAt = backgroundedAt ?? Date()
+                backgroundedAt = backgroundedAt ?? now
+                if var state = active {
+                    state.backgroundedAt = backgroundedAt
+                    active = state
+                }
                 persistActiveDrive()
             }
-            manager.stopUpdatingLocation()
+            // During a drive, leave location updates running. A false or brief `.background` hop
+            // must not punch a hole in the track; iOS will suspend us if we are really off-screen.
+            // With no active drive, stop to save battery.
+            if active == nil {
+                manager.stopUpdatingLocation()
+            }
         }
         updateIdleTimer()
     }
 
-    /// The app is back after being away since `away` (returned to the screen, or relaunched).
+    /// The app is back after a true background stretch that began at `away` (returned to the screen, or relaunched).
     private func applyReturn(from away: Date, now: Date = Date()) {
         guard var state = active, pendingFinish == nil else { return }
         let gap = now.timeIntervalSince(away)
-        switch policy.pauseVerdict(away: gap) {
+        switch GhostEligibility.sceneVerdict(presence: .background, duration: gap) {
         case .ignore:
             break
         case .end:
@@ -269,6 +284,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         case .pause:
             let start = max(0, away.timeIntervalSince(state.startedAt))
             state.pauses.append(DrivePause(start: start, end: start + gap))
+            state.backgroundedAt = nil
             active = state
             statusMessage = "Ghost Lap was away for \(TimeUtils.durationString(gap)). Timing carried on, but this run can no longer become your ghost."
             persistActiveDrive()
@@ -465,11 +481,14 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
 
         // No distance is credited across a pause, and a paused run can never become the ghost. Pauses that began after the
         // arrival (the app was away while the finish waited for the unlock) are not part of the drive (R4-M1).
+        // Eligibility is `GhostEligibility`: only true background time or a path-breaking GPS hole excludes the run.
         let pauses = DrivePolicy.pausesBefore(arrivalOffset: duration, state.pauses)
         let distance = Breadcrumbs.length(of: points, excluding: pauses)
+        let eligible = GhostEligibility.isEligible(scenePauses: pauses, points: points,
+                                                   arrivalOffset: duration, savedAnyway: savedAnyway)
         let drive = Drive(departure: state.startedAt, arrival: arrival, breadcrumbs: points,
                           distanceMeters: distance, wasAutoStarted: state.autoStarted, route: route,
-                          ghostEligible: !savedAnyway && policy.isGhostEligible(pauses: pauses),
+                          ghostEligible: eligible,
                           savedAnyway: savedAnyway)
         container.mainContext.insert(drive)
         try? container.mainContext.save()
@@ -660,6 +679,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     private func persistActiveDrive() {
         guard var state = active else { return }
         state.lastFixAt = lastFixDate
+        state.backgroundedAt = backgroundedAt
         // Only a write that really happened resets the counter: a skipped one (locked phone) is retried on the next fix
         // and on the unlock (R4-L3).
         guard protectedDataAvailable, let storage,
@@ -699,11 +719,16 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             statusMessage = DriveCancelReason.trackingGap.message
             return
         }
-        // (A shorter absence is handled by `applyReturn` below.)
+        // A shorter true-background absence is handled by `applyReturn` below, only if the snapshot
+        // stored `backgroundedAt` (not the last GPS timestamp).
         active = state
         if let route = fetchRoute(id: state.routeID) { prepareGhost(for: route) }
-        // The app was closed since the last fix: treat it like coming back from being away (pause, or end if too long).
-        applyReturn(from: state.lastFixAt ?? state.startedAt)
+        // Only a persisted true-background timestamp is "away". A stale GPS last-fix time is not
+        // (that was marking foreground runs as paused on relaunch).
+        if let away = GhostEligibility.restoreAwayStart(backgroundedAt: state.backgroundedAt,
+                                                        lastFixAt: state.lastFixAt) {
+            applyReturn(from: away)
+        }
         updateIdleTimer()
     }
 

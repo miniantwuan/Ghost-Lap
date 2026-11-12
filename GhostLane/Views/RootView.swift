@@ -19,14 +19,24 @@ struct RootView: View {
                 .tabItem { Label("Routes", systemImage: "map.fill") }
         }
         .onAppear {
-            coordinator.setForeground(scenePhase != .background)
+            coordinator.setPresence(Self.presence(scenePhase))
             // First launch: show the system When In Use prompt. requestPermissions() is a no-op after that.
             if LocationAccessPolicy.shouldRequestOnLaunch(coordinator.authState) {
                 coordinator.requestPermissions()
             }
         }
         .onChange(of: scenePhase) { _, newPhase in
-            coordinator.setForeground(newPhase != .background)
+            coordinator.setPresence(Self.presence(newPhase))
+        }
+    }
+
+    /// `.inactive` is still on screen and must not be reported as away.
+    private static func presence(_ phase: ScenePhase) -> AppPresence {
+        switch phase {
+        case .active: return .active
+        case .inactive: return .inactive
+        case .background: return .background
+        @unknown default: return .active
         }
     }
 }

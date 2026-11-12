@@ -12,6 +12,9 @@ struct DriveDetailView: View {
     @State private var camera: MapCameraPosition = .automatic
     @State private var comparison = GhostComparison.empty
     @State private var selectedStretch = 0
+    @State private var confirmCount = false
+    @State private var confirmDontCount = false
+    @Environment(\.modelContext) private var modelContext
 
     private var isBest: Bool {
         drive.route?.stats?.bestID == drive.id
@@ -103,42 +106,36 @@ struct DriveDetailView: View {
                     .foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+
+            overrideButton
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .ghostChrome(title: TimeUtils.driveSummaryTitle(departure: drive.departure, arrival: drive.arrival))
-        .task {
-            points = drive.breadcrumbs
-            heatmap = DriveTrack.heatmap(points: points)
-            trackStats = DriveTrack.stats(points: points,
-                                          duration: drive.duration,
-                                          distanceMeters: drive.distanceMeters)
-            let ghostPoints = drive.route?.drives
-                .filter { $0.ghostEligible && $0.id != drive.id }
-                .min(by: { $0.duration < $1.duration })?
-                .breadcrumbs ?? []
-            comparison = GhostComparison.compare(drive: points, ghost: ghostPoints)
-            selectedStretch = comparison.worstLosingIndex ?? 0
-            if let rect = MapRegions.paddedMapRect(points.map(\.geo)) {
-                camera = .rect(rect)
-            } else if let region = MapRegions.fitting(points.map(\.geo), paddingFactor: 1.6) {
-                camera = .region(region)
-            }
+        .confirmationDialog("Count this run?", isPresented: $confirmCount, titleVisibility: .visible) {
+            Button("Count this run") { applyOverride(count: true) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This run will count toward your ghost, average and predictions. If it's your best, it becomes the ghost.")
         }
+        .confirmationDialog("Don't count this run?", isPresented: $confirmDontCount, titleVisibility: .visible) {
+            Button("Don't count this run") { applyOverride(count: false) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This run will not count toward your ghost, average or predictions.")
+        }
+        .task { loadTrack(resetCamera: true) }
     }
 
     private var speedLegend: some View {
         let legend = heatmap.legend
         return VStack(spacing: 4) {
-            HStack(spacing: 0) {
-                ForEach(0..<16, id: \.self) { i in
-                    Rectangle().fill(speedColor(SpeedHeatmap.rampColor(normalized: Double(i) / 15.0)))
-                }
-            }
-            .frame(height: 6)
-            .clipShape(Capsule())
+            LinearGradient(colors: SpeedHeatmap.ramp.map { speedColor($0) },
+                           startPoint: .leading, endPoint: .trailing)
+                .frame(height: 6)
+                .clipShape(Capsule())
             HStack {
                 Text(legend.lowLabel)
                 Spacer()
@@ -274,6 +271,53 @@ struct DriveDetailView: View {
             }
         case .notCounted: return Theme.warning
         case .none: return Theme.textPrimary
+        }
+    }
+
+    private var overrideButton: some View {
+        Button {
+            if drive.ghostEligible { confirmDontCount = true }
+            else { confirmCount = true }
+        } label: {
+            Text(drive.ghostEligible ? "Don't count this run" : "Count this run")
+                .font(.footnote.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(drive.ghostEligible ? Theme.textSecondary : Theme.good)
+        .accessibilityHint(drive.ghostEligible
+                           ? "Stops this run from counting toward your ghost"
+                           : "Counts this run toward your ghost. If it's your best, it becomes the ghost.")
+    }
+
+    private func applyOverride(count: Bool) {
+        drive.countOverride = count
+        drive.ghostEligible = count
+        try? modelContext.save()
+        loadTrack(resetCamera: false)
+    }
+
+    private func loadTrack(resetCamera: Bool) {
+        points = drive.breadcrumbs
+        heatmap = DriveTrack.heatmap(points: points)
+        trackStats = DriveTrack.stats(points: points,
+                                      duration: drive.duration,
+                                      distanceMeters: drive.distanceMeters)
+        let ghostPoints = drive.route?.drives
+            .filter { $0.ghostEligible && $0.id != drive.id }
+            .min(by: { $0.duration < $1.duration })?
+            .breadcrumbs ?? []
+        comparison = GhostComparison.compare(drive: points, ghost: ghostPoints)
+        selectedStretch = comparison.worstLosingIndex ?? selectedStretch
+        if comparison.stretches.contains(where: { $0.index == selectedStretch }) == false {
+            selectedStretch = comparison.worstLosingIndex ?? 0
+        }
+        guard resetCamera else { return }
+        if let rect = MapRegions.paddedMapRect(points.map(\.geo)) {
+            camera = .rect(rect)
+        } else if let region = MapRegions.fitting(points.map(\.geo), paddingFactor: 1.6) {
+            camera = .region(region)
         }
     }
 

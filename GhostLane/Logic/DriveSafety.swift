@@ -69,19 +69,24 @@ enum StatusNoticePolicy {
 enum NotCountedReason: Equatable {
     /// Saved with "Save anyway" after stopping away from the destination.
     case stoppedEarly
-    /// The app was away during the run.
+    /// The app was away during the run, or the GPS path has a long hole.
     case paused
+    /// The driver chose "Don't count this run".
+    case declined
 
-    /// nil when the run counts.
-    static func of(ghostEligible: Bool, savedAnyway: Bool) -> NotCountedReason? {
+    /// nil when the run counts. A counted override hides any automatic reason.
+    static func of(ghostEligible: Bool, savedAnyway: Bool, override: Bool? = nil) -> NotCountedReason? {
+        if ghostEligible { return nil }
+        if override == false { return .declined }
         if savedAnyway { return .stoppedEarly }
-        return ghostEligible ? nil : .paused
+        return .paused
     }
 
     var label: String {
         switch self {
         case .stoppedEarly: return "Not counted (stopped early)"
         case .paused: return "Not counted (paused)"
+        case .declined: return "Not counted"
         }
     }
 
@@ -90,6 +95,7 @@ enum NotCountedReason: Equatable {
         switch self {
         case .stoppedEarly: return "You stopped before the destination, so this run can't be your ghost and is not in your averages."
         case .paused: return "Ghost Lap was away during this run, so it can't be your ghost."
+        case .declined: return "You chose not to count this run toward your ghost."
         }
     }
 

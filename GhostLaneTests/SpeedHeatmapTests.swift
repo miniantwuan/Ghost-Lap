@@ -80,9 +80,10 @@ final class SpeedHeatmapTests: XCTestCase {
     }
 
     func testHeatmapOfHighwayPointsMatchesScaleAndFindsSlowestStretch() {
-        var mph: [Double] = Array(repeating: 80, count: 6)
-        mph += Array(repeating: 40, count: 4)
-        mph += Array(repeating: 80, count: 6)
+        // A slow stretch longer than the 0.25 mi rolling window, so the middle stays near 40 mph.
+        var mph: [Double] = Array(repeating: 80, count: 8)
+        mph += Array(repeating: 40, count: 10)
+        mph += Array(repeating: 80, count: 8)
         let points = breadcrumbs(speedsMph: mph)
         let result = SpeedHeatmap.build(points: points)
         XCTAssertFalse(result.strokes.isEmpty)
@@ -92,16 +93,81 @@ final class SpeedHeatmapTests: XCTestCase {
         XCTAssertEqual(result.legend.highLabel, "\(Int(result.scale.upperMph.rounded())) mph")
         XCTAssertNotNil(result.slowest)
         XCTAssertEqual(result.slowest!.speedMph, 40, accuracy: 3)
-        // The slow window sits in the middle of the path (lat starts at 40, step 0.001).
-        XCTAssertGreaterThan(result.slowest!.midpoint.latitude, 40.006)
-        XCTAssertLessThan(result.slowest!.midpoint.latitude, 40.012)
+        // The slow window sits in the middle of the path (8 fast + 10 slow + 8 fast, ~111 m steps).
+        XCTAssertGreaterThan(result.slowest!.midpoint.latitude, 40.008)
+        XCTAssertLessThan(result.slowest!.midpoint.latitude, 40.018)
+    }
+
+
+    func testDistanceWeightedAverageBlendsAStepOverAQuarterMile() throws {
+        // 20 segments of 80 m (1,600 m total): first half 50 mph, second half 80 mph.
+        let values: [Double?] = Array(repeating: 50, count: 10) + Array(repeating: 80, count: 10)
+        let lengths = Array(repeating: 80.0, count: 20)
+        let out = SpeedHeatmap.distanceWeightedAverage(values: values, lengths: lengths,
+                                                       windowMeters: 0.25 * RouteDistance.metersPerMile)
+        // Far from the step, plateaus stay put (half-window is ~201 m ≈ 2.5 segments).
+        XCTAssertEqual(out[1] ?? -1, 50, accuracy: 1)
+        XCTAssertEqual(out[18] ?? -1, 80, accuracy: 1)
+        // At the step, the value is blended, not a hard jump.
+        let left = try XCTUnwrap(out[9])
+        let right = try XCTUnwrap(out[10])
+        XCTAssertGreaterThan(left, 50)
+        XCTAssertLessThan(left, 80)
+        XCTAssertGreaterThan(right, 50)
+        XCTAssertLessThan(right, 80)
+        XCTAssertLessThan(left, right)
+    }
+
+    func testRollingAverageKeepsMedianKilledSpikeDown() {
+        let spiked = [70.0, 70, 70, 120, 70, 70, 70]
+        let median = SpeedHeatmap.medianSmooth(spiked, window: 3)
+        XCTAssertEqual(median[3], 70, accuracy: 0.01)
+        let lengths = Array(repeating: 40.0, count: 7)
+        let rolled = SpeedHeatmap.distanceWeightedAverage(values: median.map { Optional($0) },
+                                                          lengths: lengths)
+        XCTAssertEqual(rolled[3] ?? -1, 70, accuracy: 0.5)
+    }
+
+    func testContinuousColorsDoNotQuantizeToNineSteps() {
+        let scale = SpeedHeatmap.scale(mphValues: Array(stride(from: 65.0, through: 86.0, by: 0.5)))
+        XCTAssertFalse(scale.isDegenerate)
+        // Nearby highway speeds get different continuous colors, not the same 9-step bucket fill.
+        XCTAssertNotEqual(scale.color(forMph: 70), scale.color(forMph: 72))
+        XCTAssertNotEqual(scale.color(forMph: 70), scale.color(forBucket: scale.bucketIndex(70)),
+                          "bucket color is quantized; route color must follow the continuous ramp")
+
+        var mph: [Double] = []
+        for i in 0..<40 {
+            mph.append(65 + Double(i) * 21.0 / 39.0)
+        }
+        let result = SpeedHeatmap.build(points: breadcrumbs(speedsMph: mph, stepMeters: 80))
+        var unique = Set<String>()
+        for stroke in result.strokes {
+            let key = String(format: "%.3f-%.3f-%.3f", stroke.rgb.r, stroke.rgb.g, stroke.rgb.b)
+            unique.insert(key)
+        }
+        XCTAssertGreaterThan(unique.count, 9, "got \(unique.count) distinct colors")
+        XCTAssertGreaterThan(result.strokes.count, 9)
+    }
+
+    func testLegendRampHasSmoothEndpoints() {
+        XCTAssertEqual(SpeedHeatmap.ramp.first, SpeedHeatmap.rampColor(normalized: 0))
+        XCTAssertEqual(SpeedHeatmap.ramp.last, SpeedHeatmap.rampColor(normalized: 1))
+        let mid = SpeedHeatmap.rampColor(normalized: 0.5)
+        XCTAssertNotEqual(mid, SpeedHeatmap.ramp.first)
+        XCTAssertNotEqual(mid, SpeedHeatmap.ramp.last)
     }
 
     private func breadcrumbs(speedsMph: [Double]) -> [BreadcrumbPoint] {
+        breadcrumbs(speedsMph: speedsMph, stepMeters: 0.001 * 111_320)
+    }
+
+    private func breadcrumbs(speedsMph: [Double], stepMeters: Double) -> [BreadcrumbPoint] {
         var pts = [BreadcrumbPoint(lat: 40, lon: -74, t: 0, speed: nil)]
+        let stepDeg = stepMeters / 111_320.0
         for (i, mph) in speedsMph.enumerated() {
             pts.append(BreadcrumbPoint(
-                lat: 40 + Double(i + 1) * 0.001,
+                lat: 40 + Double(i + 1) * stepDeg,
                 lon: -74,
                 t: Double(i + 1) * 10,
                 speed: SpeedHeatmap.metersPerSecond(fromMph: mph)))
