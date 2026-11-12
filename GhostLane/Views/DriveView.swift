@@ -426,7 +426,7 @@ struct DriveView: View {
             Label(WarningCue.headline(distanceMeters: warning.distanceMeters), systemImage: "exclamationmark.triangle.fill")
                 .font(.headline)
                 .foregroundStyle(Theme.warning)
-            // Two short lines while driving. The "based only on your own reports" note lives on the Police tab.
+            // Two short lines while driving. The "based only on your own reports" note lives on the Reports tab.
             Text(analyzer.shortSummary(for: warning.pattern))
                 .font(.subheadline)
                 .foregroundStyle(Theme.textPrimary)

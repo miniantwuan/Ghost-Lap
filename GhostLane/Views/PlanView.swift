@@ -2,7 +2,7 @@ import SwiftUI
 import SwiftData
 import Charts
 
-/// "Leave" tab: how long it usually takes if you leave now, whether waiting helps,
+/// "Plan" tab (internal type still PlanView): how long it usually takes if you leave now, whether waiting helps,
 /// and a timeline of predicted arrival by departure minute.
 struct PlanView: View {
     @Query(sort: \SavedRoute.createdAt) private var routes: [SavedRoute]
@@ -34,7 +34,7 @@ struct PlanView: View {
                 }
                 .padding(16)
             }
-            .ghostChrome(title: "Leave")
+            .ghostChrome(title: "Plan")
             .sheet(isPresented: $showingNewRoute) {
                 RouteEditorView(route: nil)
             }

@@ -10,16 +10,16 @@ A short hands-on checklist for a new TestFlight build on Anthony’s iPhone. The
 
 ## Layout (every screen)
 
-- Each tab has a compact inline title immediately under the status bar: **Drive**, **Leave**, **History**, **Police**, **Routes**. There must be no blank band (~100 pt of empty nav / large-title space) above the first content.
-- Routes keeps its **+** on the same title row as “Routes”. The first route card sits a few points under that title row — there must not be a leftover ~50 pt empty band (rule 6.17(a)). History and Police lists use the same tight list spacing.
+- The tab bar is **History**, **Plan**, **Drive**, **Reports**, **Routes**, in that order. **Drive** is in the center, with a larger filled car icon, and is the tab the app opens on. Each tab has a compact inline title immediately under the status bar with those names. There must be no blank band (~100 pt of empty nav / large-title space) above the first content.
+- Routes keeps its **+** on the same title row as “Routes”. The first route card sits a few points under that title row — there must not be a leftover ~50 pt empty band (rule 6.17(a)). History and Reports lists use the same tight list spacing.
 - Sheets (new/edit route, start/destination point, after-drive summary) also use a compact inline title with no extra top spacer.
 - Cards are fully visible: titles and values are not clipped against the card border. On History, Ghost / Average / Worst show their full padding, and there is no empty gap between “N drive(s) counted” and the **By departure time** / **Over time** toggle.
 - No content is hidden behind the tab bar or the bottom safe area (home indicator).
-- A single-purpose screen fits on one 6.1" iPhone (about 844 pt tall) without scrolling, unless that screen holds a list (History’s All drives, Routes, Police reports, and the route editor / point-sheet forms).
+- A single-purpose screen fits on one 6.1" iPhone (about 844 pt tall) without scrolling, unless that screen holds a list (History’s All drives, Routes, Reports, and the route editor / point-sheet forms).
 
 ## Add a route
 
-- On Drive, Routes, Leave, or History, when there is no route yet, tap **Add your commute** (or + on Routes).
+- On Drive, Routes, Plan, or History, when there is no route yet, tap **Add your commute** (or + on Routes).
 - Type a name. The field is labeled **Route name** (placeholder “Home to work”).
 - Tap **Start**. Search an address, tap **Use my current location**, or touch and hold the map to drop a pin. If GPS is already available, the sheet opens with a pin on your current location so **Done** is enabled. **Done** stays off until a point is set. Drag the map to fine-tune; the pin’s position is what is saved.
 - Tap **Destination** and do the same.
@@ -32,11 +32,11 @@ A short hands-on checklist for a new TestFlight build on Anthony’s iPhone. The
 - Change the name, start, or destination the same way as above. Past drives stay on the route and keep their times.
 - **Checkpoints**: in the editor, tap **Add checkpoint**, then search, use your location, or touch and hold the map, same as Start and Destination. A checkpoint is a split on the drive summary (versus your ghost if you have one). Swipe to delete. Save stores them with the route.
 - Tap **Add return trip**. It is only queued: **Cancel** leaves no extra route. After **Save**, a reversed copy named “<name> (return)” appears in the list. The row’s long-press menu still adds a return trip immediately (there is no Cancel there).
-- If any named segments exist, a **Segments** section appears under the routes. Each row shows the best time, which drive or route it came from, and the date. Tap a row for the ranked list of every saved drive that passed that stretch (within about 40 m of the start pin, then the end pin, in order). Rename or delete is locked while a drive is being timed; viewing is not.
+- A **Segments** section sits under the routes, including when it is empty. It explains: “Time any stretch of road. Ghost Lap times every drive that passes through it, so you can see which way is fastest.” Each row shows the name, the best time, and how many drives were timed. Tap a row for the ranked list of every saved drive that passed that stretch, with dates and routes. Rename in the detail; delete asks for confirmation. Rename and delete are locked while a drive is being timed; viewing is not.
 
 ## Switch route
 
-- On Drive (and Leave / History) the routes are a horizontal row of chips. The selected chip is highlighted.
+- On Drive (and Plan / History) the routes are a horizontal row of chips. The selected chip is highlighted.
 - Tap a chip to switch. That choice should stick for the rest of this session, even if you move closer to another start.
 - After a fresh launch, with location on, the chip whose start is nearest you should be selected before you tap anything.
 - With no location fix yet, the last selection (or the first route) stays until a fix arrives.
@@ -56,8 +56,8 @@ A short hands-on checklist for a new TestFlight build on Anthony’s iPhone. The
 - The whole path fits on the map (it should not run off the top). **Time**, **Distance**, **Average**, **Top speed**, and the result vs the ghost (“New ghost”, “Vs ghost”, or “Not counted”) sit under the map.
 - Under that result, a compact row of 4–8 stretch chips shows time gained or lost versus the ghost (or the previous ghost, if this run just became the new one). Alignment is by distance along the route, not by clock time. Ahead is green; behind is amber — not police red. Differences under half a second show as 0:00. Tap a chip to update the line under the row (for example “Stretch 3 · +0:22 behind ghost”). The stretch that lost the most time is drawn thicker in amber on the map.
 - If this run is your first ghost, or there is no ghost (or not enough route) to compare, there is no empty chip row and no blank band: the standing line already says this is your ghost, or a short “No ghost to compare yet.” / “Not enough route to compare stretches.” line appears.
-- A compact **Segments** row sits under the stretch chips. Tap it for times, average mph, and checkpoint splits versus the ghost (ahead is green, behind is amber — never police red). The details open in a sheet so the summary itself still fits one screen and does not scroll.
-- Touch and hold the path on the summary map to drop a pin (it snaps to the drive's line). A second pin on the path makes a named segment (default “Segment 1”, editable in the sheet). VoiceOver has a “Drop a pin on the path” action at the map center. Pin placement is only on this summary map, not the live drive map.
+- A compact row under the stretch chips has **Make a segment** and **Segments**. Tap **Make a segment**: a one-line hint reads “Tap where the segment starts, then where it ends.” The first tap on the path sets a green Start pin (snapped to the drive's line); the second sets the End pin and highlights the stretch between them. Then a name field opens, prefilled (Segment 1, …), with **Save** or **Cancel**. Only one segment is in progress at a time. Taps are debounced so one tap is one pin — this is not a long-press. A tap off the line is ignored (“Pin needs to be on the drive's line.”); a second tap too close to the start stays in placing and asks you to tap farther along. **Cancel** leaves the mode without saving. VoiceOver has a “Drop a pin on the path” action at the map center, while placing. Pin placement is only on this summary map, not the live drive map.
+- Tap **Segments** for every saved segment (name, best time, how many drives were timed) and checkpoint splits versus the ghost (ahead is green, behind is amber — never police red). The sheet explains: “Time any stretch of road. Ghost Lap times every drive that passes through it, so you can see which way is fastest.” Tapping a row shows the ranked times with dates and routes. Rename in the detail; delete asks for confirmation. Every saved segment appears in this list immediately, including ones this drive did not get a time for. The details open in a sheet so the summary itself still fits one screen and does not scroll.
 - A “Count this run” action on a not-counted summary (with a short confirm) makes the run eligible — and the ghost, if it's the best. The reverse, “Don't count this run”, takes a bad run out. The screen still does not scroll.
 - The screen does not scroll. The inline title is the date and leave–arrive times (for example “Wed, Nov 11 · 6:50–7:35 AM”). There is no “Started manually” line and nothing sits under the home indicator.
 - The same summary is later available from History → **All drives** → tap a drive. It still does not scroll, and nothing sits under the tab bar. The map fills leftover height.
@@ -76,9 +76,9 @@ A short hands-on checklist for a new TestFlight build on Anthony’s iPhone. The
 - If the phone is locked in a way that blocks protected data, you should hear or see “Unlock your phone to log a report.” and nothing is written.
 - Siri: “Report police in Ghost Lap”. Same rules as the button (the app opens, then logs). The spoken result should confirm or explain a refusal, without a coordinate.
 
-## Police tab
+## Reports tab
 
-- The map is tall (about half the screen). You can pan and zoom. The arrow control recenters on you.
+- The tab label and the screen title are **Reports** (this used to be Police). The map is tall (about half the screen). You can pan and zoom. The arrow control recenters on you. VoiceOver on the map is “Reports map”.
 - Each of your reports is a shield pin. Tapping a row under **Recent reports** (or a recurring pattern) jumps the map to that spot. Swiping a report to delete asks for confirmation.
 
 ## Keyboard

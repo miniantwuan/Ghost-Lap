@@ -70,7 +70,7 @@ extension View {
     /// A large navigation title reserves about 100 pt under the status bar even when the
     /// title text does not draw (common here because the bar background is forced visible
     /// and the scroll content background is hidden). That empty band showed up on Drive
-    /// (`.large` while idle), Leave, and Routes (default large title).
+    /// (`.large` while idle), Plan, and Routes (default large title).
     func ghostChrome(title: String) -> some View {
         self
             .ghostScreen()

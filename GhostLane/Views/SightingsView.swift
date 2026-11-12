@@ -2,7 +2,7 @@ import SwiftUI
 import SwiftData
 import MapKit
 
-/// Police tab: the user's own reports on a map, plus recurring weekday/time patterns.
+/// Reports tab (internal type still SightingsView): the user's own reports on a map, plus recurring weekday/time patterns.
 struct SightingsView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(DriveCoordinator.self) private var coordinator
@@ -34,7 +34,7 @@ struct SightingsView: View {
                         MapCompass()
                     }
                     .frame(height: max(420, geo.size.height * 0.48))
-                    .accessibilityLabel("Police reports map")
+                    .accessibilityLabel("Reports map")
 
                     List {
                         Section {
@@ -133,7 +133,7 @@ struct SightingsView: View {
                     }
                 }
             }
-            .ghostChrome(title: "Police")
+            .ghostChrome(title: "Reports")
         }
     }
 

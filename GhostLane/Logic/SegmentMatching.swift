@@ -198,6 +198,25 @@ enum SegmentMatching {
         CheckpointList.nextName(existing: existing, prefix: "Segment")
     }
 
+    /// Like `match`, but if the usual visit walk misses, snap both pins onto this track
+    /// (within `tolerance`) and time the stretch between those snaps. A segment built by
+    /// tapping this drive's line always gets a time on this drive.
+    static func matchOnTrack(points: [BreadcrumbPoint],
+                             start: GeoPoint,
+                             end: GeoPoint,
+                             tolerance: Double = defaultTolerance) -> SegmentPass? {
+        if let pass = match(points: points, start: start, end: end, tolerance: tolerance) {
+            return pass
+        }
+        guard let s = snap(start, to: points, maxDistance: tolerance),
+              let e = snap(end, to: points, maxDistance: tolerance),
+              e.distanceAlong > s.distanceAlong + 5,
+              e.elapsed > s.elapsed else { return nil }
+        return SegmentPass(startElapsed: s.elapsed, endElapsed: e.elapsed,
+                           distanceMeters: max(0, e.distanceAlong - s.distanceAlong),
+                           startPoint: s.point, endPoint: e.point)
+    }
+
     /// Rank every drive that passes this stretch, fastest first.
     static func rankings(start: GeoPoint,
                          end: GeoPoint,
@@ -205,7 +224,7 @@ enum SegmentMatching {
                          tolerance: Double = defaultTolerance) -> [SegmentRanking] {
         var result: [SegmentRanking] = []
         for drive in drives {
-            guard let pass = match(points: drive.points, start: start, end: end, tolerance: tolerance) else { continue }
+            guard let pass = matchOnTrack(points: drive.points, start: start, end: end, tolerance: tolerance) else { continue }
             result.append(SegmentRanking(driveID: drive.id,
                                          routeName: drive.routeName,
                                          departure: drive.departure,

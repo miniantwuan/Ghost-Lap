@@ -4,21 +4,30 @@ import SwiftData
 struct RootView: View {
     @Environment(DriveCoordinator.self) private var coordinator
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.modelContext) private var modelContext
+    /// Landing tab stays Drive, even though Drive is now the center (third) tab.
+    @State private var tab: RootTab = .drive
 
     var body: some View {
-        TabView {
-            DriveView()
-                .tabItem { Label("Drive", systemImage: "car.fill") }
-            PlanView()
-                .tabItem { Label("Leave", systemImage: "clock.arrow.circlepath") }
+        TabView(selection: $tab) {
             HistoryView()
                 .tabItem { Label("History", systemImage: "chart.xyaxis.line") }
+                .tag(RootTab.history)
+            PlanView()
+                .tabItem { Label("Plan", systemImage: "clock.arrow.circlepath") }
+                .tag(RootTab.plan)
+            DriveView()
+                .tabItem { driveTabLabel }
+                .tag(RootTab.drive)
             SightingsView()
-                .tabItem { Label("Police", systemImage: "exclamationmark.shield.fill") }
+                .tabItem { Label("Reports", systemImage: "exclamationmark.shield.fill") }
+                .tag(RootTab.reports)
             RoutesView()
                 .tabItem { Label("Routes", systemImage: "map.fill") }
+                .tag(RootTab.routes)
         }
         .onAppear {
+            SegmentCleanup.run(in: modelContext)
             coordinator.setPresence(Self.presence(scenePhase))
             // First launch: show the system When In Use prompt. requestPermissions() is a no-op after that.
             if LocationAccessPolicy.shouldRequestOnLaunch(coordinator.authState) {
@@ -27,6 +36,19 @@ struct RootView: View {
         }
         .onChange(of: scenePhase) { _, newPhase in
             coordinator.setPresence(Self.presence(newPhase))
+        }
+    }
+
+    /// Filled, larger car symbol so Drive reads as the primary, center tab. Standard TabView, not a custom bar.
+    private var driveTabLabel: some View {
+        Label {
+            Text("Drive")
+        } icon: {
+            Image(systemName: "car.fill")
+                .imageScale(.large)
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(Theme.accent)
+                .symbolRenderingMode(.hierarchical)
         }
     }
 
@@ -41,7 +63,12 @@ struct RootView: View {
     }
 }
 
-/// Horizontal chips for the currently selected route, shared by Drive, Leave and History.
+/// Tab tags for `TabView(selection:)`. Internal names stay independent of the user-facing labels (Plan, Reports).
+private enum RootTab: Hashable {
+    case history, plan, drive, reports, routes
+}
+
+/// Horizontal chips for the currently selected route, shared by Drive, Plan and History.
 ///
 /// On first appearance (and again when the first GPS fix arrives) the chip whose start is nearest
 /// the current location is selected (`RouteAutoSelect`). A tap sets `userPickedRoute` for the rest
@@ -89,7 +116,7 @@ struct RoutePickerBar: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(route.name)
-        .accessibilityHint("Selects this route for Drive, Leave and History")
+        .accessibilityHint("Selects this route for Drive, Plan and History")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 

@@ -15,8 +15,11 @@ struct DriveDetailView: View {
     @State private var confirmCount = false
     @State private var confirmDontCount = false
     @State private var showingSegments = false
-    @State private var lastDropped: GeoPoint?
-    @State private var pinHint: String?
+    @State private var draft: SegmentDraft = .idle
+    @State private var lastTapAt: Date?
+    @State private var draftName: String = ""
+    @State private var showingNameAlert = false
+    @State private var placementMessage: String?
     @State private var cameraCenter: CLLocationCoordinate2D?
     @Query(sort: \SavedSegment.createdAt) private var allSegments: [SavedSegment]
     @Environment(\.modelContext) private var modelContext
@@ -107,6 +110,11 @@ struct DriveDetailView: View {
         .task { loadTrack(resetCamera: true) }
         .sheet(isPresented: $showingSegments) {
             DriveSegmentsSheet(drive: drive, points: points)
+        }
+        .alert("Name this segment", isPresented: $showingNameAlert) {
+            TextField("Name", text: $draftName)
+            Button("Save") { saveDraft() }
+            Button("Cancel", role: .cancel) { cancelDraft() }
         }
     }
 
@@ -322,15 +330,28 @@ struct DriveDetailView: View {
             pins.append(MapPinMark(id: "slowest", title: slowestLabel(slowest), systemImage: "tortoise.fill",
                                    coordinate: slowest.midpoint.coordinate, tint: Theme.warning))
         }
-        for pin in pinMarkers {
+        for pin in checkpointPins {
             pins.append(MapPinMark(id: pin.id, title: pin.name, systemImage: "mappin",
                                    coordinate: pin.point.coordinate, tint: Theme.accent))
         }
-        if let pending = lastDropped {
-            pins.append(MapPinMark(id: "pending", title: "New pin", systemImage: "mappin.circle.fill",
-                                   coordinate: pending.coordinate, tint: Theme.good))
+        if let start = draft.startPin {
+            pins.append(MapPinMark(id: "seg-start", title: "Start", systemImage: "mappin.circle.fill",
+                                   coordinate: start.coordinate, tint: Theme.good))
+        }
+        if let end = draft.endPin {
+            pins.append(MapPinMark(id: "seg-end", title: "End", systemImage: "mappin.circle.fill",
+                                   coordinate: end.coordinate, tint: Theme.accent))
         }
         return pins
+    }
+
+    private var highlightSegment: ColoredSegment? {
+        let path: [GeoPoint] = draft.highlight
+        guard path.count >= 2 else { return nil }
+        return ColoredSegment(id: "highlight",
+                              coordinates: path.map(\.coordinate),
+                              color: Theme.good,
+                              width: 8)
     }
 
     @MapContentBuilder
@@ -342,6 +363,10 @@ struct DriveDetailView: View {
         if let losing = losingSegment {
             MapPolyline(coordinates: losing.coordinates)
                 .stroke(losing.color, lineWidth: losing.width)
+        }
+        if let highlight = highlightSegment {
+            MapPolyline(coordinates: highlight.coordinates)
+                .stroke(highlight.color, lineWidth: highlight.width)
         }
         ForEach(allMapPins) { pin in
             Marker(pin.title, systemImage: pin.systemImage, coordinate: pin.coordinate)
@@ -358,40 +383,36 @@ struct DriveDetailView: View {
             .mapControls {
                 MapCompass()
             }
-            .gesture(dropPinGesture(proxy))
+            .highPriorityGesture(placementTapGesture(proxy), including: draft.isPlacing ? .all : .none)
             .onMapCameraChange { context in
                 cameraCenter = context.camera.centerCoordinate
             }
             .accessibilityAction(named: "Drop a pin on the path") {
-                dropPinAtCameraCenter()
+                if draft.isPlacing { dropPinAtCameraCenter() }
             }
         }
         .frame(maxHeight: .infinity)
         .frame(minHeight: 160)
         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous))
         .accessibilityLabel(mapAccessibilityLabel)
-        .accessibilityHint("Touch and hold the path to drop a pin and start a segment")
+        .accessibilityHint(draft.isPlacing ? SegmentCopy.placementHint : "")
+    }
+
+    private func placementTapGesture(_ proxy: MapProxy) -> some Gesture {
+        SpatialTapGesture(coordinateSpace: .local)
+            .onEnded { event in
+                guard draft.isPlacing else { return }
+                guard let coord = proxy.convert(event.location, from: .local) else { return }
+                applyTap(at: GeoPoint(coord))
+            }
     }
 
     private func dropPinAtCameraCenter() {
+        guard draft.isPlacing else { return }
         let mid: GeoPoint? = points.isEmpty ? nil : points[points.count / 2].geo
         let raw: GeoPoint? = cameraCenter.map { GeoPoint($0) } ?? mid
         if let raw {
-            dropPin(at: raw)
-        }
-    }
-
-    private struct MatchedSegment {
-        var segment: SavedSegment
-        var pass: SegmentPass
-    }
-
-    private var matchingSegments: [MatchedSegment] {
-        allSegments.compactMap { (segment: SavedSegment) -> MatchedSegment? in
-            guard let pass = SegmentMatching.match(points: points, start: segment.start, end: segment.end) else {
-                return nil
-            }
-            return MatchedSegment(segment: segment, pass: pass)
+            applyTap(at: raw)
         }
     }
 
@@ -401,94 +422,140 @@ struct DriveDetailView: View {
         var point: GeoPoint
     }
 
-    private var pinMarkers: [TrackPin] {
-        var pins: [TrackPin] = (drive.route?.checkpoints ?? []).map {
-            TrackPin(id: "cp-\($0.id.uuidString)", name: $0.name, point: $0.geo)
+    private var checkpointPins: [TrackPin] {
+        (drive.route?.checkpoints ?? []).map { pin in
+            TrackPin(id: "cp-\(pin.id.uuidString)", name: pin.name, point: pin.geo)
         }
-        for item in matchingSegments {
-            let segment = item.segment
-            for (tag, point) in [("start", segment.start), ("end", segment.end)] {
-                let already = pins.contains { $0.point.distance(to: point) < 8 }
-                if !already {
-                    pins.append(TrackPin(id: "\(segment.id.uuidString)-\(tag)",
-                                         name: "\(segment.name) \(tag)",
-                                         point: point))
-                }
-            }
-        }
-        return pins
     }
 
     private var segmentsRow: some View {
-        Button { showingSegments = true } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "flag.checkered")
-                    .foregroundStyle(Theme.accent)
-                    .frame(width: 20)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Segments")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(Theme.textPrimary)
-                    Text(segmentsRowSubtitle)
-                        .font(.caption2)
-                        .foregroundStyle(Theme.textSecondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                }
-                Spacer(minLength: 6)
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Theme.textSecondary)
+        Group {
+            if draft.isPlacing {
+                placementBar
+            } else {
+                idleSegmentsBar
             }
-            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Segments, \(segmentsRowSubtitle)")
-        .accessibilityHint("Opens times and checkpoint splits. You can also touch and hold the map to add a segment.")
+    }
+
+    private var placementBar: some View {
+        HStack(spacing: 8) {
+            Text(placementMessage ?? SegmentCopy.placementHint)
+                .font(.footnote)
+                .foregroundStyle(Theme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button("Cancel") { cancelDraft() }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.accent)
+                .frame(minHeight: 44)
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(placementMessage ?? SegmentCopy.placementHint)
+        .accessibilityAction(named: "Cancel") { cancelDraft() }
+    }
+
+    private var idleSegmentsBar: some View {
+        HStack(spacing: 8) {
+            Button(action: startPlacement) {
+                Text("Make a segment")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.accent)
+                    .frame(minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(SegmentCopy.placementHint)
+
+            Button { showingSegments = true } label: {
+                HStack(spacing: 6) {
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text("Segments")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(Theme.textPrimary)
+                        Text(segmentsRowSubtitle)
+                            .font(.caption2)
+                            .foregroundStyle(Theme.textSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.textSecondary)
+                }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .trailing)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Segments, \(segmentsRowSubtitle)")
+            .accessibilityHint("Opens every saved segment and checkpoint splits.")
+        }
     }
 
     private var segmentsRowSubtitle: String {
-        if let pinHint { return pinHint }
-        let n = matchingSegments.count
-        let c = (drive.route?.checkpoints ?? []).count
-        if n == 0 && c == 0 { return "Touch and hold the map to add" }
+        if let placementMessage { return placementMessage }
+        let n: Int = allSegments.count
+        let c: Int = (drive.route?.checkpoints ?? []).count
+        if n == 0 && c == 0 { return "Time any stretch of road" }
         var parts: [String] = []
         if n > 0 { parts.append(n == 1 ? "1 segment" : "\(n) segments") }
         if c > 0 { parts.append(c == 1 ? "1 checkpoint" : "\(c) checkpoints") }
         return parts.joined(separator: " · ")
     }
 
-    private func dropPinGesture(_ proxy: MapProxy) -> some Gesture {
-        LongPressGesture(minimumDuration: 0.45)
-            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
-            .onEnded { value in
-                switch value {
-                case .second(true, let drag):
-                    guard let loc = drag?.location,
-                          let coord = proxy.convert(loc, from: .local) else { return }
-                    dropPin(at: GeoPoint(coord))
-                default: break
-                }
-            }
+    private func startPlacement() {
+        draft = SegmentPlacement.begin(draft)
+        lastTapAt = nil
+        placementMessage = nil
     }
 
-    private func dropPin(at raw: GeoPoint) {
-        guard let snapped = SegmentMatching.snap(raw, to: points) else {
-            pinHint = "Pin needs to be on the drive's line."
-            return
+    private func cancelDraft() {
+        draft = .idle
+        draftName = ""
+        showingNameAlert = false
+        lastTapAt = nil
+        placementMessage = nil
+    }
+
+    private func applyTap(at raw: GeoPoint) {
+        let names: [String] = allSegments.map { $0.name }
+        let result = SegmentPlacement.handleTap(at: raw, on: points, draft: draft,
+                                                lastTapAt: lastTapAt, now: Date(),
+                                                existingNames: names)
+        draft = result.draft
+        lastTapAt = result.lastTapAt
+        switch result.outcome {
+        case .ignoredDebounced, .ignoredBusy:
+            break
+        case .ignoredOffTrack:
+            placementMessage = SegmentCopy.offTrack
+        case .ignoredTooClose:
+            placementMessage = SegmentCopy.tooClose
+        case .startSet:
+            placementMessage = nil
+        case .endSet:
+            placementMessage = nil
+            if case .naming(_, _, let name, _) = result.draft {
+                draftName = name
+                showingNameAlert = true
+            }
         }
-        if let start = lastDropped {
-            let name = SegmentMatching.nextSegmentName(existing: allSegments.map { $0.name })
-            let segment = SavedSegment(name: name, start: start, end: snapped.point, sourceRouteID: drive.route?.id)
-            modelContext.insert(segment)
-            try? modelContext.save()
-            lastDropped = snapped.point
-            pinHint = "\(name) saved."
-        } else {
-            lastDropped = snapped.point
-            pinHint = "Pin dropped. Touch and hold again to end a segment."
-        }
+    }
+
+    private func saveDraft() {
+        guard case .naming(let start, let end, let defaultName, _) = draft else { return }
+        let trimmed = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = trimmed.isEmpty ? defaultName : trimmed
+        let segment = SavedSegment(name: name, start: start.point, end: end.point,
+                                   sourceRouteID: drive.route?.id)
+        modelContext.insert(segment)
+        try? modelContext.save()
+        draft = .idle
+        draftName = ""
+        showingNameAlert = false
+        lastTapAt = nil
+        placementMessage = nil
     }
 
     private func applyOverride(count: Bool) {
