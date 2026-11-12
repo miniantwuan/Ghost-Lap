@@ -28,12 +28,24 @@ Pure logic is in `Logic/SegmentMatching.swift`. Pin placement and the compact ro
 
 ## 3. SwiftData (migration risk, same as countOverride)
 
-The change is additive, registered on the existing `GhostLaneSchemaV1` (still `GhostLaneCurrentSchema`; the migration plan still has `stages: []`):
+At `adccc61` the change was additive on `GhostLaneSchemaV1` (then still `GhostLaneCurrentSchema`, empty migration plan). That store-open risk is addressed in **Schema V2** below. The additions themselves are:
 
 - New `@Model` `SavedSegment` (`Models/SavedSegment.swift`), all properties defaulted (`id`, `name`, coordinates, `createdAt`, optional `sourceRouteID`).
 - New defaulted `SavedRoute.checkpointData: Data = Data()` (empty = no checkpoints), with a `checkpoints` computed helper.
 
-This is the same pattern as `Drive.countOverride` and `Drive.savedAnyway`: a defaulted property (and now a new model) added to V1 without a V2 copy or a `.lightweight` stage. SwiftData may infer a lightweight migration when the store opens, but that is **unverified on a device**. The plan's staged-migration hash may instead fail to match, in which case launch falls into the in-memory temporary store with the banner: the old file is left untouched, history looks empty, and new drives are blocked until the store can open. See the comment on `GhostLaneSchema.swift` and `docs/recheck-group-c.md`. A future model change should add `GhostLaneSchemaV2` and a migration stage.
+Those stayed defaulted and optional-safe. A future model change should leave V1 and V2 untouched and add `GhostLaneSchemaV3` plus a stage from V2.
+
+
+## Schema V2
+
+The CEO approved a schema freeze so Anthony's already-installed `fbd2c82` store can open. This supersedes the "additive on V1" risk in section 3.
+
+- **V1** is a frozen snapshot of every `@Model` as shipped at `fbd2c82` (`Models/V1/`, taken with `git show fbd2c82:<path>`). It has `SavedRoute`, `Drive` and `PoliceSighting` only — no `countOverride`, no `checkpointData`, no `SavedSegment`. `versionIdentifier` is `Schema.Version(1, 0, 0)`, identical to `fbd2c82`.
+- **V2** (`versionIdentifier` `2.0.0`) is those models plus the only stored-shape changes after `fbd2c82`: `Drive.countOverride` (`Bool? = nil`), `SavedRoute.checkpointData` (`Data = Data()`), and a new `SavedSegment` model. V2 also has the matching inits and computed helpers (`notCountedReason` passes the override; `checkpoints` wraps `checkpointData`).
+- `GhostLaneCurrentSchema` is V2. The app typealiases point at V2, so the rest of the code is unchanged. `AppStore` already builds `ModelContainer` from `Schema(versionedSchema: GhostLaneCurrentSchema.self)` with `migrationPlan: GhostLaneMigrationPlan.self`.
+- The plan's `schemas` are `[GhostLaneSchemaV1.self, GhostLaneSchemaV2.self]` and `stages` is `[.lightweight(fromVersion: GhostLaneSchemaV1.self, toVersion: GhostLaneSchemaV2.self)]`.
+
+A real store-open test is **not feasible off-device** (SwiftData does not run on Linux). `ci/check-schema-v1.py`, run by `SchemaFreezeTests`, parses the V1 files and `git show fbd2c82` and asserts the stored property lists (name, type, default, attributes, relationships) match, and that V2 is V1 plus those three additions.
 
 ## Tests
 
@@ -43,14 +55,16 @@ This is the same pattern as `Drive.countOverride` and `Drive.savedAnyway`: a def
 
 `ReCheckFixesTests` snapshot: omitted `waitingForStart` decodes as `false`; a full encode/decode round trip still matches.
 
+`SchemaFreezeTests`: runs `ci/check-schema-v1.py` so V1's stored properties match `fbd2c82` and V2 only adds `countOverride`, `checkpointData` and `SavedSegment`. This is not a store-open test.
+
 ## Compile and UI risks (not exercised in Linux `swift test`)
 
-- SwiftData store-open risk above, if a device already has a V1 store from a previous TestFlight build.
+- SwiftData store-open of the `fbd2c82` store through the new V1→V2 lightweight plan is **unverified on a device** (cannot be exercised on Linux). If the on-disk hash did not match frozen V1, launch would fall into the in-memory banner store; the old file is left untouched.
 - `DriveCoordinator`, `DriveView`, `DriveDetailView`, `RoutesView`, `RouteEditorView`, and `SegmentViews` are not compiled by the Linux logic-test package (UIKit / SwiftUI / SwiftData / MapKit).
 - Summary map long-press uses `MapReader` + `MapProxy.convert` + `LongPressGesture.sequenced(before: DragGesture)`, the same pattern as the route-point editor; behavior on iOS 17 should be checked on a device (gesture vs. map pan, VoiceOver action at camera center).
 - The summary already has two confirmation dialogs (Count / Don't count) plus the new Segments sheet. The extra compact row is about 36 pt; the map's `minHeight` 160 flexes so the screen should still not scroll, but this is unverified on a 6.1" phone with Dynamic Type.
 - Many map markers (start, end, tortoise, segment pins, a pending pin, checkpoint pins) on one `Map`.
-- Adding `SavedSegment` to the V1 models array changes the schema hash even when the new store is empty.
+- V1 and V2 both compile `@Model` classes with the same names (`Drive`, `SavedRoute`, `PoliceSighting`) as nested types of different schema enums — the standard SwiftData pattern; relationship inverses are written inside each extension so they resolve to that version's type.
 
 ## Calls for Anthony
 

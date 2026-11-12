@@ -1,0 +1,63 @@
+import Foundation
+import SwiftData
+
+/// Frozen snapshot of this `@Model` as shipped at `fbd2c82` (the TestFlight build Anthony has installed).
+/// Do not edit. Every stored property, type, default, attribute and relationship must stay identical
+/// to that commit, so the V1 schema hash can match the store on his phone. Live types are on `GhostLaneSchemaV2`.
+
+extension GhostLaneSchemaV1 {
+    /// One timed run of a route.
+    @Model
+    final class Drive {
+        var id: UUID = UUID()
+        var departure: Date = Date()
+        var arrival: Date = Date()
+        /// Seconds between departure and arrival.
+        var duration: Double = 0
+        /// Calendar weekday of the departure (1 = Sunday ... 7 = Saturday).
+        var weekday: Int = 1
+        var distanceMeters: Double = 0
+        var wasAutoStarted: Bool = false
+        /// JSON-encoded `[BreadcrumbPoint]`.
+        @Attribute(.externalStorage)
+        var breadcrumbData: Data = Data()
+        var route: SavedRoute?
+        /// False for a run that was paused (app away). It still counts as a drive but can never be the ghost.
+        var ghostEligible: Bool = true
+        /// True when the driver stopped away from the destination and chose "Save anyway". (Default value, so older stores migrate.)
+        var savedAnyway: Bool = false
+
+        init(departure: Date,
+             arrival: Date,
+             breadcrumbs: [BreadcrumbPoint],
+             distanceMeters: Double,
+             wasAutoStarted: Bool,
+             route: SavedRoute?,
+             ghostEligible: Bool = true,
+             savedAnyway: Bool = false) {
+            self.id = UUID()
+            self.departure = departure
+            self.arrival = arrival
+            self.duration = arrival.timeIntervalSince(departure)
+            self.weekday = Calendar.current.component(.weekday, from: departure)
+            self.distanceMeters = distanceMeters
+            self.wasAutoStarted = wasAutoStarted
+            self.breadcrumbData = Breadcrumbs.encode(breadcrumbs)
+            self.route = route
+            self.ghostEligible = ghostEligible
+            self.savedAnyway = savedAnyway
+        }
+
+        var notCountedReason: NotCountedReason? {
+            NotCountedReason.of(ghostEligible: ghostEligible, savedAnyway: savedAnyway)
+        }
+
+        var record: DriveRecord {
+            DriveRecord(id: id, departure: departure, duration: duration, ghostEligible: ghostEligible)
+        }
+
+        var breadcrumbs: [BreadcrumbPoint] {
+            Breadcrumbs.decode(breadcrumbData)
+        }
+    }
+}

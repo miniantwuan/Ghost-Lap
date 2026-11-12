@@ -1,7 +1,7 @@
 import Foundation
 import SwiftData
 
-extension GhostLaneSchemaV1 {
+extension GhostLaneSchemaV2 {
     /// One timed run of a route.
     @Model
     final class Drive {

@@ -1,0 +1,56 @@
+import Foundation
+import XCTest
+
+/// Source-level check that `GhostLaneSchemaV1` is a frozen snapshot of the models
+/// shipped at `fbd2c82`. SwiftData cannot open a store on Linux, so this is not a
+/// store-open test — it runs `ci/check-schema-v1.py` against `git show fbd2c82`.
+final class SchemaFreezeTests: XCTestCase {
+    func testV1ModelsMatchShippedFbd2c82() throws {
+        let repo = try Self.repoRoot()
+        let script = repo.appendingPathComponent("ci/check-schema-v1.py")
+        XCTAssertTrue(FileManager.default.isReadableFile(atPath: script.path),
+                      "missing schema check script at \(script.path)")
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        proc.arguments = [script.path]
+        proc.currentDirectoryURL = repo
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = errPipe
+        try proc.run()
+        proc.waitUntilExit()
+        let stdout = Self.read(outPipe)
+        let stderr = Self.read(errPipe)
+        XCTAssertEqual(proc.terminationStatus, 0,
+                       "check-schema-v1.py failed (exit \(proc.terminationStatus)):\n\(stdout)\n\(stderr)")
+        XCTAssertTrue(stdout.contains("V1 matches fbd2c82"), stdout)
+        XCTAssertTrue(stdout.contains("store-open was not exercised"), stdout)
+    }
+
+    private static func read(_ pipe: Pipe) -> String {
+        String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    }
+
+    private static func repoRoot() throws -> URL {
+        var url = URL(fileURLWithPath: #filePath)
+        for _ in 0..<8 {
+            url.deleteLastPathComponent()
+            let git = url.appendingPathComponent(".git")
+            if FileManager.default.fileExists(atPath: git.path) {
+                return url
+            }
+        }
+        var cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        for _ in 0..<8 {
+            let git = cwd.appendingPathComponent(".git")
+            if FileManager.default.fileExists(atPath: git.path) {
+                return cwd
+            }
+            cwd.deleteLastPathComponent()
+        }
+        struct MissingRepo: Error {}
+        throw MissingRepo()
+    }
+}

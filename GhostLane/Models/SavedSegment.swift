@@ -1,10 +1,9 @@
 import Foundation
 import SwiftData
 
-extension GhostLaneSchemaV1 {
+extension GhostLaneSchemaV2 {
     /// A named stretch between two pins, compared across any drive whose track passes both
-    /// (within about 40 m, start then end, in order). Additive V1 model — see docs/checkpoints-1.md
-    /// for the store-migration risk.
+    /// (within about 40 m, start then end, in order). Added in V2 — see docs/checkpoints-1.md.
     @Model
     final class SavedSegment {
         var id: UUID = UUID()
