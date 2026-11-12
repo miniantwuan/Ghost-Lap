@@ -80,6 +80,7 @@
 		EA9E12A1EC1BE409DB66FE7B /* GhostEligibilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC255C6F0187971CC40E06DF /* GhostEligibilityTests.swift */;};
 		EC3F10A3258E7BD8A86D95A9 /* SpeedHeatmapTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A39DCF5F4DF4B3D2EFCC6367 /* SpeedHeatmapTests.swift */;};
 		EED27562BF7FFA6D30C68B15 /* SegmentPlacement.swift in Sources */ = {isa = PBXBuildFile; fileRef = E539D113036A3EDA3ADF0359 /* SegmentPlacement.swift */;};
+		F89CAAB894F3AEC0C8EA3C33 /* HeatmapRouteMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA7C6458656C3FF81781291F /* HeatmapRouteMap.swift */;};
 		FA8BF7A85B44C983215D0FB2 /* SegmentViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E308D6324447DB37A8B3F781 /* SegmentViews.swift */;};
 		FB1B0A33FCC4936D4F5E5DAF /* SightingAnalyzerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25D5A72142CFAA6075A568D3 /* SightingAnalyzerTests.swift */;};
 		FC5AF5EE05889F89312CABD0 /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64F544A6CBBD455A1DCBA1D1 /* HistoryView.swift */;};
@@ -153,6 +154,7 @@
 		BEBD212FBFEC56622C040EFF /* TestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestSupport.swift; sourceTree = "<group>";};
 		BF953214053A1D60F0289FD6 /* ReportPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReportPolicy.swift; sourceTree = "<group>";};
 		C0CF8EEAB66AB9B306B2F592 /* DriveCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveCoordinator.swift; sourceTree = "<group>";};
+		CA7C6458656C3FF81781291F /* HeatmapRouteMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeatmapRouteMap.swift; sourceTree = "<group>";};
 		CEEFA827B4E43077F6723435 /* SegmentCleanup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SegmentCleanup.swift; sourceTree = "<group>";};
 		D239C2D16CA434D5986348D6 /* DriveTrack.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveTrack.swift; sourceTree = "<group>";};
 		D59DE0F1069D6F8B8A013AFC /* StartDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartDetector.swift; sourceTree = "<group>";};
@@ -341,6 +343,7 @@
 			children = (
 				B1B69BD4AF5E0A3B67719886 /* DriveDetailView.swift */,
 				2FD44DFA308478696BB7D3C7 /* DriveView.swift */,
+				CA7C6458656C3FF81781291F /* HeatmapRouteMap.swift */,
 				64F544A6CBBD455A1DCBA1D1 /* HistoryView.swift */,
 				71C134744C1B1A16754EED36 /* PlanView.swift */,
 				6C0656C1F096F7449EE4CE12 /* RootView.swift */,
@@ -496,6 +499,7 @@
 				4A20EF3513F36CB02D6ECA25 /* MapSupport.swift in Sources */,
 				860EA921476787A77D473E5D /* DriveDetailView.swift in Sources */,
 				BF9CE65774A52CF38F5062A4 /* DriveView.swift in Sources */,
+				F89CAAB894F3AEC0C8EA3C33 /* HeatmapRouteMap.swift in Sources */,
 				FC5AF5EE05889F89312CABD0 /* HistoryView.swift in Sources */,
 				B32E59EEE960DB45CF2D65EC /* PlanView.swift in Sources */,
 				2106D81D35693981F65B1591 /* RootView.swift in Sources */,

@@ -83,6 +83,37 @@ struct TrackDistanceProfile: Equatable {
         let u = span > 0 ? (d - distances[lo]) / span : 0
         return (lo, hi, u)
     }
+
+    /// Distance range → track indices, coordinates (interpolated ends), and a bounding box.
+    /// Used by stretch-chip zoom and by logic tests that cannot import MapKit.
+    func span(from startMeters: Double, to endMeters: Double) -> TrackSpan {
+        let loD = min(startMeters, endMeters)
+        let hiD = max(startMeters, endMeters)
+        let (loS, _, _) = segment(at: loD)
+        let (_, hiE, _) = segment(at: hiD)
+        let points = mapPoints(from: loD, to: hiD)
+        return TrackSpan(startMeters: loD,
+                         endMeters: hiD,
+                         startIndex: loS,
+                         endIndex: hiE,
+                         points: points,
+                         bounds: GeoBounds.fitting(points))
+    }
+}
+
+/// A chip's slice of a track: distance range, enclosing sample indices, path, bounds.
+struct TrackSpan: Equatable {
+    var startMeters: Double
+    var endMeters: Double
+    var startIndex: Int
+    var endIndex: Int
+    var points: [GeoPoint]
+    var bounds: GeoBounds?
+
+    /// Bounds padded for a map camera, or nil when there are no points.
+    func cameraBounds(paddingFraction: Double = 0.18, minSpanMeters: Double = 500) -> GeoBounds? {
+        bounds?.padded(fraction: paddingFraction, minSpanMeters: minSpanMeters)
+    }
 }
 
 /// One equal-distance slice of a drive versus the ghost.

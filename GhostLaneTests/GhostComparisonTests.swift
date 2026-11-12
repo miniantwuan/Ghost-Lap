@@ -104,4 +104,55 @@ final class GhostComparisonTests: XCTestCase {
         XCTAssertTrue(result.isReady)
         XCTAssertTrue(result.stretches.allSatisfy { GhostDeltaStyle.state($0.delta) == .even })
     }
+
+    func testSpanMapsDistanceRangeToIndicesPointsAndBounds() throws {
+        // 21 samples, 20 steps of ~111 m ≈ 2,224 m.
+        let pts = line(count: 21, secondsPerPoint: 8)
+        let profile = try XCTUnwrap(TrackDistanceProfile.build(pts))
+        let start = 500.0
+        let end = 1_000.0
+        let span = profile.span(from: start, to: end)
+        XCTAssertEqual(span.startMeters, start)
+        XCTAssertEqual(span.endMeters, end)
+        XCTAssertGreaterThanOrEqual(span.points.count, 2)
+        // The 500 m mark sits around sample 4–5 (4×111 ≈ 444, 5×111 ≈ 555).
+        XCTAssertGreaterThanOrEqual(span.startIndex, 3)
+        XCTAssertLessThanOrEqual(span.startIndex, 6)
+        XCTAssertGreaterThanOrEqual(span.endIndex, 8)
+        XCTAssertLessThanOrEqual(span.endIndex, 11)
+        XCTAssertGreaterThan(span.endIndex, span.startIndex)
+        // Interpolated ends sit at the requested distances, not just at GPS samples.
+        XCTAssertEqual(profile.points[0].geo.distance(to: span.points.first!), start, accuracy: 15)
+        XCTAssertEqual(profile.points[0].geo.distance(to: span.points.last!), end, accuracy: 15)
+        let bounds = try XCTUnwrap(span.bounds)
+        for point in span.points {
+            XCTAssertTrue(bounds.contains(point), "point \(point) outside bounds")
+        }
+        let camera = try XCTUnwrap(span.cameraBounds())
+        XCTAssertLessThan(camera.minLatitude, bounds.minLatitude)
+        XCTAssertGreaterThan(camera.maxLatitude, bounds.maxLatitude)
+        XCTAssertTrue(camera.contains(bounds.center))
+        // A chip from the comparison uses the same distance range as its map points.
+        let ghost = line(count: 21, secondsPerPoint: 8)
+        let result = GhostComparison.compare(drive: pts, ghost: ghost)
+        XCTAssertTrue(result.isReady)
+        let stretch = result.stretches[1]
+        let chip = profile.span(from: stretch.startMeters, to: stretch.endMeters)
+        XCTAssertEqual(chip.points.count, stretch.mapPoints.count)
+        XCTAssertEqual(chip.points.first?.latitude ?? 0, stretch.mapPoints.first?.latitude ?? 1, accuracy: 1e-8)
+        XCTAssertEqual(chip.points.last?.latitude ?? 0, stretch.mapPoints.last?.latitude ?? 1, accuracy: 1e-8)
+        XCTAssertNotNil(chip.bounds)
+    }
+
+    func testPaddedBoundsEnforcesAMinimumSpanAndContainsThePath() {
+        let a = GeoPoint(latitude: 40.0, longitude: -74.0)
+        let b = GeoPoint(latitude: 40.0005, longitude: -74.0) // ~55 m
+        let tight = GeoBounds.fitting([a, b])!
+        XCTAssertFalse(tight.padded(fraction: 0.18, minSpanMeters: 500).latitudeDelta < 500 / 111_320.0 * 0.95)
+        let padded = tight.padded(fraction: 0.18, minSpanMeters: 500)
+        XCTAssertTrue(padded.contains(a))
+        XCTAssertTrue(padded.contains(b))
+        XCTAssertGreaterThan(padded.latitudeDelta, tight.latitudeDelta)
+        XCTAssertNil(GeoBounds.fitting([]))
+    }
 }

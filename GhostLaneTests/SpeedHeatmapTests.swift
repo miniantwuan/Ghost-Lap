@@ -142,12 +142,13 @@ final class SpeedHeatmapTests: XCTestCase {
         }
         let result = SpeedHeatmap.build(points: breadcrumbs(speedsMph: mph, stepMeters: 80))
         var unique = Set<String>()
-        for stroke in result.strokes {
-            let key = String(format: "%.3f-%.3f-%.3f", stroke.rgb.r, stroke.rgb.g, stroke.rgb.b)
+        for vertex in result.vertices {
+            let key = String(format: "%.3f-%.3f-%.3f", vertex.rgb.r, vertex.rgb.g, vertex.rgb.b)
             unique.insert(key)
         }
-        XCTAssertGreaterThan(unique.count, 9, "got \(unique.count) distinct colors")
-        XCTAssertGreaterThan(result.strokes.count, 9)
+        XCTAssertGreaterThan(unique.count, 9, "got \(unique.count) distinct vertex colors")
+        XCTAssertGreaterThanOrEqual(result.vertices.count, 20)
+        XCTAssertTrue(result.hasPath)
     }
 
     func testLegendRampHasSmoothEndpoints() {
@@ -156,6 +157,119 @@ final class SpeedHeatmapTests: XCTestCase {
         let mid = SpeedHeatmap.rampColor(normalized: 0.5)
         XCTAssertNotEqual(mid, SpeedHeatmap.ramp.first)
         XCTAssertNotEqual(mid, SpeedHeatmap.ramp.last)
+    }
+
+    func testOKLabRoundTripAndLerpMidpoint() {
+        for color in SpeedHeatmap.ramp {
+            let back = RGBColor.from(okLab: color.okLab)
+            XCTAssertEqual(back.r, color.r, accuracy: 0.01)
+            XCTAssertEqual(back.g, color.g, accuracy: 0.01)
+            XCTAssertEqual(back.b, color.b, accuracy: 0.01)
+        }
+        let mid = RGBColor.lerpOKLab(SpeedHeatmap.ramp[0], SpeedHeatmap.ramp[1], t: 0.5)
+        let d0 = mid.perceptualDistance(to: SpeedHeatmap.ramp[0])
+        let d1 = mid.perceptualDistance(to: SpeedHeatmap.ramp[1])
+        XCTAssertEqual(d0, d1, accuracy: 0.01, "OKLab midpoint should sit halfway perceptually")
+    }
+
+    func testRampIsPerceptuallySmoothAndLegendMatches() {
+        let swatches = SpeedHeatmap.legendSwatchColors(count: 25)
+        XCTAssertEqual(swatches.count, 25)
+        XCTAssertEqual(swatches.first, SpeedHeatmap.rampColor(normalized: 0))
+        XCTAssertEqual(swatches.last, SpeedHeatmap.rampColor(normalized: 1))
+        XCTAssertEqual(swatches[12], SpeedHeatmap.rampColor(normalized: 0.5))
+
+        var distances: [Double] = []
+        for i in 0..<(swatches.count - 1) {
+            let a = swatches[i], b = swatches[i + 1]
+            // No single 4% step should jump a large RGB amount (the old yellow→green did).
+            XCTAssertLessThan(abs(a.r - b.r), 0.12, "red channel jump at step \(i)")
+            XCTAssertLessThan(abs(a.g - b.g), 0.12, "green channel jump at step \(i)")
+            XCTAssertLessThan(abs(a.b - b.b), 0.12, "blue channel jump at step \(i)")
+            let d = a.perceptualDistance(to: b)
+            XCTAssertGreaterThan(d, 0.0005)
+            XCTAssertLessThan(d, 0.08, "perceptual jump at step \(i): \(d)")
+            distances.append(d)
+        }
+        let mean = distances.reduce(0, +) / Double(distances.count)
+        for d in distances {
+            XCTAssertLessThan(d, mean * 3.5, "ramp steps should be roughly even; mean \(mean)")
+        }
+        // Ends of the scale stay visually distinct (slow amber vs fast indigo).
+        XCTAssertGreaterThan(swatches.first!.perceptualDistance(to: swatches.last!), 0.25)
+    }
+
+    func testHundredMeterWindowPreservesAShortDipThatAQuarterMileFlattens() {
+        // 40 m segments: mostly 70 mph, a 160 m (4-segment) dip to 50 mph in the middle.
+        var values: [Double?] = Array(repeating: 70, count: 16)
+        values += Array(repeating: 50, count: 4)
+        values += Array(repeating: 70, count: 16)
+        let lengths = Array(repeating: 40.0, count: 36)
+        let tight = SpeedHeatmap.distanceWeightedAverage(values: values, lengths: lengths,
+                                                         windowMeters: SpeedHeatmap.rollingWindowMeters)
+        let wide = SpeedHeatmap.distanceWeightedAverage(values: values, lengths: lengths,
+                                                        windowMeters: SpeedHeatmap.legacyRollingWindowMeters)
+        let dip = 16  // first dipped segment
+        let tightDip = tight[dip + 1] ?? 70
+        let wideDip = wide[dip + 1] ?? 70
+        XCTAssertLessThan(tightDip, 58, "100 m window should keep a 160 m dip visible, got \(tightDip)")
+        XCTAssertGreaterThan(wideDip, tightDip + 3,
+                             "a quarter-mile window should flatten the same dip more than 100 m does")
+        // Far from the dip, both windows keep the plateau.
+        XCTAssertEqual(tight[2] ?? -1, 70, accuracy: 1)
+        XCTAssertEqual(wide[2] ?? -1, 70, accuracy: 1)
+    }
+
+    func testVerticesSampleAboutEveryEightyMetersAndBlendColor() {
+        var mph: [Double] = []
+        for i in 0..<50 {
+            mph.append(50 + Double(i) * 30.0 / 49.0)
+        }
+        // Long 150 m GPS steps should be subdivided at maxVertexSpacing (80 m).
+        let result = SpeedHeatmap.build(points: breadcrumbs(speedsMph: mph, stepMeters: 150))
+        XCTAssertTrue(result.hasPath)
+        let verts = result.vertices
+        XCTAssertGreaterThan(verts.count, 50, "150 m steps should gain intermediate vertices")
+        var maxStep = 0.0
+        for i in 1..<verts.count {
+            let step = verts[i].distanceMeters - verts[i - 1].distanceMeters
+            maxStep = max(maxStep, step)
+            XCTAssertLessThanOrEqual(step, SpeedHeatmap.maxVertexSpacingMeters + 12)
+            XCTAssertGreaterThanOrEqual(step, 3)
+        }
+        XCTAssertLessThanOrEqual(maxStep, SpeedHeatmap.maxVertexSpacingMeters + 12)
+        // Color actually changes along the path instead of holding one plateau.
+        XCTAssertGreaterThan(verts.first!.rgb.perceptualDistance(to: verts.last!.rgb), 0.15)
+        XCTAssertGreaterThan(result.strokes.count, 9)
+        // A mid-path slice used by a chip returns interpolated ends inside the range.
+        let midLo = result.vertices.first!.distanceMeters + 400
+        let midHi = midLo + 500
+        let slice = result.vertices(from: midLo, to: midHi)
+        XCTAssertGreaterThanOrEqual(slice.count, 2)
+        XCTAssertEqual(slice.first!.distanceMeters, midLo, accuracy: 1)
+        XCTAssertEqual(slice.last!.distanceMeters, midHi, accuracy: 1)
+    }
+
+    func testRunsSplitOnMissingSpeed() {
+        // Two valid stretches with a dt=0, no-speed hole between them.
+        var pts: [BreadcrumbPoint] = []
+        var t = 0.0
+        for i in 0..<6 {
+            pts.append(BreadcrumbPoint(lat: 40 + Double(i) * 0.001, lon: -74, t: t, speed: nil))
+            t += 10
+        }
+        pts.append(BreadcrumbPoint(lat: 40.006, lon: -74, t: t, speed: nil))
+        pts.append(BreadcrumbPoint(lat: 40.007, lon: -74, t: t, speed: nil)) // dt = 0, no speed
+        t += 10
+        for i in 8..<13 {
+            pts.append(BreadcrumbPoint(lat: 40 + Double(i) * 0.001, lon: -74, t: t, speed: nil))
+            t += 10
+        }
+        let result = SpeedHeatmap.build(points: pts)
+        XCTAssertGreaterThanOrEqual(result.runs.count, 2, "a nil-speed hole should start a new run")
+        for run in result.runs {
+            XCTAssertGreaterThanOrEqual(run.vertices.count, 2)
+        }
     }
 
     private func breadcrumbs(speedsMph: [Double]) -> [BreadcrumbPoint] {

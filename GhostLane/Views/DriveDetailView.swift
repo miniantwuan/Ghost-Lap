@@ -1,6 +1,6 @@
 import SwiftUI
 import SwiftData
-import MapKit
+import Foundation
 
 /// After-drive summary and History detail: speed heatmap, time, distance, speeds, vs ghost.
 /// Fits on one 6.1" screen (no ScrollView): the map flexes and the times live in the nav title.
@@ -9,9 +9,12 @@ struct DriveDetailView: View {
     @State private var points: [BreadcrumbPoint] = []
     @State private var heatmap: DriveHeatmap = .empty
     @State private var trackStats: DriveTrackStats?
-    @State private var camera: MapCameraPosition = .automatic
     @State private var comparison = GhostComparison.empty
     @State private var selectedStretch = 0
+    @State private var focusedStretch: Int? = nil
+    @State private var cameraRequest = HeatmapCameraRequest.none
+    @State private var mapPins: [HeatmapMapPin] = []
+    @State private var highlightVertices: [HeatmapVertex] = []
     @State private var confirmCount = false
     @State private var confirmDontCount = false
     @State private var showingSegments = false
@@ -20,7 +23,7 @@ struct DriveDetailView: View {
     @State private var draftName: String = ""
     @State private var showingNameAlert = false
     @State private var placementMessage: String?
-    @State private var cameraCenter: CLLocationCoordinate2D?
+    @State private var cameraCenter: GeoPoint?
     @Query(sort: \SavedSegment.createdAt) private var allSegments: [SavedSegment]
     @Environment(\.modelContext) private var modelContext
 
@@ -40,10 +43,10 @@ struct DriveDetailView: View {
     }
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             summaryMap
 
-            if !heatmap.strokes.isEmpty {
+            if heatmap.hasPath {
                 speedLegend
             }
 
@@ -91,9 +94,9 @@ struct DriveDetailView: View {
             overrideButton
         }
         .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 8)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .padding(.top, 6)
+        .padding(.bottom, 4)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ghostChrome(title: TimeUtils.driveSummaryTitle(departure: drive.departure, arrival: drive.arrival))
         .confirmationDialog("Count this run?", isPresented: $confirmCount, titleVisibility: .visible) {
             Button("Count this run") { applyOverride(count: true) }
@@ -120,8 +123,9 @@ struct DriveDetailView: View {
 
     private var speedLegend: some View {
         let legend = heatmap.legend
+        let colors = SpeedHeatmap.legendSwatchColors(count: 24).map { speedColor($0) }
         return VStack(spacing: 4) {
-            LinearGradient(colors: SpeedHeatmap.ramp.map { speedColor($0) },
+            LinearGradient(colors: colors,
                            startPoint: .leading, endPoint: .trailing)
                 .frame(height: 6)
                 .clipShape(Capsule())
@@ -142,11 +146,13 @@ struct DriveDetailView: View {
     }
 
     private var mapAccessibilityLabel: String {
-        if heatmap.strokes.isEmpty {
+        if !heatmap.hasPath {
             return "Route map"
         }
         var label = "Route map, path colored by speed from \(heatmap.legend.lowLabel) to \(heatmap.legend.highLabel)"
-        if let worst = comparison.worstLosingStretch {
+        if let focused = focusedStretch {
+            label += ". Showing stretch \(focused + 1)"
+        } else if let worst = comparison.worstLosingStretch {
             label += ". Stretch \(worst.index + 1) lost the most time versus your ghost"
         }
         return label
@@ -165,6 +171,7 @@ struct DriveDetailView: View {
                         .lineLimit(2)
                         .minimumScaleFactor(0.85)
                         .fixedSize(horizontal: false, vertical: true)
+                        .frame(minHeight: 20, alignment: .leading)
                         .accessibilityLabel(stretchAccessibility(stretch))
                 }
             }
@@ -180,7 +187,7 @@ struct DriveDetailView: View {
         HStack(spacing: 4) {
             ForEach(comparison.stretches) { stretch in
                 Button {
-                    selectedStretch = stretch.index
+                    toggleStretch(stretch.index)
                 } label: {
                     VStack(spacing: 1) {
                         Text("\(stretch.index + 1)")
@@ -201,14 +208,16 @@ struct DriveDetailView: View {
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous)
-                            .stroke(selectedStretch == stretch.index ? Theme.accent : Theme.cardStroke,
-                                    lineWidth: selectedStretch == stretch.index ? 2 : 1)
+                            .stroke(focusedStretch == stretch.index ? Theme.accent : Theme.cardStroke,
+                                    lineWidth: focusedStretch == stretch.index ? 2 : 1)
                     )
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(stretchAccessibility(stretch))
-                .accessibilityHint("Shows this stretch's time versus your ghost")
-                .accessibilityAddTraits(selectedStretch == stretch.index ? .isSelected : [])
+                .accessibilityHint(focusedStretch == stretch.index
+                                   ? "Shows the whole drive on the map"
+                                   : "Highlights this stretch on the map and zooms to it")
+                .accessibilityAddTraits(focusedStretch == stretch.index ? .isSelected : [])
             }
         }
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
@@ -280,151 +289,35 @@ struct DriveDetailView: View {
                            : "Counts this run toward your ghost. If it's your best, it becomes the ghost.")
     }
 
-
-
-    // MARK: Summary map (broken out so the compiler can type-check it)
-
-    private struct ColoredSegment: Identifiable {
-        var id: String
-        var coordinates: [CLLocationCoordinate2D]
-        var color: Color
-        var width: CGFloat
-    }
-
-    private struct MapPinMark: Identifiable {
-        var id: String
-        var title: String
-        var systemImage: String
-        var coordinate: CLLocationCoordinate2D
-        var tint: Color
-    }
-
-    private var coloredSegments: [ColoredSegment] {
-        heatmap.strokes.map { stroke in
-            ColoredSegment(id: "heat-\(stroke.id)",
-                           coordinates: stroke.points.map(\.coordinate),
-                           color: speedColor(stroke.rgb),
-                           width: 5)
-        }
-    }
-
-    private var losingSegment: ColoredSegment? {
-        guard let worst = comparison.worstLosingStretch, worst.mapPoints.count >= 2 else { return nil }
-        return ColoredSegment(id: "losing",
-                              coordinates: worst.mapPoints.map(\.coordinate),
-                              color: Theme.behind,
-                              width: 8)
-    }
-
-    private var allMapPins: [MapPinMark] {
-        var pins: [MapPinMark] = []
-        if let first = points.first {
-            pins.append(MapPinMark(id: "start", title: "Start", systemImage: "flag.fill",
-                                   coordinate: first.geo.coordinate, tint: Theme.accent))
-        }
-        if let last = points.last, points.count > 1 {
-            pins.append(MapPinMark(id: "end", title: "End", systemImage: "flag.checkered",
-                                   coordinate: last.geo.coordinate, tint: Theme.good))
-        }
-        if let slowest = heatmap.slowest {
-            pins.append(MapPinMark(id: "slowest", title: slowestLabel(slowest), systemImage: "tortoise.fill",
-                                   coordinate: slowest.midpoint.coordinate, tint: Theme.warning))
-        }
-        for pin in checkpointPins {
-            pins.append(MapPinMark(id: pin.id, title: pin.name, systemImage: "mappin",
-                                   coordinate: pin.point.coordinate, tint: Theme.accent))
-        }
-        if let start = draft.startPin {
-            pins.append(MapPinMark(id: "seg-start", title: "Start", systemImage: "mappin.circle.fill",
-                                   coordinate: start.coordinate, tint: Theme.good))
-        }
-        if let end = draft.endPin {
-            pins.append(MapPinMark(id: "seg-end", title: "End", systemImage: "mappin.circle.fill",
-                                   coordinate: end.coordinate, tint: Theme.accent))
-        }
-        return pins
-    }
-
-    private var highlightSegment: ColoredSegment? {
-        let path: [GeoPoint] = draft.highlight
-        guard path.count >= 2 else { return nil }
-        return ColoredSegment(id: "highlight",
-                              coordinates: path.map(\.coordinate),
-                              color: Theme.good,
-                              width: 8)
-    }
-
-    @MapContentBuilder
-    private var summaryMapContent: some MapContent {
-        ForEach(coloredSegments) { segment in
-            MapPolyline(coordinates: segment.coordinates)
-                .stroke(segment.color, lineWidth: segment.width)
-        }
-        if let losing = losingSegment {
-            MapPolyline(coordinates: losing.coordinates)
-                .stroke(losing.color, lineWidth: losing.width)
-        }
-        if let highlight = highlightSegment {
-            MapPolyline(coordinates: highlight.coordinates)
-                .stroke(highlight.color, lineWidth: highlight.width)
-        }
-        ForEach(allMapPins) { pin in
-            Marker(pin.title, systemImage: pin.systemImage, coordinate: pin.coordinate)
-                .tint(pin.tint)
-        }
-    }
-
     private var summaryMap: some View {
-        MapReader { proxy in
-            Map(position: $camera, interactionModes: [.pan, .zoom]) {
-                summaryMapContent
-            }
-            .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
-            .mapControls {
-                MapCompass()
-            }
-            .highPriorityGesture(placementTapGesture(proxy), including: draft.isPlacing ? .all : .none)
-            .onMapCameraChange { context in
-                cameraCenter = context.camera.centerCoordinate
-            }
-            .accessibilityAction(named: "Drop a pin on the path") {
-                if draft.isPlacing { dropPinAtCameraCenter() }
-            }
-        }
-        .frame(maxHeight: .infinity)
+        HeatmapRouteMap(
+            runs: heatmap.runs,
+            pins: mapPins,
+            highlight: highlightVertices,
+            dimBase: focusedStretch != nil,
+            cameraRequest: cameraRequest,
+            tapsEnabled: draft.isPlacing,
+            showWholeDrive: focusedStretch != nil,
+            onTap: { applyTap(at: $0) },
+            onCameraChange: { cameraCenter = $0 },
+            onWholeDrive: { showWholeDrive() }
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .frame(minHeight: 160)
         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous))
         .accessibilityLabel(mapAccessibilityLabel)
         .accessibilityHint(draft.isPlacing ? SegmentCopy.placementHint : "")
-    }
-
-    private func placementTapGesture(_ proxy: MapProxy) -> some Gesture {
-        SpatialTapGesture(coordinateSpace: .local)
-            .onEnded { event in
-                guard draft.isPlacing else { return }
-                guard let coord = proxy.convert(event.location, from: .local) else { return }
-                applyTap(at: GeoPoint(coord))
-            }
+        .accessibilityAction(named: "Drop a pin on the path") {
+            if draft.isPlacing { dropPinAtCameraCenter() }
+        }
     }
 
     private func dropPinAtCameraCenter() {
         guard draft.isPlacing else { return }
         let mid: GeoPoint? = points.isEmpty ? nil : points[points.count / 2].geo
-        let raw: GeoPoint? = cameraCenter.map { GeoPoint($0) } ?? mid
+        let raw: GeoPoint? = cameraCenter ?? mid
         if let raw {
             applyTap(at: raw)
-        }
-    }
-
-    private struct TrackPin: Identifiable {
-        var id: String
-        var name: String
-        var point: GeoPoint
-    }
-
-    private var checkpointPins: [TrackPin] {
-        (drive.route?.checkpoints ?? []).map { pin in
-            TrackPin(id: "cp-\(pin.id.uuidString)", name: pin.name, point: pin.geo)
         }
     }
 
@@ -505,9 +398,13 @@ struct DriveDetailView: View {
     }
 
     private func startPlacement() {
+        if focusedStretch != nil {
+            applyFocus(nil, bumpCamera: true)
+        }
         draft = SegmentPlacement.begin(draft)
         lastTapAt = nil
         placementMessage = nil
+        refreshMapPins()
     }
 
     private func cancelDraft() {
@@ -516,6 +413,7 @@ struct DriveDetailView: View {
         showingNameAlert = false
         lastTapAt = nil
         placementMessage = nil
+        refreshMapPins()
     }
 
     private func applyTap(at raw: GeoPoint) {
@@ -541,6 +439,7 @@ struct DriveDetailView: View {
                 showingNameAlert = true
             }
         }
+        refreshMapPins()
     }
 
     private func saveDraft() {
@@ -556,6 +455,7 @@ struct DriveDetailView: View {
         showingNameAlert = false
         lastTapAt = nil
         placementMessage = nil
+        refreshMapPins()
     }
 
     private func applyOverride(count: Bool) {
@@ -580,12 +480,109 @@ struct DriveDetailView: View {
         if comparison.stretches.contains(where: { $0.index == selectedStretch }) == false {
             selectedStretch = comparison.worstLosingIndex ?? 0
         }
-        guard resetCamera else { return }
-        if let rect = MapRegions.paddedMapRect(points.map(\.geo)) {
-            camera = .rect(rect)
-        } else if let region = MapRegions.fitting(points.map(\.geo), paddingFactor: 1.6) {
-            camera = .region(region)
+        if resetCamera {
+            focusedStretch = nil
+            highlightVertices = []
+            cameraRequest = HeatmapCameraRequest.fitting(points: points.map(\.geo),
+                                                         id: cameraRequest.id + 1)
+        } else {
+            applyFocus(focusedStretch, bumpCamera: false)
         }
+        refreshMapPins()
+    }
+
+    private func toggleStretch(_ index: Int) {
+        selectedStretch = index
+        if focusedStretch == index {
+            applyFocus(nil, bumpCamera: true)
+        } else {
+            applyFocus(index, bumpCamera: true)
+        }
+    }
+
+    private func showWholeDrive() {
+        applyFocus(nil, bumpCamera: true)
+    }
+
+    private func applyFocus(_ index: Int?, bumpCamera: Bool) {
+        focusedStretch = index
+        if let index, let stretch = comparison.stretches.first(where: { $0.index == index }) {
+            highlightVertices = heatmap.vertices(from: stretch.startMeters, to: stretch.endMeters)
+            if bumpCamera {
+                cameraRequest = HeatmapCameraRequest.fitting(points: stretch.mapPoints,
+                                                             id: cameraRequest.id + 1,
+                                                             paddingFraction: 0.20,
+                                                             minSpanMeters: 700)
+            }
+        } else {
+            highlightVertices = []
+            if bumpCamera {
+                cameraRequest = HeatmapCameraRequest.fitting(points: points.map(\.geo),
+                                                             id: cameraRequest.id + 1)
+            }
+        }
+    }
+
+    private func refreshMapPins() {
+        var pins: [HeatmapMapPin] = []
+        if let first = points.first {
+            pins.append(HeatmapMapPin(id: "start", title: "Start", systemImage: "flag.fill",
+                                      latitude: first.geo.latitude, longitude: first.geo.longitude,
+                                      tintR: 0.49, tintG: 0.96, tintB: 0.88))
+        }
+        if let last = points.last, points.count > 1 {
+            pins.append(HeatmapMapPin(id: "end", title: "End", systemImage: "flag.checkered",
+                                      latitude: last.geo.latitude, longitude: last.geo.longitude,
+                                      tintR: 0.45, tintG: 0.95, tintB: 0.60))
+        }
+        if let slowest = heatmap.slowest {
+            pins.append(HeatmapMapPin(id: "slowest", title: slowestLabel(slowest),
+                                      systemImage: "tortoise.fill",
+                                      latitude: slowest.midpoint.latitude,
+                                      longitude: slowest.midpoint.longitude,
+                                      tintR: 1.00, tintG: 0.36, tintB: 0.45))
+        }
+        for pin in drive.route?.checkpoints ?? [] {
+            pins.append(HeatmapMapPin(id: "cp-\(pin.id.uuidString)", title: pin.name,
+                                      systemImage: "mappin",
+                                      latitude: pin.geo.latitude, longitude: pin.geo.longitude,
+                                      tintR: 0.49, tintG: 0.96, tintB: 0.88))
+        }
+        if let start = draft.startPin {
+            pins.append(HeatmapMapPin(id: "seg-start", title: "Start",
+                                      systemImage: "mappin.circle.fill",
+                                      latitude: start.latitude, longitude: start.longitude,
+                                      tintR: 0.45, tintG: 0.95, tintB: 0.60))
+        }
+        if let end = draft.endPin {
+            pins.append(HeatmapMapPin(id: "seg-end", title: "End",
+                                      systemImage: "mappin.circle.fill",
+                                      latitude: end.latitude, longitude: end.longitude,
+                                      tintR: 0.49, tintG: 0.96, tintB: 0.88))
+        }
+        // Draft placement highlight uses the same overlay as a focused stretch;
+        // a focused chip wins, and leaving placement must clear the green path.
+        if focusedStretch == nil {
+            highlightVertices = draft.highlight.count >= 2
+                ? draftHighlightVertices(draft.highlight)
+                : []
+        }
+        mapPins = pins
+    }
+
+    private func draftHighlightVertices(_ path: [GeoPoint]) -> [HeatmapVertex] {
+        guard path.count >= 2 else { return [] }
+        let green = RGBColor(r: 0.45, g: 0.95, b: 0.60)
+        var distance = 0.0
+        var verts: [HeatmapVertex] = [
+            HeatmapVertex(point: path[0], mph: 0, rgb: green, location: 0, distanceMeters: 0)
+        ]
+        for i in 1..<path.count {
+            distance += path[i - 1].distance(to: path[i])
+            verts.append(HeatmapVertex(point: path[i], mph: 0, rgb: green,
+                                       location: 0, distanceMeters: distance))
+        }
+        return SpeedHeatmap.renormalizeLocations(verts)
     }
 
     private func speedColor(_ rgb: RGBColor) -> Color {

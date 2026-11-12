@@ -146,3 +146,59 @@ enum Breadcrumbs {
         return total
     }
 }
+
+/// Axis-aligned geographic bounding box. Pure Foundation, so Logic tests can check
+/// a stretch chip's region without MapKit.
+struct GeoBounds: Equatable {
+    var minLatitude: Double
+    var maxLatitude: Double
+    var minLongitude: Double
+    var maxLongitude: Double
+
+    var center: GeoPoint {
+        GeoPoint(latitude: (minLatitude + maxLatitude) / 2,
+                 longitude: (minLongitude + maxLongitude) / 2)
+    }
+
+    var latitudeDelta: Double { max(0, maxLatitude - minLatitude) }
+    var longitudeDelta: Double { max(0, maxLongitude - minLongitude) }
+
+    func contains(_ point: GeoPoint, epsilon: Double = 1e-9) -> Bool {
+        point.latitude >= minLatitude - epsilon
+            && point.latitude <= maxLatitude + epsilon
+            && point.longitude >= minLongitude - epsilon
+            && point.longitude <= maxLongitude + epsilon
+    }
+
+    /// Expand each side by `fraction` of that axis's span, and enforce a minimum size in meters
+    /// so a short stretch still zooms to a readable region.
+    func padded(fraction: Double, minSpanMeters: Double = 500) -> GeoBounds {
+        let latPadFromFraction = latitudeDelta * max(0, fraction)
+        let lonPadFromFraction = longitudeDelta * max(0, fraction)
+        let minLat = max(0, minSpanMeters) / 111_320.0
+        let midLat = center.latitude * .pi / 180
+        let metersPerDegLon = max(1e-9, 111_320.0 * cos(midLat))
+        let minLon = max(0, minSpanMeters) / metersPerDegLon
+        let latPad = max(latPadFromFraction, (minLat - latitudeDelta) / 2)
+        let lonPad = max(lonPadFromFraction, (minLon - longitudeDelta) / 2)
+        return GeoBounds(
+            minLatitude: minLatitude - max(0, latPad),
+            maxLatitude: maxLatitude + max(0, latPad),
+            minLongitude: minLongitude - max(0, lonPad),
+            maxLongitude: maxLongitude + max(0, lonPad))
+    }
+
+    static func fitting(_ points: [GeoPoint]) -> GeoBounds? {
+        guard let first = points.first else { return nil }
+        var minLat = first.latitude, maxLat = first.latitude
+        var minLon = first.longitude, maxLon = first.longitude
+        for p in points {
+            minLat = min(minLat, p.latitude)
+            maxLat = max(maxLat, p.latitude)
+            minLon = min(minLon, p.longitude)
+            maxLon = max(maxLon, p.longitude)
+        }
+        return GeoBounds(minLatitude: minLat, maxLatitude: maxLat,
+                         minLongitude: minLon, maxLongitude: maxLon)
+    }
+}

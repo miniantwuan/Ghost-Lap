@@ -1,7 +1,7 @@
 import Foundation
 
-/// sRGB 0...1. Used for heatmap strokes and the legend so Logic tests can compare colors
-/// without SwiftUI.
+/// sRGB 0...1. Used for heatmap strokes, vertices, and the legend so Logic tests can compare
+/// colors without SwiftUI.
 struct RGBColor: Equatable {
     var r: Double
     var g: Double
@@ -29,6 +29,75 @@ struct RGBColor: Equatable {
     static func circularHueDelta(_ a: Double, _ b: Double) -> Double {
         let d = abs(a - b).truncatingRemainder(dividingBy: 360)
         return min(d, 360 - d)
+    }
+
+    /// Euclidean distance in OKLab (about 0.1 is a clearly visible step).
+    func perceptualDistance(to other: RGBColor) -> Double {
+        let a = okLab
+        let b = other.okLab
+        let dL = a.L - b.L
+        let da = a.a - b.a
+        let db = a.b - b.b
+        return (dL * dL + da * da + db * db).squareRoot()
+    }
+
+    var okLab: OKLab {
+        let lr = RGBColor.linearize(r)
+        let lg = RGBColor.linearize(g)
+        let lb = RGBColor.linearize(b)
+        let l = 0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb
+        let m = 0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb
+        let s = 0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb
+        let l_ = cbrt(l)
+        let m_ = cbrt(m)
+        let s_ = cbrt(s)
+        return OKLab(
+            L: 0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_,
+            a: 1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_,
+            b: 0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_)
+    }
+
+    static func from(okLab lab: OKLab) -> RGBColor {
+        let l_ = lab.L + 0.3963377774 * lab.a + 0.2158037573 * lab.b
+        let m_ = lab.L - 0.1055613458 * lab.a - 0.0638541728 * lab.b
+        let s_ = lab.L - 0.0897333639 * lab.a - 1.2914855480 * lab.b
+        let l = l_ * l_ * l_
+        let m = m_ * m_ * m_
+        let s = s_ * s_ * s_
+        let lr = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s
+        let lg = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s
+        let lb = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+        return RGBColor(r: delinearize(lr), g: delinearize(lg), b: delinearize(lb))
+    }
+
+    /// Interpolate in OKLab so midpoints stay perceptually even (sRGB lerp muddies yellow↔green).
+    static func lerpOKLab(_ a: RGBColor, _ b: RGBColor, t: Double) -> RGBColor {
+        let x = min(1, max(0, t))
+        return from(okLab: a.okLab.lerp(to: b.okLab, t: x))
+    }
+
+    private static func linearize(_ c: Double) -> Double {
+        let x = min(1, max(0, c))
+        return x <= 0.0404482362771082 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4)
+    }
+
+    private static func delinearize(_ c: Double) -> Double {
+        let x = min(1, max(0, c))
+        if x <= 0.0031308 { return 12.92 * x }
+        return min(1, max(0, 1.055 * pow(x, 1.0 / 2.4) - 0.055))
+    }
+}
+
+/// OKLab coordinates (Björn Ottosson). `L` is perceptual lightness.
+struct OKLab: Equatable {
+    var L: Double
+    var a: Double
+    var b: Double
+
+    func lerp(to other: OKLab, t: Double) -> OKLab {
+        OKLab(L: L + (other.L - L) * t,
+              a: a + (other.a - a) * t,
+              b: b + (other.b - b) * t)
     }
 }
 
@@ -88,7 +157,8 @@ struct SlowestStretch: Equatable {
     var speedMph: Double
 }
 
-/// One contiguous stretch of nearly the same continuous color (one `MapPolyline`).
+/// One short piece of the route, used by tests. The summary map draws a true gradient
+/// from `HeatmapVertex` runs instead of these constant-color strokes.
 struct HeatmapStroke: Equatable, Identifiable {
     let id: Int
     let points: [GeoPoint]
@@ -97,40 +167,127 @@ struct HeatmapStroke: Equatable, Identifiable {
     let rgb: RGBColor
 }
 
-/// Packed result for the summary map: strokes, scale, legend, optional slowest marker.
+/// One sample along the heat-map path, with a continuous color after smoothing.
+struct HeatmapVertex: Equatable {
+    var point: GeoPoint
+    var mph: Double
+    var rgb: RGBColor
+    /// Fraction along *this run*, 0 at the run's start and 1 at its end (gradient renderer).
+    var location: Double
+    /// Cumulative path distance from the drive's first point, in meters.
+    var distanceMeters: Double
+}
+
+/// A contiguous run of vertices (a GPS hole with no valid speed starts a new run).
+struct HeatmapRun: Equatable {
+    var vertices: [HeatmapVertex]
+}
+
+/// Packed result for the summary map: gradient runs, scale, legend, optional slowest marker.
 struct DriveHeatmap: Equatable {
+    var runs: [HeatmapRun]
     var strokes: [HeatmapStroke]
     var scale: HeatmapScale
     var legend: HeatmapLegend
     var slowest: SlowestStretch?
 
     static let empty = DriveHeatmap(
+        runs: [],
         strokes: [],
         scale: HeatmapScale(lowerMph: 0, upperMph: 0, bucketCount: SpeedHeatmap.defaultBucketCount),
         legend: SpeedHeatmap.legend(for: HeatmapScale(lowerMph: 0, upperMph: 0, bucketCount: SpeedHeatmap.defaultBucketCount)),
         slowest: nil)
+
+    var vertices: [HeatmapVertex] { runs.flatMap(\.vertices) }
+
+    var hasPath: Bool { runs.contains { $0.vertices.count >= 2 } }
+
+    /// Vertices covering `[startMeters, endMeters]`, with interpolated ends so a chip highlight
+    /// matches the stretch even when samples sit elsewhere.
+    func vertices(from startMeters: Double, to endMeters: Double) -> [HeatmapVertex] {
+        let lo = min(startMeters, endMeters)
+        let hi = max(startMeters, endMeters)
+        var result: [HeatmapVertex] = []
+        for run in runs {
+            let verts = run.vertices
+            guard verts.count >= 2 else { continue }
+            let runLo = verts.first!.distanceMeters
+            let runHi = verts.last!.distanceMeters
+            if runHi < lo || runLo > hi { continue }
+            if let start = interpolatedVertex(in: verts, at: max(lo, runLo)) {
+                appendDistinct(&result, start)
+            }
+            for v in verts {
+                if v.distanceMeters > lo + 0.5 && v.distanceMeters < hi - 0.5 {
+                    appendDistinct(&result, v)
+                }
+            }
+            if let end = interpolatedVertex(in: verts, at: min(hi, runHi)) {
+                appendDistinct(&result, end)
+            }
+        }
+        return result
+    }
+
+    private func appendDistinct(_ result: inout [HeatmapVertex], _ vertex: HeatmapVertex) {
+        if let last = result.last, abs(last.distanceMeters - vertex.distanceMeters) < 0.5 {
+            result[result.count - 1] = vertex
+        } else {
+            result.append(vertex)
+        }
+    }
+
+    private func interpolatedVertex(in verts: [HeatmapVertex], at distance: Double) -> HeatmapVertex? {
+        guard let first = verts.first, let last = verts.last else { return nil }
+        if distance <= first.distanceMeters { return first }
+        if distance >= last.distanceMeters { return last }
+        for i in 0..<(verts.count - 1) {
+            let a = verts[i]
+            let b = verts[i + 1]
+            let lo = min(a.distanceMeters, b.distanceMeters)
+            let hi = max(a.distanceMeters, b.distanceMeters)
+            if distance < lo || distance > hi { continue }
+            let span = hi - lo
+            let t = span > 1e-9 ? (distance - lo) / span : 0
+            return HeatmapVertex(
+                point: GeoPoint(latitude: a.point.latitude + (b.point.latitude - a.point.latitude) * t,
+                                longitude: a.point.longitude + (b.point.longitude - a.point.longitude) * t),
+                mph: a.mph + (b.mph - a.mph) * t,
+                rgb: RGBColor.lerpOKLab(a.rgb, b.rgb, t: t),
+                location: a.location + (b.location - a.location) * t,
+                distanceMeters: distance)
+        }
+        return nil
+    }
 }
 
-/// Relative speed heatmap: percentile scale, median then a distance-weighted rolling average,
-/// continuous multi-hue ramp, mph legend.
+/// Relative speed heatmap: percentile scale, median then a short distance-weighted rolling
+/// average, perceptually even sequential ramp, mph legend, per-point (or ~50–100 m) vertices.
 enum SpeedHeatmap {
     static let defaultBucketCount = 9
     static let defaultSmoothWindow = 3
-    /// Rolling-average window on top of the median, about a quarter mile.
-    static let rollingWindowMiles = 0.25
-    static var rollingWindowMeters: Double { rollingWindowMiles * RouteDistance.metersPerMile }
-    /// Adjacent segments merge only when their continuous colors are this close (not 9-step buckets).
+    /// Rolling-average window on top of the median. A quarter mile flattened highway
+    /// variation into long plateaus; about 100 m still damps GPS jitter.
+    static let rollingWindowMeters = 100.0
+    /// Former window, kept so tests can compare the two.
+    static let legacyRollingWindowMiles = 0.25
+    static var legacyRollingWindowMeters: Double { legacyRollingWindowMiles * RouteDistance.metersPerMile }
+    /// Adjacent samples closer than this are collapsed (crawling GPS chatter).
+    static let minVertexSpacingMeters = 12.0
+    /// Long GPS steps get intermediate vertices so the gradient can blend, about 50–100 m.
+    static let maxVertexSpacingMeters = 80.0
+    /// Adjacent segments merge only when their continuous colors are this close (tests).
     static let mergeColorEpsilon = 0.012
 
-    /// Turbo-like red → orange → yellow → green → cyan → blue → violet.
+    /// Sequential amber (slow) → gold → green → teal → blue → indigo (fast).
+    /// Interpolated in OKLab. Amber, not police red (`Theme.warning`).
     static let ramp: [RGBColor] = [
-        RGBColor(r: 0.90, g: 0.10, b: 0.12),
-        RGBColor(r: 0.96, g: 0.48, b: 0.08),
-        RGBColor(r: 0.98, g: 0.86, b: 0.12),
-        RGBColor(r: 0.28, g: 0.76, b: 0.26),
-        RGBColor(r: 0.10, g: 0.80, b: 0.78),
-        RGBColor(r: 0.18, g: 0.40, b: 0.94),
-        RGBColor(r: 0.42, g: 0.16, b: 0.82),
+        RGBColor(r: 0.95, g: 0.52, b: 0.10),
+        RGBColor(r: 0.96, g: 0.78, b: 0.20),
+        RGBColor(r: 0.55, g: 0.84, b: 0.28),
+        RGBColor(r: 0.16, g: 0.74, b: 0.62),
+        RGBColor(r: 0.22, g: 0.50, b: 0.90),
+        RGBColor(r: 0.40, g: 0.24, b: 0.78),
     ]
 
     static func mph(fromMetersPerSecond mps: Double) -> Double {
@@ -149,11 +306,17 @@ enum SpeedHeatmap {
         let x = min(1, max(0, t)) * Double(stops.count - 1)
         let i = min(stops.count - 2, Int(x.rounded(.down)))
         let f = x - Double(i)
-        let a = stops[i]
-        let b = stops[i + 1]
-        return RGBColor(r: a.r + (b.r - a.r) * f,
-                        g: a.g + (b.g - a.g) * f,
-                        b: a.b + (b.b - a.b) * f)
+        // Return the stop itself at the ends so the legend and tests match the palette source exactly.
+        if f <= 1e-12 { return stops[i] }
+        if f >= 1 - 1e-12 { return stops[i + 1] }
+        return RGBColor.lerpOKLab(stops[i], stops[i + 1], t: f)
+    }
+
+    /// Dense samples of `rampColor` for a SwiftUI `LinearGradient`, so the legend uses the
+    /// same OKLab interpolation as the map (a 6-stop sRGB gradient would look jumpy).
+    static func legendSwatchColors(count: Int = 24) -> [RGBColor] {
+        let n = max(count, 2)
+        return (0..<n).map { rampColor(normalized: Double($0) / Double(n - 1)) }
     }
 
     /// Linear-interpolation percentile. `p` is 0...1. Non-finite values are dropped.
@@ -240,16 +403,18 @@ enum SpeedHeatmap {
         }
         let smoothed = distanceWeightedAverage(values: median, lengths: lengths)
         let scale = scale(mphValues: smoothed.compactMap { $0 }, bucketCount: bucketCount)
+        let runs = vertexRuns(points: points, lengths: lengths, smoothedMph: smoothed, scale: scale)
         return DriveHeatmap(
-            strokes: strokes(points: points, smoothedMph: smoothed, scale: scale),
+            runs: runs,
+            strokes: strokes(from: runs, scale: scale),
             scale: scale,
             legend: legend(for: scale),
             slowest: slowestStretch(points: points, smoothedMph: smoothed, window: max(window, 3)))
     }
 
-    /// Distance-weighted linear rolling average. `windowMeters` is the full window (about 0.25 mi);
-    /// a sample at the edge of the half-window has weight 0, the sample itself has weight 1.
-    /// `nil` samples stay `nil` and are ignored by neighbors.
+    /// Distance-weighted linear rolling average. `windowMeters` is the full window (default
+    /// about 100 m); a sample at the edge of the half-window has weight 0, the sample itself
+    /// has weight 1. `nil` samples stay `nil` and are ignored by neighbors.
     static func distanceWeightedAverage(values: [Double?],
                                         lengths: [Double],
                                         windowMeters: Double = rollingWindowMeters) -> [Double?] {
@@ -292,51 +457,137 @@ enum SpeedHeatmap {
         }
     }
 
+    /// Build contiguous vertex runs, sampling about every 50–100 m (or every GPS point
+    /// when the spacing is already in that range). A nil-speed hole starts a new run.
+    static func vertexRuns(points: [BreadcrumbPoint],
+                           lengths: [Double],
+                           smoothedMph: [Double?],
+                           scale: HeatmapScale) -> [HeatmapRun] {
+        guard points.count > 1,
+              lengths.count == points.count - 1,
+              smoothedMph.count == points.count - 1 else { return [] }
+        var runs: [HeatmapRun] = []
+        var current: [HeatmapVertex] = []
+
+        func flush() {
+            guard current.count >= 2 else {
+                current = []
+                return
+            }
+            runs.append(HeatmapRun(vertices: renormalizeLocations(current)))
+            current = []
+        }
+
+        func emit(point: GeoPoint, distance: Double, mph: Double, force: Bool) {
+            if !force, let last = current.last, distance - last.distanceMeters < minVertexSpacingMeters {
+                return
+            }
+            if force, let last = current.last, distance - last.distanceMeters < 3 {
+                current[current.count - 1] = HeatmapVertex(
+                    point: point,
+                    mph: mph,
+                    rgb: scale.color(forMph: mph),
+                    location: 0,
+                    distanceMeters: distance)
+                return
+            }
+            current.append(HeatmapVertex(
+                point: point,
+                mph: mph,
+                rgb: scale.color(forMph: mph),
+                location: 0,
+                distanceMeters: distance))
+        }
+
+        var cum = 0.0
+        for i in 0..<smoothedMph.count {
+            let len = max(0, lengths[i])
+            guard let mph = smoothedMph[i], mph.isFinite else {
+                if let last = current.last {
+                    emit(point: points[i].geo, distance: cum, mph: last.mph, force: true)
+                }
+                flush()
+                cum += len
+                continue
+            }
+            if current.isEmpty {
+                emit(point: points[i].geo, distance: cum, mph: mph, force: true)
+            }
+            if len > maxVertexSpacingMeters {
+                var d = cum + maxVertexSpacingMeters
+                let end = cum + len
+                while d < end - minVertexSpacingMeters {
+                    let t = (d - cum) / len
+                    let point = interpolate(points[i].geo, points[i + 1].geo, t: t)
+                    emit(point: point, distance: d, mph: mph, force: false)
+                    d += maxVertexSpacingMeters
+                }
+            }
+            let endMph: Double
+            if i + 1 < smoothedMph.count, let next = smoothedMph[i + 1], next.isFinite {
+                endMph = (mph + next) / 2
+            } else {
+                endMph = mph
+            }
+            emit(point: points[i + 1].geo, distance: cum + len, mph: endMph, force: true)
+            cum += len
+        }
+        flush()
+        return runs
+    }
+
+    static func renormalizeLocations(_ verts: [HeatmapVertex]) -> [HeatmapVertex] {
+        guard let first = verts.first, let last = verts.last else { return verts }
+        let span = last.distanceMeters - first.distanceMeters
+        if span <= 1e-9 {
+            return verts.enumerated().map { i, v in
+                var x = v
+                x.location = verts.count == 1 ? 0 : Double(i) / Double(verts.count - 1)
+                return x
+            }
+        }
+        return verts.map { v in
+            var x = v
+            x.location = (v.distanceMeters - first.distanceMeters) / span
+            return x
+        }
+    }
+
+    static func interpolate(_ a: GeoPoint, _ b: GeoPoint, t: Double) -> GeoPoint {
+        GeoPoint(latitude: a.latitude + (b.latitude - a.latitude) * t,
+                 longitude: a.longitude + (b.longitude - a.longitude) * t)
+    }
+
+    /// One short stroke per adjacent vertex pair, for tests and any leftover callers.
+    static func strokes(from runs: [HeatmapRun], scale: HeatmapScale) -> [HeatmapStroke] {
+        var result: [HeatmapStroke] = []
+        var nextID = 0
+        for run in runs {
+            let verts = run.vertices
+            guard verts.count >= 2 else { continue }
+            for i in 0..<(verts.count - 1) {
+                result.append(HeatmapStroke(id: nextID,
+                                            points: [verts[i].point, verts[i + 1].point],
+                                            bucket: scale.bucketIndex(verts[i].mph),
+                                            rgb: verts[i].rgb))
+                nextID += 1
+            }
+        }
+        return result
+    }
+
     static func strokes(points: [BreadcrumbPoint],
                         smoothedMph: [Double?],
                         scale: HeatmapScale) -> [HeatmapStroke] {
-        guard points.count > 1, smoothedMph.count == points.count - 1 else { return [] }
-        var result: [HeatmapStroke] = []
-        var current: [GeoPoint] = []
-        var currentBucket: Int?
-        var currentRGB: RGBColor?
-        var nextID = 0
-
-        func flush(bucket: Int?, rgb: RGBColor?) {
-            guard current.count >= 2, let rgb else {
-                current = []
-                currentBucket = nil
-                currentRGB = nil
-                return
-            }
-            result.append(HeatmapStroke(id: nextID,
-                                        points: current,
-                                        bucket: bucket ?? 0,
-                                        rgb: rgb))
-            nextID += 1
-            current = []
-            currentBucket = nil
-            currentRGB = nil
-        }
-
-        for i in 1..<points.count {
-            guard let mph = smoothedMph[i - 1] else {
-                flush(bucket: currentBucket, rgb: currentRGB)
-                continue
-            }
-            let rgb = scale.color(forMph: mph)
-            let bucket = scale.bucketIndex(mph)
-            if let currentRGB, colorsNearlyEqual(currentRGB, rgb) {
-                current.append(points[i].geo)
-            } else {
-                flush(bucket: currentBucket, rgb: currentRGB)
-                current = [points[i - 1].geo, points[i].geo]
-                currentBucket = bucket
-                currentRGB = rgb
+        var lengths: [Double] = []
+        lengths.reserveCapacity(max(0, points.count - 1))
+        if points.count > 1 {
+            for i in 1..<points.count {
+                lengths.append(points[i - 1].geo.distance(to: points[i].geo))
             }
         }
-        flush(bucket: currentBucket, rgb: currentRGB)
-        return result
+        let runs = vertexRuns(points: points, lengths: lengths, smoothedMph: smoothedMph, scale: scale)
+        return strokes(from: runs, scale: scale)
     }
 
     static func colorsNearlyEqual(_ a: RGBColor, _ b: RGBColor, epsilon: Double = mergeColorEpsilon) -> Bool {

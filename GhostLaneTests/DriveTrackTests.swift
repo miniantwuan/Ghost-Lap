@@ -52,20 +52,27 @@ final class DriveTrackTests: XCTestCase {
         XCTAssertGreaterThan(fast.g, crawl.g)
     }
 
-    func testHeatmapMergesSameBucketAndSplitsOnChange() {
+    func testHeatmapConstantSpeedIsOneRunAndAStepChangesColor() {
         // 2 m/s ≈ 4.5 mph (crawl); 30 m/s ≈ 67 mph (fast).
         let a = BreadcrumbPoint(lat: 40.0, lon: -74.0, t: 0, speed: 2)
         let b = BreadcrumbPoint(lat: 40.001, lon: -74.0, t: 10, speed: 2)
         let c = BreadcrumbPoint(lat: 40.002, lon: -74.0, t: 20, speed: 2)
         let d = BreadcrumbPoint(lat: 40.003, lon: -74.0, t: 30, speed: 30)
-        let merged = DriveTrack.heatmapStrokes(points: [a, b, c])
-        XCTAssertEqual(merged.count, 1)
-        XCTAssertEqual(merged.first?.points.count, 3)
+        let steady = DriveTrack.heatmap(points: [a, b, c])
+        XCTAssertEqual(steady.runs.count, 1)
+        XCTAssertGreaterThanOrEqual(steady.vertices.count, 2)
+        XCTAssertTrue(steady.hasPath)
+        // A near-constant crawl should not span a wide color range.
+        let first = steady.vertices.first!.rgb
+        let last = steady.vertices.last!.rgb
+        XCTAssertTrue(SpeedHeatmap.colorsNearlyEqual(first, last, epsilon: 0.08))
 
-        let split = DriveTrack.heatmapStrokes(points: [a, b, c, d])
-        XCTAssertGreaterThanOrEqual(split.count, 2)
-        XCTAssertNotEqual(split.first?.rgb, split.last?.rgb)
-        XCTAssertEqual(split[0].points.last, split[1].points.first)
+        let stepped = DriveTrack.heatmap(points: [a, b, c, d])
+        XCTAssertEqual(stepped.runs.count, 1, "a speed step is still one continuous path")
+        XCTAssertGreaterThan(stepped.vertices.first!.rgb.perceptualDistance(to: stepped.vertices.last!.rgb), 0.08)
+        let strokes = DriveTrack.heatmapStrokes(points: [a, b, c, d])
+        XCTAssertGreaterThanOrEqual(strokes.count, 2)
+        XCTAssertEqual(strokes[0].points.last, strokes[1].points.first)
     }
 
     func testStatsAverageIsDistanceOverTimeAndTopIsMaxResolved() {
