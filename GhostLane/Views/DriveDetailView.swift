@@ -14,6 +14,11 @@ struct DriveDetailView: View {
     @State private var selectedStretch = 0
     @State private var confirmCount = false
     @State private var confirmDontCount = false
+    @State private var showingSegments = false
+    @State private var lastDropped: GeoPoint?
+    @State private var pinHint: String?
+    @State private var cameraCenter: CLLocationCoordinate2D?
+    @Query(sort: \SavedSegment.createdAt) private var allSegments: [SavedSegment]
     @Environment(\.modelContext) private var modelContext
 
     private var isBest: Bool {
@@ -33,54 +38,7 @@ struct DriveDetailView: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            MapReader { proxy in
-                Map(position: $camera, interactionModes: [.pan, .zoom]) {
-                    ForEach(heatmap.strokes) { stroke in
-                        MapPolyline(coordinates: stroke.points.map(\.coordinate))
-                            .stroke(speedColor(stroke.rgb), lineWidth: 5)
-                    }
-                    if let first = points.first {
-                        Marker("Start", systemImage: "flag.fill", coordinate: first.geo.coordinate)
-                            .tint(Theme.accent)
-                    }
-                    if let last = points.last, points.count > 1 {
-                        Marker("End", systemImage: "flag.checkered", coordinate: last.geo.coordinate)
-                            .tint(Theme.good)
-                    }
-                    if let worst = comparison.worstLosingStretch, worst.mapPoints.count >= 2 {
-                        MapPolyline(coordinates: worst.mapPoints.map(\.coordinate))
-                            .stroke(Theme.behind, lineWidth: 8)
-                    }
-                    if let slowest = heatmap.slowest {
-                        Marker(slowestLabel(slowest), systemImage: "tortoise.fill", coordinate: slowest.midpoint.coordinate)
-                            .tint(Theme.warning)
-                    }
-                    ForEach(pinMarkers) { pin in
-                        Marker(pin.name, systemImage: "mappin", coordinate: pin.point.coordinate)
-                            .tint(Theme.accent)
-                    }
-                    if let pending = lastDropped {
-                        Marker("New pin", systemImage: "mappin.circle.fill", coordinate: pending.coordinate)
-                            .tint(Theme.good)
-                    }
-                }
-                .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
-                .mapControls {
-                    MapCompass()
-                }
-                .gesture(dropPinGesture(proxy))
-                .onMapCameraChange { cameraCenter = $0.camera.centerCoordinate }
-                .accessibilityAction(named: "Drop a pin on the path") {
-                    if let raw = cameraCenter.map({ GeoPoint($0) }) ?? points.dropFirst(points.count / 2).first?.geo {
-                        dropPin(at: raw)
-                    }
-                }
-            }
-            .frame(maxHeight: .infinity)
-            .frame(minHeight: 160)
-            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous))
-            .accessibilityLabel(mapAccessibilityLabel)
-            .accessibilityHint("Touch and hold the path to drop a pin and start a segment")
+            summaryMap
 
             if !heatmap.strokes.isEmpty {
                 speedLegend
@@ -315,12 +273,125 @@ struct DriveDetailView: View {
     }
 
 
-    private var matchingSegments: [(segment: SavedSegment, pass: SegmentPass)] {
-        allSegments.compactMap { segment in
+
+    // MARK: Summary map (broken out so the compiler can type-check it)
+
+    private struct ColoredSegment: Identifiable {
+        var id: String
+        var coordinates: [CLLocationCoordinate2D]
+        var color: Color
+        var width: CGFloat
+    }
+
+    private struct MapPinMark: Identifiable {
+        var id: String
+        var title: String
+        var systemImage: String
+        var coordinate: CLLocationCoordinate2D
+        var tint: Color
+    }
+
+    private var coloredSegments: [ColoredSegment] {
+        heatmap.strokes.map { stroke in
+            ColoredSegment(id: "heat-\(stroke.id)",
+                           coordinates: stroke.points.map(\.coordinate),
+                           color: speedColor(stroke.rgb),
+                           width: 5)
+        }
+    }
+
+    private var losingSegment: ColoredSegment? {
+        guard let worst = comparison.worstLosingStretch, worst.mapPoints.count >= 2 else { return nil }
+        return ColoredSegment(id: "losing",
+                              coordinates: worst.mapPoints.map(\.coordinate),
+                              color: Theme.behind,
+                              width: 8)
+    }
+
+    private var allMapPins: [MapPinMark] {
+        var pins: [MapPinMark] = []
+        if let first = points.first {
+            pins.append(MapPinMark(id: "start", title: "Start", systemImage: "flag.fill",
+                                   coordinate: first.geo.coordinate, tint: Theme.accent))
+        }
+        if let last = points.last, points.count > 1 {
+            pins.append(MapPinMark(id: "end", title: "End", systemImage: "flag.checkered",
+                                   coordinate: last.geo.coordinate, tint: Theme.good))
+        }
+        if let slowest = heatmap.slowest {
+            pins.append(MapPinMark(id: "slowest", title: slowestLabel(slowest), systemImage: "tortoise.fill",
+                                   coordinate: slowest.midpoint.coordinate, tint: Theme.warning))
+        }
+        for pin in pinMarkers {
+            pins.append(MapPinMark(id: pin.id, title: pin.name, systemImage: "mappin",
+                                   coordinate: pin.point.coordinate, tint: Theme.accent))
+        }
+        if let pending = lastDropped {
+            pins.append(MapPinMark(id: "pending", title: "New pin", systemImage: "mappin.circle.fill",
+                                   coordinate: pending.coordinate, tint: Theme.good))
+        }
+        return pins
+    }
+
+    @MapContentBuilder
+    private var summaryMapContent: some MapContent {
+        ForEach(coloredSegments) { segment in
+            MapPolyline(coordinates: segment.coordinates)
+                .stroke(segment.color, lineWidth: segment.width)
+        }
+        if let losing = losingSegment {
+            MapPolyline(coordinates: losing.coordinates)
+                .stroke(losing.color, lineWidth: losing.width)
+        }
+        ForEach(allMapPins) { pin in
+            Marker(pin.title, systemImage: pin.systemImage, coordinate: pin.coordinate)
+                .tint(pin.tint)
+        }
+    }
+
+    private var summaryMap: some View {
+        MapReader { proxy in
+            Map(position: $camera, interactionModes: [.pan, .zoom]) {
+                summaryMapContent
+            }
+            .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
+            .mapControls {
+                MapCompass()
+            }
+            .gesture(dropPinGesture(proxy))
+            .onMapCameraChange { context in
+                cameraCenter = context.camera.centerCoordinate
+            }
+            .accessibilityAction(named: "Drop a pin on the path") {
+                dropPinAtCameraCenter()
+            }
+        }
+        .frame(maxHeight: .infinity)
+        .frame(minHeight: 160)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous))
+        .accessibilityLabel(mapAccessibilityLabel)
+        .accessibilityHint("Touch and hold the path to drop a pin and start a segment")
+    }
+
+    private func dropPinAtCameraCenter() {
+        let mid: GeoPoint? = points.isEmpty ? nil : points[points.count / 2].geo
+        let raw: GeoPoint? = cameraCenter.map { GeoPoint($0) } ?? mid
+        if let raw {
+            dropPin(at: raw)
+        }
+    }
+
+    private struct MatchedSegment {
+        var segment: SavedSegment
+        var pass: SegmentPass
+    }
+
+    private var matchingSegments: [MatchedSegment] {
+        allSegments.compactMap { (segment: SavedSegment) -> MatchedSegment? in
             guard let pass = SegmentMatching.match(points: points, start: segment.start, end: segment.end) else {
                 return nil
             }
-            return (segment, pass)
+            return MatchedSegment(segment: segment, pass: pass)
         }
     }
 
@@ -334,7 +405,8 @@ struct DriveDetailView: View {
         var pins: [TrackPin] = (drive.route?.checkpoints ?? []).map {
             TrackPin(id: "cp-\($0.id.uuidString)", name: $0.name, point: $0.geo)
         }
-        for (segment, _) in matchingSegments {
+        for item in matchingSegments {
+            let segment = item.segment
             for (tag, point) in [("start", segment.start), ("end", segment.end)] {
                 let already = pins.contains { $0.point.distance(to: point) < 8 }
                 if !already {
@@ -407,7 +479,7 @@ struct DriveDetailView: View {
             return
         }
         if let start = lastDropped {
-            let name = SegmentMatching.nextSegmentName(existing: allSegments.map(\.name))
+            let name = SegmentMatching.nextSegmentName(existing: allSegments.map { $0.name })
             let segment = SavedSegment(name: name, start: start, end: snapped.point, sourceRouteID: drive.route?.id)
             modelContext.insert(segment)
             try? modelContext.save()

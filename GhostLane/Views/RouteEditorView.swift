@@ -263,9 +263,9 @@ struct RoutePointEditor: View {
 
     let title: String
     let accent: Color
-    var onFinish: ((GeoPoint, String) -> Void)? = nil
     @Binding var point: GeoPoint?
     @Binding var label: String
+    var onFinish: ((GeoPoint, String) -> Void)? = nil
 
     @State private var camera: MapCameraPosition = .automatic
     @State private var adjustingPin = false

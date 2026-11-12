@@ -155,6 +155,7 @@ struct RoutesView: View {
         }
     }
 
+    @ViewBuilder
     private func segmentRow(_ segment: SavedSegment) -> some View {
         let ranks = SegmentMatching.rankings(
             start: segment.start,
