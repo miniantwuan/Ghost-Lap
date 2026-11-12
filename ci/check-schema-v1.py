@@ -17,12 +17,13 @@ import sys
 from pathlib import Path
 
 SHIPPED = "fbd2c82"
-MODELS = ["Drive.swift", "SavedRoute.swift", "PoliceSighting.swift"]
-V2_ONLY_PROPERTIES = {
-    "Drive.swift": {"countOverride"},
-    "SavedRoute.swift": {"checkpointData"},
-    "PoliceSighting.swift": set(),
-}
+# (shipped basename at fbd2c82, V1 snapshot filename, V2-only stored properties)
+# V1 files are named *V1.swift so they do not collide with the live V2 sources in one target.
+MODELS = [
+    ("Drive.swift", "DriveV1.swift", {"countOverride"}),
+    ("SavedRoute.swift", "SavedRouteV1.swift", {"checkpointData"}),
+    ("PoliceSighting.swift", "PoliceSightingV1.swift", set()),
+]
 
 
 def repo_root() -> Path:
@@ -212,9 +213,9 @@ def main() -> int:
     if not v2_segment.is_file() or "extension GhostLaneSchemaV2" not in v2_segment.read_text():
         fail("SavedSegment must exist as a V2 model", errors)
 
-    for name in MODELS:
-        shipped = git_show(repo, f"{SHIPPED}:GhostLane/Models/{name}")
-        v1_path = repo / "GhostLane" / "Models" / "V1" / name
+    for shipped_name, v1_name, extra in MODELS:
+        shipped = git_show(repo, f"{SHIPPED}:GhostLane/Models/{shipped_name}")
+        v1_path = repo / "GhostLane" / "Models" / "V1" / v1_name
         if not v1_path.is_file():
             fail(f"missing V1 snapshot {v1_path}", errors)
             continue
@@ -223,41 +224,40 @@ def main() -> int:
             shipped_ext = extension_block(shipped, "GhostLaneSchemaV1")
             v1_ext = extension_block(v1, "GhostLaneSchemaV1")
         except ValueError as e:
-            fail(f"{name}: {e}", errors)
+            fail(f"{v1_name}: {e}", errors)
             continue
         if v1_ext != shipped_ext:
-            fail(f"{name}: V1 extension body does not match {SHIPPED} exactly", errors)
+            fail(f"{v1_name}: V1 extension body does not match {SHIPPED}:{shipped_name} exactly", errors)
             # Still compare properties so the report is useful.
         try:
             shipped_props = stored_properties(shipped)
             v1_props = stored_properties(v1)
         except ValueError as e:
-            fail(f"{name}: parse error: {e}", errors)
+            fail(f"{v1_name}: parse error: {e}", errors)
             continue
         if v1_props != shipped_props:
             fail(
-                f"{name}: V1 stored properties {v1_props!r} != {SHIPPED} {shipped_props!r}",
+                f"{v1_name}: V1 stored properties {v1_props!r} != {SHIPPED} {shipped_props!r}",
                 errors,
             )
         names = {p["name"] for p in v1_props}
-        extra = V2_ONLY_PROPERTIES[name]
         leaked = names & extra
         if leaked:
-            fail(f"{name}: V1 must not contain {sorted(leaked)} (those belong on V2)", errors)
+            fail(f"{v1_name}: V1 must not contain {sorted(leaked)} (those belong on V2)", errors)
         if "SavedSegment" in v1:
-            fail(f"{name}: V1 snapshot must not mention SavedSegment", errors)
+            fail(f"{v1_name}: V1 snapshot must not mention SavedSegment", errors)
 
         # V2 must be the shipped properties plus the documented additions (PoliceSighting unchanged).
-        v2_path = repo / "GhostLane" / "Models" / name
+        v2_path = repo / "GhostLane" / "Models" / shipped_name
         v2 = v2_path.read_text()
         if "extension GhostLaneSchemaV2" not in v2:
-            fail(f"{name}: live model must be an extension of GhostLaneSchemaV2", errors)
+            fail(f"{shipped_name}: live model must be an extension of GhostLaneSchemaV2", errors)
         v2_props = stored_properties(v2)
         v2_names = {p["name"] for p in v2_props}
         expected = names | extra
         if v2_names != expected:
             fail(
-                f"{name}: V2 stored properties {sorted(v2_names)} != V1 plus additions {sorted(expected)}",
+                f"{shipped_name}: V2 stored properties {sorted(v2_names)} != V1 plus additions {sorted(expected)}",
                 errors,
             )
         # Types/defaults/attributes of shared properties must be unchanged from fbd2c82.
@@ -265,7 +265,7 @@ def main() -> int:
         for p in v2_props:
             if p["name"] in shipped_by and p != shipped_by[p["name"]]:
                 fail(
-                    f"{name}: V2 property {p['name']} changed vs {SHIPPED}: {p} vs {shipped_by[p['name']]}",
+                    f"{shipped_name}: V2 property {p['name']} changed vs {SHIPPED}: {p} vs {shipped_by[p['name']]}",
                     errors,
                 )
 

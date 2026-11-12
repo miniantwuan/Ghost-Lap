@@ -25,6 +25,8 @@ workflows:
           source: true
       cancel_previous_builds: true
     scripts:
+      - name: Check Swift file basenames are unique per target
+        script: python3 ci/check-unique-swift-basenames.py
       - name: Build and test on iOS Simulator
         script: ./ci/simulator_build_and_test.sh
     artifacts:

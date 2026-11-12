@@ -26,6 +26,7 @@ targets:
     sources:
       # Everything under GhostLane/ is a source, including GhostLane/PrivacyInfo.xcprivacy, which XcodeGen bundles
       # as a resource automatically (the privacy manifest must stay in this folder).
+      # Swift basenames must be unique in this target (V1 snapshots are Models/V1/DriveV1.swift and so on).
       - path: GhostLane
         excludes:
           - Info.plist

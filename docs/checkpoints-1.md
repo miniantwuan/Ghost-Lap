@@ -40,7 +40,7 @@ Those stayed defaulted and optional-safe. A future model change should leave V1 
 
 The CEO approved a schema freeze so Anthony's already-installed `fbd2c82` store can open. This supersedes the "additive on V1" risk in section 3.
 
-- **V1** is a frozen snapshot of every `@Model` as shipped at `fbd2c82` (`Models/V1/`, taken with `git show fbd2c82:<path>`). It has `SavedRoute`, `Drive` and `PoliceSighting` only — no `countOverride`, no `checkpointData`, no `SavedSegment`. `versionIdentifier` is `Schema.Version(1, 0, 0)`, identical to `fbd2c82`.
+- **V1** is a frozen snapshot of every `@Model` as shipped at `fbd2c82` (`Models/V1/DriveV1.swift`, `SavedRouteV1.swift`, `PoliceSightingV1.swift`, taken with `git show fbd2c82:<path>`; unique basenames so they do not collide with the live V2 sources in one Xcode target). It has `SavedRoute`, `Drive` and `PoliceSighting` only — no `countOverride`, no `checkpointData`, no `SavedSegment`. `versionIdentifier` is `Schema.Version(1, 0, 0)`, identical to `fbd2c82`.
 - **V2** (`versionIdentifier` `2.0.0`) is those models plus the only stored-shape changes after `fbd2c82`: `Drive.countOverride` (`Bool? = nil`), `SavedRoute.checkpointData` (`Data = Data()`), and a new `SavedSegment` model. V2 also has the matching inits and computed helpers (`notCountedReason` passes the override; `checkpoints` wraps `checkpointData`).
 - `GhostLaneCurrentSchema` is V2. The app typealiases point at V2, so the rest of the code is unchanged. `AppStore` already builds `ModelContainer` from `Schema(versionedSchema: GhostLaneCurrentSchema.self)` with `migrationPlan: GhostLaneMigrationPlan.self`.
 - The plan's `schemas` are `[GhostLaneSchemaV1.self, GhostLaneSchemaV2.self]` and `stages` is `[.lightweight(fromVersion: GhostLaneSchemaV1.self, toVersion: GhostLaneSchemaV2.self)]`.
@@ -56,6 +56,8 @@ A real store-open test is **not feasible off-device** (SwiftData does not run on
 `ReCheckFixesTests` snapshot: omitted `waitingForStart` decodes as `false`; a full encode/decode round trip still matches.
 
 `SchemaFreezeTests`: runs `ci/check-schema-v1.py` so V1's stored properties match `fbd2c82` and V2 only adds `countOverride`, `checkpointData` and `SavedSegment`. This is not a store-open test.
+
+`UniqueSwiftBasenamesTests`: runs `ci/check-unique-swift-basenames.py` so no two Swift files in the GhostLane or GhostLaneTests target share a basename (the archive at `0addf36` failed on `Drive.stringsdata` because `Models/V1/Drive.swift` collided with `Models/Drive.swift`). The same script runs in the Codemagic `simulator-build` workflow.
 
 ## Compile and UI risks (not exercised in Linux `swift test`)
 

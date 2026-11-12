@@ -3,8 +3,9 @@ import SwiftData
 /// The versioned description of the stored data (SwiftData `VersionedSchema`).
 ///
 /// THE PATTERN (Apple's): each schema version is an enum that owns its `@Model` classes as NESTED types,
-/// so the V1 types are distinct snapshots from the live V2 types. V1 lives in `Models/V1/` and is a frozen
-/// copy of the models as shipped at `fbd2c82`. V2 lives in `Models/Drive.swift`, `SavedRoute.swift`,
+/// so the V1 types are distinct snapshots from the live V2 types. V1 lives in `Models/V1/` as `DriveV1.swift`,
+/// `SavedRouteV1.swift` and `PoliceSightingV1.swift` (unique basenames, so Xcode does not collide with the
+/// live V2 sources) and is a frozen copy of the models as shipped at `fbd2c82`. V2 lives in `Models/Drive.swift`, `SavedRoute.swift`,
 /// `PoliceSighting.swift` and `SavedSegment.swift`. The app's own names (`SavedRoute`, `Drive`,
 /// `PoliceSighting`, `SavedSegment`) are `typealias`es to the classes of the LATEST version, through
 /// `GhostLaneCurrentSchema`. App code never names a version.
