@@ -467,7 +467,7 @@ private struct HeatmapMapRepresentable: UIViewRepresentable {
                                      width: CGFloat,
                                      cap: CGLineCap) -> MKGradientPolylineRenderer {
             let renderer = MKGradientPolylineRenderer(polyline: poly)
-            var locations = unitLocations(for: poly, renderer: renderer, fallback: fallbackLocations)
+            var locations = unitLocations(fallback: fallbackLocations)
             // A count mismatch would skip setColors and leave MapKit's default
             // system-blue stroke — the flat periwinkle band on Anthony's phone.
             if colors.count >= 2, locations.count != colors.count {
@@ -483,31 +483,10 @@ private struct HeatmapMapRepresentable: UIViewRepresentable {
             return renderer
         }
 
-        /// Prefer the renderer's own unit distances so stops line up with the polyline;
-        /// fall back to our cumulative-distance locations if the API returns junk.
-        static func unitLocations(for polyline: MKPolyline,
-                                  renderer: MKGradientPolylineRenderer,
-                                  fallback: [CGFloat]) -> [CGFloat] {
-            let count = polyline.pointCount
-            var measured: [CGFloat] = []
-            measured.reserveCapacity(count)
-            if count >= 2 {
-                for index in 0..<count {
-                    measured.append(renderer.location(atPointIndex: index))
-                }
-            }
-            let chosen: [CGFloat]
-            if measured.count == count,
-               count >= 2,
-               (measured.first ?? 1) < 0.1,
-               (measured.last ?? 0) > 0.5 {
-                chosen = measured
-            } else if fallback.count == count {
-                chosen = fallback
-            } else {
-                chosen = fallback
-            }
-            return SpeedHeatmap.sanitizeLocations(chosen.map { Double($0) }).map { CGFloat($0) }
+        /// Our cumulative-distance locations (one per polyline vertex), sanitized to a
+        /// strictly increasing 0...1 sequence for `setColors(_:locations:)`.
+        static func unitLocations(fallback: [CGFloat]) -> [CGFloat] {
+            SpeedHeatmap.sanitizeLocations(fallback.map { Double($0) }).map { CGFloat($0) }
         }
 
         static func signature(_ runs: [HeatmapRun]) -> String {
