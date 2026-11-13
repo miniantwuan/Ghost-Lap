@@ -119,4 +119,32 @@ final class SightingAnalyzerTests: XCTestCase {
         let w = try XCTUnwrap(a.warnings(for: patterns, near: nearby, at: makeDate(2026, 10, 27, 7, 15)).first)
         XCTAssertEqual(w.distanceMeters, 1500, accuracy: 30)
     }
+
+    func testMixedTagsAtTheSameSpotAreSeparatePatterns() {
+        let s = [
+            SightingRecord(location: spotA, timestamp: makeDate(2026, 10, 20, 7, 10), tag: .police),
+            SightingRecord(location: spotA, timestamp: makeDate(2026, 10, 13, 7, 10), tag: .police),
+            SightingRecord(location: spotA, timestamp: makeDate(2026, 10, 20, 7, 15), tag: .hazard),
+            SightingRecord(location: spotA, timestamp: makeDate(2026, 10, 13, 7, 15), tag: .hazard),
+        ]
+        let patterns = analyzer.patterns(for: s, now: makeDate(2026, 10, 27, 7, 0))
+        XCTAssertEqual(patterns.count, 2)
+        let tags = Set(patterns.map { $0.tag })
+        XCTAssertEqual(tags, [.police, .hazard])
+        XCTAssertEqual(Set(patterns.map(\.id)).count, 2)
+    }
+
+    func testExpiredRecordsAreNotFilteredInsidePatterns() {
+        // Filtering expiry is the caller's job (the view / refreshPatterns). A Sept record
+        // older than 30 days is still considered when the caller passes it.
+        let s = [
+            SightingRecord(location: spotA, timestamp: makeDate(2026, 10, 20, 7, 10)),
+            SightingRecord(location: spotA, timestamp: makeDate(2026, 9, 15, 7, 10)),
+        ]
+        let now = makeDate(2026, 10, 27, 7, 0)
+        XCTAssertEqual(analyzer.cluster(s).first?.count, 2)
+        // Not enough lookback hits for a pattern (only one of the last 4 Tuesdays is Oct 20;
+        // Sept 15 is a Tuesday five-plus weeks back). Just assert the function accepts them.
+        _ = analyzer.patterns(for: s, now: now)
+    }
 }

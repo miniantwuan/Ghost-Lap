@@ -169,11 +169,17 @@ struct ReportNotice: Equatable, Identifiable {
     let id: UUID
     let kind: Kind
     let message: String
+    /// The marker just logged, so the snackbar can retag it. Nil for refusals.
+    let markerID: UUID?
+    let tag: MarkerTag?
 
-    init(id: UUID = UUID(), kind: Kind, message: String) {
+    init(id: UUID = UUID(), kind: Kind, message: String,
+         markerID: UUID? = nil, tag: MarkerTag? = nil) {
         self.id = id
         self.kind = kind
         self.message = message
+        self.markerID = markerID
+        self.tag = tag
     }
 
     /// How long the snackbar stays (seconds). Working notices stay until resolved.
@@ -188,10 +194,19 @@ struct ReportNotice: Equatable, Identifiable {
 
     var canUndo: Bool { kind == .logged }
 
-    static let loggedMessage = "Police report logged"
+    static func loggedMessage(for tag: MarkerTag = .police) -> String {
+        "\(tag.displayName) marker logged"
+    }
+
+    /// Police, the default tag — used by tests and as the fallback copy.
+    static let loggedMessage = "Police marker logged"
     static let workingMessage = "Getting a fresh GPS fix..."
-    /// Said (VoiceOver) when a report is logged.
-    static let loggedAnnouncement = "Police report logged. Double tap Undo to remove it."
+    /// Said (VoiceOver) when a marker is logged.
+    static func loggedAnnouncement(for tag: MarkerTag = .police) -> String {
+        "\(loggedMessage(for: tag)). Double tap Undo to remove it, or change the tag."
+    }
+
+    static let loggedAnnouncement = "Police marker logged. Double tap Undo to remove it, or change the tag."
     /// A duplicate tap (the report WAS logged a moment ago) must not replace the "logged + Undo" snackbar or make
     /// any haptic or announcement. Every other refusal is shown.
     static func showsRefusal(_ decision: ReportPolicy.Decision) -> Bool { decision != .duplicate }

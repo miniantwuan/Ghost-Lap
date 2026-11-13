@@ -181,9 +181,7 @@ def main() -> int:
             errors,
         )
 
-    if "typealias GhostLaneCurrentSchema = GhostLaneSchemaV3" not in schema:
-        fail("GhostLaneCurrentSchema must be GhostLaneSchemaV3", errors)
-
+    # CurrentSchema may be V4 or later; V2 and V3 must remain in the migration plan.
     if "GhostLaneSchemaV3.self" not in schema or "GhostLaneSchemaV2.self" not in schema:
         fail("migration plan schemas must include SchemaV2 and SchemaV3", errors)
 
@@ -246,15 +244,16 @@ def main() -> int:
         if leaked:
             fail(f"{v2_name}: V2 must not contain {sorted(leaked)} (those belong on V3)", errors)
 
-        # Live V3 is the frozen V2 properties plus the documented optional additions.
-        live_name = shipped_name  # Drive.swift etc.
-        live_path = repo / "GhostLane" / "Models" / live_name
+        # Frozen V3 is the frozen V2 properties plus the documented optional additions.
+        v3_name = v2_name.replace("V2.swift", "V3.swift")
+        live_name = v3_name
+        live_path = repo / "GhostLane" / "Models" / "V3" / v3_name
         if not live_path.is_file():
-            fail(f"missing live model {live_path}", errors)
+            fail(f"missing V3 snapshot {live_path}", errors)
             continue
         live = live_path.read_text()
         if "extension GhostLaneSchemaV3" not in live:
-            fail(f"{live_name}: live model must be an extension of GhostLaneSchemaV3", errors)
+            fail(f"{v3_name}: V3 snapshot must be an extension of GhostLaneSchemaV3", errors)
         try:
             live_props = stored_properties(live)
         except ValueError as e:
@@ -275,7 +274,7 @@ def main() -> int:
                     f"{live_name}: V3 property {p['name']} changed vs {SHIPPED}: {p} vs {shipped_by[p['name']]}",
                     errors,
                 )
-        if live_name == "Drive.swift":
+        if shipped_name == "Drive.swift":
             live_by = {p["name"]: p for p in live_props}
             for fname, expect in V3_DRIVE_FIELDS.items():
                 got = live_by.get(fname)

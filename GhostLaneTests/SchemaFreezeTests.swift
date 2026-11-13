@@ -2,8 +2,8 @@ import Foundation
 import XCTest
 
 /// Source-level checks that `GhostLaneSchemaV1` is a frozen snapshot of the models
-/// shipped at `fbd2c82`, and that `GhostLaneSchemaV2` is a frozen snapshot of the models
-/// shipped at `63241c6`. SwiftData cannot open a store on Linux, so these are not
+/// shipped at `fbd2c82`, `GhostLaneSchemaV2` at `63241c6`, and `GhostLaneSchemaV3` at
+/// `88d0ef6`. SwiftData cannot open a store on Linux, so these are not
 /// store-open tests — they run the `ci/check-schema-v*.py` scripts against `git show`.
 final class SchemaFreezeTests: XCTestCase {
     func testV1ModelsMatchShippedFbd2c82() throws {
@@ -51,6 +51,30 @@ final class SchemaFreezeTests: XCTestCase {
         XCTAssertEqual(proc.terminationStatus, 0,
                        "check-schema-v2.py failed (exit \(proc.terminationStatus)):\n\(stdout)\n\(stderr)")
         XCTAssertTrue(stdout.contains("V2 matches 63241c6"), stdout)
+        XCTAssertTrue(stdout.contains("store-open was not exercised"), stdout)
+    }
+
+    func testV3ModelsMatchShipped88d0ef6() throws {
+        let repo = try Self.repoRoot()
+        let script = repo.appendingPathComponent("ci/check-schema-v3.py")
+        XCTAssertTrue(FileManager.default.isReadableFile(atPath: script.path),
+                      "missing schema check script at \(script.path)")
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        proc.arguments = [script.path]
+        proc.currentDirectoryURL = repo
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = errPipe
+        try proc.run()
+        proc.waitUntilExit()
+        let stdout = Self.read(outPipe)
+        let stderr = Self.read(errPipe)
+        XCTAssertEqual(proc.terminationStatus, 0,
+                       "check-schema-v3.py failed (exit \(proc.terminationStatus)):\n\(stdout)\n\(stderr)")
+        XCTAssertTrue(stdout.contains("V3 matches 88d0ef6"), stdout)
         XCTAssertTrue(stdout.contains("store-open was not exercised"), stdout)
     }
 

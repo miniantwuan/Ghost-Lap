@@ -15,7 +15,7 @@ final class GroupETests: XCTestCase {
     }
 
     func testSpokenConfirmationAndRefusalReasons() {
-        XCTAssertEqual(ReportIntentSpeech.reply(for: .accept), "Police report logged")
+        XCTAssertEqual(ReportIntentSpeech.reply(for: .accept), "Police marker logged")
         XCTAssertEqual(ReportIntentSpeech.reply(for: .noFix), ReportPolicy.Decision.noFix.message)
         XCTAssertEqual(ReportIntentSpeech.reply(for: .staleFix), ReportPolicy.Decision.staleFix.message)
         XCTAssertEqual(ReportIntentSpeech.reply(for: .duplicate), ReportPolicy.Decision.duplicate.message)

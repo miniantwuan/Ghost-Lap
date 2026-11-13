@@ -33,13 +33,15 @@ struct HeatmapMapPin: Equatable, Identifiable {
     var tintR: Double
     var tintG: Double
     var tintB: Double
+    /// 1 for route pins and fresh or pinned markers; unpinned markers fade as they age. Default keeps existing call sites compiling.
+    var opacity: Double = 1
 
     var coordinate: CLLocationCoordinate2D {
         CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
     }
 
     var tintColor: UIColor {
-        UIColor(red: CGFloat(tintR), green: CGFloat(tintG), blue: CGFloat(tintB), alpha: 1)
+        UIColor(red: CGFloat(tintR), green: CGFloat(tintG), blue: CGFloat(tintB), alpha: CGFloat(opacity))
     }
 }
 
@@ -107,6 +109,7 @@ private final class HeatmapPinAnnotation: NSObject, MKAnnotation {
     let pinID: String
     let systemImage: String
     let tint: UIColor
+    let opacity: Double
     @objc dynamic var coordinate: CLLocationCoordinate2D
     var title: String?
 
@@ -114,6 +117,7 @@ private final class HeatmapPinAnnotation: NSObject, MKAnnotation {
         self.pinID = pin.id
         self.systemImage = pin.systemImage
         self.tint = pin.tintColor
+        self.opacity = pin.opacity
         self.coordinate = pin.coordinate
         self.title = pin.title
         super.init()
@@ -532,6 +536,9 @@ private struct HeatmapMapRepresentable: UIViewRepresentable {
             if let pin = annotation as? HeatmapPinAnnotation {
                 view.markerTintColor = pin.tint
                 view.glyphImage = UIImage(systemName: pin.systemImage)
+                view.alpha = CGFloat(pin.opacity)
+            } else {
+                view.alpha = 1
             }
             view.canShowCallout = false
             view.displayPriority = .required

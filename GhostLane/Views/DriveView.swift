@@ -4,7 +4,7 @@ import CoreLocation
 import UIKit
 import MapKit
 
-/// Home tab: start/stop a drive, see the live ghost delta, and report police with one tap.
+/// Home tab: start/stop a drive, see the live ghost delta, and drop a marker with one tap.
 struct DriveView: View {
     @Environment(DriveCoordinator.self) private var coordinator
     @Query(sort: \SavedRoute.createdAt) private var routes: [SavedRoute]
@@ -20,8 +20,17 @@ struct DriveView: View {
     @State private var usualPathRouteID: UUID?
     /// Refreshed by a timer so the Discard menu is not rebuilt inside a TimelineView (it could close while open).
     @State private var moving = false
+    @AppStorage(MarkerPreferences.tagRawKey) private var lastTagRaw: String = "police"
+    @AppStorage(MarkerPreferences.customLabelKey) private var lastCustomLabel: String = ""
+    @State private var customDraft = ""
+    @State private var showingCustomField = false
     private let movingClock = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
     private let clock = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
+
+    private var defaultTag: MarkerTag {
+        MarkerTag.resolve(tagRaw: lastTagRaw.isEmpty ? nil : lastTagRaw,
+                          customLabel: lastCustomLabel.isEmpty ? nil : lastCustomLabel)
+    }
 
     private var route: SavedRoute? { routes.selected(selectedRouteID) }
 
@@ -137,7 +146,7 @@ struct DriveView: View {
     private func drivingScreen(_ state: ActiveDriveState) -> some View {
         let route = routes.first { $0.id == state.routeID } ?? self.route
         // Built from @Query + the saved route, not from the GPS callback. A newly saved
-        // report is in `sightings` as soon as `reportPolice` inserts it, so its pin appears
+        // a marker is in `sightings` as soon as `dropMarker` inserts it, so its pin appears
         // on the next view turn — the Map content is this list, not a one-shot snapshot.
         let pins = liveMapPins(route: route, driveStartedAt: state.startedAt)
         return ZStack(alignment: .top) {
@@ -151,7 +160,7 @@ struct DriveView: View {
                     Marker(pin.title, systemImage: pin.systemImage,
                            coordinate: CLLocationCoordinate2D(latitude: pin.latitude,
                                                               longitude: pin.longitude))
-                        .tint(Self.livePinTint(pin.kind))
+                        .tint(Self.livePinTint(pin))
                 }
             }
             .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
@@ -426,7 +435,8 @@ struct DriveView: View {
             return LiveMapPins.Segment(id: seg.id, name: seg.name, start: seg.start, end: seg.end)
         }
         let reports = sightings.map {
-            LiveMapPins.Report(id: $0.id, point: $0.location, timestamp: $0.timestamp)
+            LiveMapPins.Report(id: $0.id, point: $0.location, timestamp: $0.timestamp,
+                               tag: $0.markerTag, isPinned: $0.isPinned)
         }
         return LiveMapPins.build(start: route?.start,
                                  end: route?.end,
@@ -437,13 +447,11 @@ struct DriveView: View {
                                  usualPath: path)
     }
 
-    /// Same tints as the summary start flag / finish pin and the Reports-tab police marker.
-    private static func livePinTint(_ kind: LiveMapPin.Kind) -> Color {
-        switch kind {
-        case .start, .checkpoint, .segmentEnd: return Theme.accent
-        case .destination, .segmentStart: return Theme.good
-        case .police: return Theme.warning
-        }
+    /// Same tints as the summary start flag / finish pin and the Markers-tab tag colors.
+    /// Police red is used only for a Police-tag marker. Opacity fades unpinned markers as they age.
+    private static func livePinTint(_ pin: LiveMapPin) -> Color {
+        let rgb = pin.tintRGB
+        return Color(red: rgb.r, green: rgb.g, blue: rgb.b).opacity(pin.opacity)
     }
 
     /// Updates `moving` from the latest fix, only while a drive is in progress.
@@ -478,51 +486,58 @@ struct DriveView: View {
 
     private func warningCard(_ warning: PatternWarning) -> some View {
         let analyzer = SightingAnalyzer()
+        let tag = warning.pattern.tag
         return VStack(alignment: .leading, spacing: 6) {
-            Label(WarningCue.headline(distanceMeters: warning.distanceMeters), systemImage: "exclamationmark.triangle.fill")
+            Label(WarningCue.headline(distanceMeters: warning.distanceMeters, tag: tag),
+                  systemImage: tag.systemImage)
                 .font(.headline)
-                .foregroundStyle(Theme.warning)
-            // Two short lines while driving. The "based only on your own reports" note lives on the Reports tab.
+                .foregroundStyle(tag.color)
+            // Two short lines while driving. The "based only on your own markers" note lives on the Markers tab.
             Text(analyzer.shortSummary(for: warning.pattern))
                 .font(.subheadline)
                 .foregroundStyle(Theme.textPrimary)
         }
-        .ghostCard(tint: Theme.warning.opacity(0.6))
+        .ghostCard(tint: tag.color.opacity(0.6))
     }
 
     private var reportButton: some View {
-        Button {
-            // The result (logged, or why not) shows in the snackbar; haptics come from onChange below.
-            coordinator.reportPolice()
+        let tag = defaultTag
+        let fill = tag == .police ? Theme.reportFill : tag.color
+        return Button {
+            // One tap drops immediately at the current spot with the last-used tag (Police if none).
+            // The snackbar can change the tag or Undo. No modal on the drive screen.
+            showingCustomField = false
+            customDraft = ""
+            coordinator.dropMarker(tag: nil)
         } label: {
             // Compact on purpose (about 68 pt tall): this is pinned on every Drive screen, so Stop stays above the fold.
             HStack(spacing: 14) {
-                Image(systemName: "exclamationmark.shield.fill")
+                Image(systemName: tag.systemImage)
                     .font(.system(size: 30))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Report police")
+                    Text("Drop a marker")
                         .font(.title3.weight(.bold))
-                    Text("Saves spot + time")
+                    Text(tag.displayName)
                         .font(.caption)
                 }
                 Spacer(minLength: 0)
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(tag == .police ? Theme.onAccent : tag.onColor)
             .padding(.horizontal, 18)
             .frame(maxWidth: .infinity, minHeight: 68)
             // Larger accessibility text sizes would make the pinned area eat the screen: cap it here.
             .dynamicTypeSize(...DynamicTypeSize.xLarge)
             .background(
-                Theme.reportFill,
+                fill,
                 in: RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(!coordinator.isAuthorized)
         .opacity(coordinator.isAuthorized ? 1 : 0.4)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Report police")
+        .accessibilityLabel("Drop a marker, \(tag.displayName)")
         .accessibilityHint(coordinator.isAuthorized
-                           ? "Logs your location and the time. You can undo it for a few seconds."
+                           ? "Drops a marker at your current spot. You can change the tag or undo for a few seconds."
                            : "Location is off. Allow location first.")
         .onChange(of: coordinator.reportNotice) { _, notice in
             guard let notice else { return }
@@ -531,7 +546,7 @@ struct DriveView: View {
                 break
             case .logged:
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
-                AccessibilityNotification.Announcement(ReportNotice.loggedAnnouncement).post()
+                AccessibilityNotification.Announcement(ReportNotice.loggedAnnouncement(for: notice.tag ?? tag)).post()
             case .refused:
                 UINotificationFeedbackGenerator().notificationOccurred(.error)
                 AccessibilityNotification.Announcement(notice.message).post()
@@ -541,37 +556,108 @@ struct DriveView: View {
         }
     }
 
-    /// Bottom snackbar above the report button: a big Undo after a report, or why nothing was logged.
+    /// Bottom snackbar above the drop button: Undo, tag chips, and why nothing was logged.
+    /// Stays in the existing safe-area inset (already above the tab bar). No modal.
     private func reportSnackbar(_ notice: ReportNotice) -> some View {
-        HStack(spacing: 12) {
-            Text(notice.message)
-                .font(.headline)
-                .foregroundStyle(Theme.textPrimary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: 8) {
             if notice.canUndo {
-                Button {
-                    coordinator.undoLastReport()
-                } label: {
-                    Text("Undo")
-                        .font(.title3.weight(.bold))
-                        .padding(.horizontal, 20)
-                        .frame(minHeight: 60)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(MarkerTag.presets, id: \.storageRaw) { tag in
+                            tagChip(tag, selected: notice.tag == tag)
+                        }
+                        tagChip(.custom(customDraft.isEmpty ? "Custom" : MarkerTag.sanitizeLabel(customDraft)),
+                                selected: notice.tag?.isCustom == true,
+                                title: "Custom")
+                    }
                 }
-                .buttonStyle(.borderedProminent)
+                .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                if showingCustomField {
+                    HStack(spacing: 8) {
+                        TextField("Custom label", text: $customDraft)
+                            .textFieldStyle(.plain)
+                            .foregroundStyle(Theme.textPrimary)
+                            .submitLabel(.done)
+                            .onSubmit { applyCustomTag() }
+                            .accessibilityLabel("Custom marker label")
+                        Button("Set") { applyCustomTag() }
+                            .font(.headline)
+                            .frame(minHeight: 44)
+                            .disabled(customDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 44)
+                    .background(Theme.background, in: RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous))
+                }
+            }
+            HStack(spacing: 12) {
+                Text(notice.message)
+                    .font(.headline)
+                    .foregroundStyle(Theme.textPrimary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if notice.canUndo {
+                    Button {
+                        coordinator.undoLastReport()
+                        showingCustomField = false
+                    } label: {
+                        Text("Undo")
+                            .font(.title3.weight(.bold))
+                            .padding(.horizontal, 20)
+                            .frame(minHeight: 60)
+                    }
+                    .buttonStyle(.borderedProminent)
                     .foregroundStyle(Theme.onAccent)
+                }
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous).stroke(Theme.warning.opacity(0.5), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous)
+                    .stroke((notice.tag ?? defaultTag).color.opacity(0.5), lineWidth: 1))
         .accessibilityElement(children: .contain)
-        // Cancellable timer: a new notice restarts it, so a second report cannot hide its own snackbar early.
+        // Cancellable timer: a new notice restarts it, so a second drop cannot hide its own snackbar early.
         .task(id: notice.id) {
             guard let seconds = notice.visibleSeconds else { return }
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             if Task.isCancelled { return }
+            showingCustomField = false
             coordinator.clearReportNotice(id: notice.id)
         }
+    }
+
+    private func tagChip(_ tag: MarkerTag, selected: Bool, title: String? = nil) -> some View {
+        let label = title ?? tag.displayName
+        return Button {
+            if title == "Custom" {
+                showingCustomField = true
+                if let current = coordinator.reportNotice?.tag, current.isCustom {
+                    customDraft = current.displayName
+                }
+            } else {
+                showingCustomField = false
+                coordinator.retagLastMarker(tag)
+            }
+        } label: {
+            Label(label, systemImage: tag.systemImage)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(selected ? tag.onColor : Theme.textPrimary)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .background(selected ? tag.color : Theme.background,
+                            in: Capsule())
+                .overlay(Capsule().stroke(tag.color.opacity(selected ? 0 : 0.6), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityHint(title == "Custom" ? "Type a custom label for this marker." : "Change the tag of the marker just dropped.")
+    }
+
+    private func applyCustomTag() {
+        let label = MarkerTag.sanitizeLabel(customDraft)
+        coordinator.retagLastMarker(.custom(label))
+        customDraft = label
+        showingCustomField = false
     }
 }

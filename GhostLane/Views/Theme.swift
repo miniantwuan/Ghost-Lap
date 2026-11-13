@@ -9,7 +9,7 @@ enum Theme {
     /// Dark label on `accent` (same RGB as `background`). Contrast vs mint is 14.81:1 (docs/ui-audit-fixes.md).
     static let onAccent = Color(red: 0.04, green: 0.05, blue: 0.08)
     static let ghost = Color(red: 0.62, green: 0.58, blue: 1.00)       // ghost violet
-    static let warning = Color(red: 1.00, green: 0.36, blue: 0.45)     // alert red — police / report only
+    static let warning = Color(red: 1.00, green: 0.36, blue: 0.45)     // alert red — Police tag only
     /// Amber for “behind the ghost” and History’s worst run, so that red stays for police (ui-audit P2-8).
     /// Keep in sync with ColorContrast.behind. Contrast vs background is about 11.2:1.
     static let behind = Color(red: 1.00, green: 0.72, blue: 0.22)
@@ -234,5 +234,20 @@ struct GhostShape: Shape {
                        control: CGPoint(x: x + w * 0.17, y: y + h * 0.78))
         p.closeSubpath()
         return p
+    }
+}
+
+extension MarkerTag {
+    /// SwiftUI color for this tag. Police red is only used for `.police`.
+    var color: Color {
+        let rgb = tintRGB
+        return Color(red: rgb.r, green: rgb.g, blue: rgb.b)
+    }
+
+    /// Text on a solid fill of this tag's color (mint Note needs dark text).
+    var onColor: Color {
+        let rgb = tintRGB
+        let luminance = 0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b
+        return luminance > 0.55 ? Color(red: 0.07, green: 0.09, blue: 0.10) : Color.white
     }
 }

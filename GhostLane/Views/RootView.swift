@@ -19,9 +19,9 @@ struct RootView: View {
             DriveView()
                 .tabItem { driveTabLabel }
                 .tag(RootTab.drive)
-            SightingsView()
-                .tabItem { Label("Reports", systemImage: "exclamationmark.shield.fill") }
-                .tag(RootTab.reports)
+            MarkersView()
+                .tabItem { Label("Markers", systemImage: "mappin.and.ellipse") }
+                .tag(RootTab.markers)
             RoutesView()
                 .tabItem { Label("Routes", systemImage: "map.fill") }
                 .tag(RootTab.routes)
@@ -63,9 +63,9 @@ struct RootView: View {
     }
 }
 
-/// Tab tags for `TabView(selection:)`. Internal names stay independent of the user-facing labels (Plan, Reports).
+/// Tab tags for `TabView(selection:)`. Internal names stay independent of the user-facing labels (Plan, Markers).
 private enum RootTab: Hashable {
-    case history, plan, drive, reports, routes
+    case history, plan, drive, markers, routes
 }
 
 /// Horizontal chips for the currently selected route, shared by Drive, Plan and History.

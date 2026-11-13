@@ -1,7 +1,7 @@
 import Foundation
 import SwiftData
 
-extension GhostLaneSchemaV3 {
+extension GhostLaneSchemaV4 {
     /// A route the user drives repeatedly (e.g. home -> work).
     @Model
     final class SavedRoute {

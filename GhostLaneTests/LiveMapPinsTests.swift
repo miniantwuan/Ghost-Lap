@@ -86,11 +86,12 @@ final class LiveMapPinsTests: XCTestCase {
                                         timestamp: Date(timeIntervalSince1970: 100))
         let pins = LiveMapPins.build(start: point(north: 0, east: 0),
                                      end: point(north: 2000, east: 0),
-                                     reports: [report])
-        XCTAssertEqual(pins.last?.kind, .police)
+                                     reports: [report],
+                                     now: Date(timeIntervalSince1970: 100))
+        XCTAssertEqual(pins.last?.kind, .marker(.police))
         XCTAssertEqual(pins.last?.systemImage, "exclamationmark.shield.fill")
         XCTAssertEqual(pins.last?.title, "Police")
-        XCTAssertEqual(pins.last?.id, "police-\(report.id.uuidString)")
+        XCTAssertEqual(pins.last?.id, "marker-\(report.id.uuidString)")
     }
 
     func testDistantReportIsExcludedUnlessPlacedThisDrive() {
@@ -104,10 +105,11 @@ final class LiveMapPinsTests: XCTestCase {
         let pins = LiveMapPins.build(start: point(north: 0, east: 0),
                                      end: point(north: 2000, east: 0),
                                      reports: [old, fresh],
-                                     driveStartedAt: started)
-        let police = pins.filter { $0.kind == .police }
+                                     driveStartedAt: started,
+                                     now: Date(timeIntervalSince1970: 200))
+        let police = pins.filter { $0.kind.isMarker }
         XCTAssertEqual(police.count, 1)
-        XCTAssertEqual(police.first?.id, "police-\(freshID.uuidString)",
+        XCTAssertEqual(police.first?.id, "marker-\(freshID.uuidString)",
                        "a report placed during the drive is shown immediately, even off the usual path")
     }
 
@@ -119,14 +121,16 @@ final class LiveMapPinsTests: XCTestCase {
         let pins = LiveMapPins.build(start: point(north: 0, east: 0),
                                      end: point(north: 2000, east: 0),
                                      reports: [onSpur],
-                                     usualPath: path)
-        XCTAssertTrue(pins.contains { $0.kind == .police })
+                                     usualPath: path,
+                                     now: Date(timeIntervalSince1970: 1))
+        XCTAssertTrue(pins.contains { $0.kind.isMarker })
         // Without the usual path, the same report is more than 400 m from the A–B chord.
         let without = LiveMapPins.build(start: point(north: 0, east: 0),
                                         end: point(north: 2000, east: 0),
                                         reports: [onSpur],
-                                        usualPath: [])
-        XCTAssertFalse(without.contains { $0.kind == .police })
+                                        usualPath: [],
+                                        now: Date(timeIntervalSince1970: 1))
+        XCTAssertFalse(without.contains { $0.kind.isMarker })
     }
 
     func testNearbyReportsAreDedupedKeepingTheNewest() {
@@ -136,10 +140,11 @@ final class LiveMapPinsTests: XCTestCase {
                                    timestamp: Date(timeIntervalSince1970: 20))
         let pins = LiveMapPins.build(start: point(north: 0, east: 0),
                                      end: point(north: 2000, east: 0),
-                                     reports: [a, b])
-        let police = pins.filter { $0.kind == .police }
+                                     reports: [a, b],
+                                     now: Date(timeIntervalSince1970: 20))
+        let police = pins.filter { $0.kind.isMarker }
         XCTAssertEqual(police.count, 1)
-        XCTAssertEqual(police.first?.id, "police-\(b.id.uuidString)")
+        XCTAssertEqual(police.first?.id, "marker-\(b.id.uuidString)")
     }
 
     func testReportsAreCapped() {
@@ -151,12 +156,13 @@ final class LiveMapPinsTests: XCTestCase {
         }
         let pins = LiveMapPins.build(start: point(north: 0, east: 0),
                                      end: point(north: 3000, east: 0),
-                                     reports: reports)
-        XCTAssertEqual(pins.filter { $0.kind == .police }.count, LiveMapPins.maxReports)
+                                     reports: reports,
+                                     now: Date(timeIntervalSince1970: 80))
+        XCTAssertEqual(pins.filter { $0.kind.isMarker }.count, LiveMapPins.maxReports)
         // Most recent first: the oldest of the kept set is report 30 (80-50), not 0.
-        let ids = Set(pins.filter { $0.kind == .police }.map(\.id))
-        XCTAssertTrue(ids.contains("police-\(reports[79].id.uuidString)"))
-        XCTAssertFalse(ids.contains("police-\(reports[0].id.uuidString)"))
+        let ids = Set(pins.filter { $0.kind.isMarker }.map(\.id))
+        XCTAssertTrue(ids.contains("marker-\(reports[79].id.uuidString)"))
+        XCTAssertFalse(ids.contains("marker-\(reports[0].id.uuidString)"))
     }
 
     func testPolicePinIsNotDroppedWhenItSitsOnTheStart() {
@@ -165,18 +171,20 @@ final class LiveMapPinsTests: XCTestCase {
                                         timestamp: Date(timeIntervalSince1970: 200))
         let pins = LiveMapPins.build(start: start, end: point(north: 2000, east: 0),
                                      reports: [report],
-                                     driveStartedAt: Date(timeIntervalSince1970: 100))
-        XCTAssertEqual(pins.map(\.kind), [.start, .destination, .police])
+                                     driveStartedAt: Date(timeIntervalSince1970: 100),
+                                     now: Date(timeIntervalSince1970: 200))
+        XCTAssertEqual(pins.map(\.kind), [.start, .destination, .marker(.police)])
     }
 
     // MARK: - Colors and IDs
 
     func testPoliceRedIsOnlyUsedForPolicePins() {
-        let police = LiveMapPin.Kind.police.tintRGB
+        let police = LiveMapPin.Kind.marker(.police).tintRGB
         XCTAssertEqual(police.r, 1.00)
         XCTAssertEqual(police.g, 0.36)
         XCTAssertEqual(police.b, 0.45)
-        for kind: LiveMapPin.Kind in [.start, .destination, .checkpoint, .segmentStart, .segmentEnd] {
+        for kind: LiveMapPin.Kind in [.start, .destination, .checkpoint, .segmentStart, .segmentEnd,
+                                   .marker(.speedTrap), .marker(.hazard), .marker(.note)] {
             let rgb = kind.tintRGB
             XCTAssertFalse(rgb.r == 1.00 && rgb.g == 0.36 && rgb.b == 0.45,
                            "\(kind) must not use police red")
@@ -213,5 +221,56 @@ final class LiveMapPinsTests: XCTestCase {
         let end = point(north: 2000, east: 0)
         XCTAssertTrue(LiveMapPins.isAlongRoute(point(north: 1000, east: 300), start: start, end: end))
         XCTAssertFalse(LiveMapPins.isAlongRoute(point(north: 1000, east: 800), start: start, end: end))
+    }
+
+    func testExpiredUnpinnedMarkerIsHiddenButPinnedStays() {
+        let start = point(north: 0, east: 0)
+        let end = point(north: 2000, east: 0)
+        let placed = Date(timeIntervalSince1970: 0)
+        let now = placed.addingTimeInterval(MarkerExpiry.defaultLifetime + 60)
+        let expired = LiveMapPins.Report(id: UUID(), point: point(north: 500, east: 0),
+                                         timestamp: placed, tag: .police, isPinned: false)
+        let pinned = LiveMapPins.Report(id: UUID(), point: point(north: 800, east: 0),
+                                        timestamp: placed, tag: .speedTrap, isPinned: true)
+        let pins = LiveMapPins.build(start: start, end: end, reports: [expired, pinned], now: now)
+        let markers = pins.filter(\.kind.isMarker)
+        XCTAssertEqual(markers.count, 1)
+        XCTAssertEqual(markers.first?.kind, .marker(.speedTrap))
+        XCTAssertEqual(markers.first?.systemImage, "speedometer")
+        XCTAssertEqual(markers.first?.opacity, 1)
+    }
+
+    func testSpeedTrapAndCustomMarkersUseTheirIconAndColor() {
+        let now = Date(timeIntervalSince1970: 100)
+        let trap = LiveMapPins.Report(id: UUID(), point: point(north: 400, east: 0),
+                                      timestamp: now, tag: .speedTrap)
+        let custom = LiveMapPins.Report(id: UUID(), point: point(north: 900, east: 0),
+                                        timestamp: now, tag: .custom("School"))
+        let pins = LiveMapPins.build(start: point(north: 0, east: 0),
+                                     end: point(north: 2000, east: 0),
+                                     reports: [trap, custom],
+                                     now: now)
+        let markers = pins.filter(\.kind.isMarker)
+        XCTAssertEqual(Set(markers.map(\.title)), ["Speed trap", "School"])
+        let trapPin = markers.first { $0.title == "Speed trap" }!
+        XCTAssertEqual(trapPin.systemImage, "speedometer")
+        XCTAssertEqual(trapPin.tintRGB.b, 1.00)
+        XCTAssertFalse(trapPin.tintRGB.r == 1.00 && trapPin.tintRGB.g == 0.36)
+        XCTAssertEqual(markers.first { $0.title == "School" }?.systemImage, "tag.fill")
+    }
+
+    func testAgedVisibleMarkerFades() {
+        let placed = Date(timeIntervalSince1970: 0)
+        let now = placed.addingTimeInterval(MarkerExpiry.defaultLifetime / 2)
+        let report = LiveMapPins.Report(id: UUID(), point: point(north: 500, east: 0),
+                                        timestamp: placed, tag: .hazard)
+        let pins = LiveMapPins.build(start: point(north: 0, east: 0),
+                                     end: point(north: 2000, east: 0),
+                                     reports: [report],
+                                     now: now)
+        let marker = pins.first { $0.kind.isMarker }!
+        XCTAssertEqual(marker.opacity, (1 + MarkerExpiry.minimumOpacity) / 2, accuracy: 0.02)
+        XCTAssertLessThan(marker.opacity, 1)
+        XCTAssertGreaterThan(marker.opacity, MarkerExpiry.minimumOpacity)
     }
 }

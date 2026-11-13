@@ -28,10 +28,10 @@ before, on the days and times you reported them.
    "If you leave now it usually takes X", "Leave in N minutes and you'll typically arrive at about the same
    time" (latest departure in the next 60 min whose predicted arrival is no later than leaving now), and a chart of
    predicted arrival by departure minute. During a drive it also shows how far ahead/behind your ghost you are.
-4. **Police sighting reports** – a one-tap button logs location + time. Reports are clustered within ~300 m;
+4. **Markers** – a one-tap Drive button drops a tagged marker at your current spot (last-used tag, or Police). Tags include Police, Speed trap, Hazard, Pothole, Construction, Note, or a custom label. Markers are clustered within ~300 m;
    patterns such as "Reported near here on 3 of the last 4 Tuesdays, usually 7:00 AM – 8:00 AM" are detected per
-   weekday, shown on a map, and trigger an on-screen warning and a short spoken cue (the app is always open on screen) when you approach a matching spot on a matching day/time. The Police tab says clearly that this is
-   based only on your own reports.
+   weekday and tag, shown on the Markers tab, and trigger an on-screen warning and a short spoken cue (the app is always open on screen) for Police and Speed trap when you approach a matching spot on a matching day/time. Unpinned markers fade from the map after 30 days (data is kept); pinned markers stay. The Markers tab says clearly that this is
+   based only on your own markers. See [docs/markers.md](docs/markers.md).
 5. **UI** – dark ghost theme, `Info.plist` location string. Location is **While Using only**: Ghost Lane tracks only while it is open on screen.
 
 Tuning knobs live in `PredictionConfig` (`Logic/PredictionEngine.swift`) and `SightingAnalyzer`
@@ -172,19 +172,19 @@ GhostLane/
 │   ├── Models/                     SwiftData @Model types
 │   │   ├── SavedRoute.swift        Route: name, start/end coordinates, geofence radius, auto-detect flag
 │   │   ├── Drive.swift             One timed run: departure, arrival, duration, weekday, breadcrumb data
-│   │   └── PoliceSighting.swift    One police report: location + timestamp
+│   │   └── PoliceSighting.swift    One map marker (entity name kept): location, time, tag, pin
 │   ├── Services/
 │   │   ├── DriveCoordinator.swift  CLLocationManager owner: geofences, auto start/stop, GPS recording,
-│   │   │                           ghost delta, police reports, warnings, notifications, resume after relaunch
+│   │   │                           ghost delta, markers, warnings, notifications, resume after relaunch
 │   │   └── MapSupport.swift        GeoPoint <-> CLLocationCoordinate2D helpers, map region fitting
 │   └── Views/
 │       ├── Theme.swift             Colors, card style, ghost shape, shared small views
 │       ├── RootView.swift          Tab bar, scene-phase handling, route picker
-│       ├── DriveView.swift         Start/stop, live timer + ghost delta, warnings, big "Report police" button
+│       ├── DriveView.swift         Start/stop, live timer + ghost delta, warnings, one-tap "Drop a marker"
 │       ├── PlanView.swift          "If you leave now…", wait-or-go advice, arrival timeline chart
 │       ├── HistoryView.swift       Stats tiles, duration charts, drive list
 │       ├── DriveDetailView.swift   Map of one drive with the ghost overlay
-│       ├── SightingsView.swift     Map of clusters, recurring patterns, reports, "own reports only" note
+│       ├── MarkersView.swift       Map of tagged markers, recurring patterns, pin toggle, "own markers only" note
 │       ├── RoutesView.swift        Route list, edit, delete, "create return trip"
 │       └── RouteEditorView.swift   Name, place search, map tap, current location, geofence radius
 └── GhostLaneTests/                 XCTest unit tests

@@ -25,6 +25,7 @@ struct DriveDetailView: View {
     @State private var placementMessage: String?
     @State private var cameraCenter: GeoPoint?
     @Query(sort: \SavedSegment.createdAt) private var allSegments: [SavedSegment]
+    @Query(sort: \PoliceSighting.timestamp, order: .reverse) private var sightings: [PoliceSighting]
     @Environment(\.modelContext) private var modelContext
 
     private var isBest: Bool {
@@ -135,6 +136,9 @@ struct DriveDetailView: View {
             Text("This run will not count toward your ghost, average or predictions.")
         }
         .task { loadTrack(resetCamera: true) }
+        .onChange(of: sightings.map(\.id)) { _, _ in
+            refreshMapPins()
+        }
         .sheet(isPresented: $showingSegments) {
             DriveSegmentsSheet(drive: drive, points: points)
         }
@@ -620,6 +624,25 @@ struct DriveDetailView: View {
             highlightVertices = draft.highlight.count >= 2
                 ? draftHighlightVertices(draft.highlight)
                 : []
+        }
+        let now = Date()
+        let path = points.map(\.geo)
+        let start = path.first
+        let end = path.last
+        for sighting in sightings {
+            guard MarkerExpiry.isVisible(pinned: sighting.isPinned, timestamp: sighting.timestamp, now: now) else { continue }
+            guard LiveMapPins.isAlongRoute(sighting.location, start: start, end: end, usualPath: path) else { continue }
+            let tag = sighting.markerTag
+            let rgb = tag.tintRGB
+            pins.append(HeatmapMapPin(id: "marker-\(sighting.id.uuidString)",
+                                      title: tag.displayName,
+                                      systemImage: tag.systemImage,
+                                      latitude: sighting.location.latitude,
+                                      longitude: sighting.location.longitude,
+                                      tintR: rgb.r, tintG: rgb.g, tintB: rgb.b,
+                                      opacity: MarkerExpiry.opacity(pinned: sighting.isPinned,
+                                                                    timestamp: sighting.timestamp,
+                                                                    now: now)))
         }
         mapPins = pins
     }

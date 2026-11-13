@@ -4,11 +4,16 @@ struct SightingRecord: Hashable, Identifiable {
     let id: UUID
     let location: GeoPoint
     let timestamp: Date
+    let tag: MarkerTag
+    let isPinned: Bool
 
-    init(id: UUID = UUID(), location: GeoPoint, timestamp: Date) {
+    init(id: UUID = UUID(), location: GeoPoint, timestamp: Date,
+         tag: MarkerTag = .police, isPinned: Bool = false) {
         self.id = id
         self.location = location
         self.timestamp = timestamp
+        self.tag = tag
+        self.isPinned = isPinned
     }
 }
 
@@ -23,9 +28,11 @@ struct SightingCluster: Identifiable, Hashable {
 }
 
 struct SightingPattern: Identifiable, Hashable {
-    var id: String { "\(clusterID)#\(weekday)" }
+    var id: String { "\(clusterID)#\(weekday)#\(tag.storageRaw)#\(tag.customLabel ?? "")" }
     let clusterID: String
     let center: GeoPoint
+    /// The tag this pattern was computed from. Mixed tags at one spot are not one pattern.
+    var tag: MarkerTag = .police
     /// Calendar weekday, 1 = Sunday ... 7 = Saturday.
     let weekday: Int
     /// Number of the considered past occurrences of this weekday with a report in the time window.
@@ -142,6 +149,18 @@ struct SightingAnalyzer {
 
     func patterns(for sightings: [SightingRecord], now: Date) -> [SightingPattern] {
         var output: [SightingPattern] = []
+        let byTag = Dictionary(grouping: sightings, by: { $0.tag })
+        for (tag, rows) in byTag {
+            output.append(contentsOf: patternsForSameTag(rows, now: now, tag: tag))
+        }
+        return output.sorted {
+            if $0.hits != $1.hits { return $0.hits > $1.hits }
+            return $0.totalReports > $1.totalReports
+        }
+    }
+
+    private func patternsForSameTag(_ sightings: [SightingRecord], now: Date, tag: MarkerTag) -> [SightingPattern] {
+        var output: [SightingPattern] = []
         for cluster in self.cluster(sightings) {
             for weekday in 1...7 {
                 let days = pastOccurrences(of: weekday, count: lookbackOccurrences, before: now)
@@ -176,16 +195,13 @@ struct SightingAnalyzer {
 
                 guard bestDays >= minimumHits else { continue }
                 output.append(SightingPattern(
-                    clusterID: cluster.id, center: cluster.center, weekday: weekday,
+                    clusterID: cluster.id, center: cluster.center, tag: tag, weekday: weekday,
                     hits: bestDays, outOf: days.count,
                     windowStartMinute: bestMin, windowEndMinute: bestMax,
                     totalReports: cluster.count))
             }
         }
-        return output.sorted {
-            if $0.hits != $1.hits { return $0.hits > $1.hits }
-            return $0.totalReports > $1.totalReports
-        }
+        return output
     }
 
     // MARK: Matching

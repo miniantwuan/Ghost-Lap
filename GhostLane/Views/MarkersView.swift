@@ -1,0 +1,377 @@
+import SwiftUI
+import SwiftData
+import MapKit
+
+/// Markers tab: the user's own tagged map markers, plus recurring weekday/time patterns that can filter by tag.
+struct MarkersView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Environment(DriveCoordinator.self) private var coordinator
+    @Query(sort: \PoliceSighting.timestamp, order: .reverse) private var sightings: [PoliceSighting]
+    @State private var camera: MapCameraPosition = .userLocation(fallback: .automatic)
+    @State private var pendingDelete: PoliceSighting?
+    @State private var editing: PoliceSighting?
+    @State private var filter: MarkerFilter = .all
+    @State private var mapCenter: GeoPoint?
+    @State private var customDraft = ""
+
+    private let analyzer = SightingAnalyzer()
+    private let now = Date()
+
+    private var visibleSightings: [PoliceSighting] {
+        sightings.filter { sighting in
+            MarkerExpiry.isVisible(pinned: sighting.isPinned, timestamp: sighting.timestamp, now: now)
+                && filter.matches(sighting.markerTag)
+        }
+    }
+
+    private var visibleRecords: [SightingRecord] {
+        visibleSightings.map(\.record)
+    }
+
+    private var patterns: [SightingPattern] {
+        analyzer.patterns(for: visibleRecords, now: now)
+    }
+
+    var body: some View {
+        NavigationStack {
+            GeometryReader { geo in
+                VStack(spacing: 0) {
+                    map(height: max(420, geo.size.height * 0.48))
+                    list
+                }
+            }
+            .ghostChrome(title: "Markers")
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Drop at center") { dropAtCenter() }
+                        .disabled(mapCenter == nil)
+                        .accessibilityLabel("Drop a marker at the map center")
+                        .accessibilityHint("Places a marker using your last-used tag. You can change the tag after.")
+                }
+            }
+            .confirmationDialog("Delete this marker?",
+                                isPresented: Binding(get: { pendingDelete != nil },
+                                                     set: { if !$0 { pendingDelete = nil } }),
+                                titleVisibility: .visible,
+                                presenting: pendingDelete) { sighting in
+                Button("Delete marker", role: .destructive) {
+                    modelContext.delete(sighting)
+                    try? modelContext.save()
+                    coordinator.refreshPatterns()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("This marker will be removed from this phone.")
+            }
+            .sheet(item: $editing) { sighting in
+                MarkerEditSheet(sighting: sighting) {
+                    try? modelContext.save()
+                    coordinator.refreshPatterns()
+                }
+            }
+        }
+    }
+
+    private func map(height: CGFloat) -> some View {
+        MapReader { proxy in
+            Map(position: $camera, interactionModes: [.pan, .zoom]) {
+                UserAnnotation()
+                ForEach(visibleSightings.prefix(50), id: \.id) { sighting in
+                    let tag = sighting.markerTag
+                    Marker(tag.displayName,
+                           systemImage: tag.systemImage,
+                           coordinate: sighting.location.coordinate)
+                        .tint(tag.color.opacity(MarkerExpiry.opacity(pinned: sighting.isPinned,
+                                                                     timestamp: sighting.timestamp,
+                                                                     now: now)))
+                }
+            }
+            .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
+            .mapControls {
+                MapUserLocationButton()
+                MapCompass()
+            }
+            .onMapCameraChange { context in
+                mapCenter = GeoPoint(context.camera.centerCoordinate)
+            }
+            .simultaneousGesture(dropPinGesture(proxy))
+            .frame(height: height)
+            .accessibilityLabel("Markers map")
+        }
+    }
+
+    /// Certain iOS 17 path: `LongPressGesture` has no location, so it is sequenced
+    /// before a zero-distance `DragGesture` whose location is converted with
+    /// `MapProxy.convert(_:from:)`, the same path as the route editor. There is no
+    /// certain iOS 17 API that gives a long-press location on SwiftUI `Map` directly.
+    /// "Drop at center" is the fallback if a press cannot be converted.
+    private func dropPinGesture(_ proxy: MapProxy) -> some Gesture {
+        LongPressGesture(minimumDuration: 0.5)
+            .sequenced(before: DragGesture(minimumDistance: 0))
+            .onEnded { value in
+                guard case .second(true, let drag) = value,
+                      let location = drag?.location,
+                      let coordinate = proxy.convert(location, from: .local) else { return }
+                coordinator.dropMarker(at: GeoPoint(coordinate))
+            }
+    }
+
+    private func dropAtCenter() {
+        guard let mapCenter else { return }
+        coordinator.dropMarker(at: mapCenter)
+    }
+
+    private var list: some View {
+        List {
+            Section {
+                filterChips
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                noteCard
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+            }
+
+            Section {
+                if patterns.isEmpty {
+                    Text("No patterns yet. A spot counts after 2 of the last 4 markers on the same weekday and around the same time, for the same tag.")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.textSecondary)
+                        .listRowBackground(Color.clear)
+                }
+                ForEach(patterns) { pattern in
+                    Button {
+                        camera = .region(MKCoordinateRegion(
+                            center: pattern.center.coordinate,
+                            span: MKCoordinateSpan(latitudeDelta: 0.03, longitudeDelta: 0.03)))
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label("\(pattern.tag.displayName) · \(analyzer.weekdayName(pattern.weekday)) · \(pattern.hits)/\(pattern.outOf)",
+                                  systemImage: pattern.tag.systemImage)
+                                .font(.headline)
+                                .foregroundStyle(pattern.tag.color)
+                            Text(analyzer.summary(for: pattern, nearHere: false))
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.textPrimary)
+                            Text("\(pattern.totalReports) marker\(pattern.totalReports == 1 ? "" : "s") at this spot in total")
+                                .font(.caption)
+                                .foregroundStyle(Theme.textSecondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(pattern.tag.displayName), \(analyzer.weekdayName(pattern.weekday)), \(pattern.hits) of \(pattern.outOf)")
+                    .accessibilityHint("Shows this pattern on the map")
+                    .listRowBackground(Theme.card)
+                }
+            } header: {
+                SectionTitle("Recurring patterns")
+            }
+
+            Section {
+                if visibleSightings.isEmpty {
+                    Text(emptyListCopy)
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.textSecondary)
+                        .listRowBackground(Color.clear)
+                }
+                ForEach(visibleSightings.prefix(50), id: \.id) { s in
+                    let tag = s.markerTag
+                    Button {
+                        camera = .region(MKCoordinateRegion(
+                            center: s.location.coordinate,
+                            span: MKCoordinateSpan(latitudeDelta: 0.02, longitudeDelta: 0.02)))
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: tag.systemImage)
+                                .foregroundStyle(tag.color)
+                                .frame(width: 28)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(tag.displayName)
+                                    .foregroundStyle(Theme.textPrimary)
+                                Text(s.isPinned ? "Pinned" : MarkerExpiry.ageLabel(timestamp: s.timestamp, now: now))
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.textSecondary)
+                            }
+                            Spacer(minLength: 0)
+                            Button {
+                                s.isPinned.toggle()
+                                try? modelContext.save()
+                                coordinator.refreshPatterns()
+                            } label: {
+                                Image(systemName: s.isPinned ? "pin.fill" : "pin")
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(s.isPinned ? Theme.accent : Theme.textSecondary)
+                                    .frame(minWidth: 44, minHeight: 44)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(s.isPinned ? "Unpin" : "Pin")
+                            .accessibilityHint(s.isPinned
+                                               ? "Pinned markers stay on the map forever."
+                                               : "Pin this marker so it does not fade after 30 days.")
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(MarkerExpiry.accessibilityLabel(tag: tag, pinned: s.isPinned,
+                                                                        timestamp: s.timestamp, now: now))
+                    .accessibilityHint("Shows this marker on the map")
+                    .listRowBackground(Theme.card)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button("Delete", systemImage: "trash", role: .destructive) {
+                            pendingDelete = s
+                        }
+                        Button("Edit", systemImage: "pencil") {
+                            editing = s
+                        }
+                        .tint(Theme.ghost)
+                    }
+                }
+            } header: {
+                SectionTitle("Recent markers")
+            } footer: {
+                if !visibleSightings.isEmpty {
+                    Text("Swipe a marker to edit or delete it. Pin a marker so it stays visible past 30 days. Unpinned markers fade from the map after 30 days; they are not deleted.")
+                }
+            }
+        }
+        .ghostList()
+    }
+
+    private var emptyListCopy: String {
+        if sightings.isEmpty {
+            return "Drop a marker on the Drive tab, touch and hold this map, or use Drop at center."
+        }
+        if filter == .all {
+            return "Every unpinned marker is older than 30 days. Pin one to bring it back, or drop a new marker."
+        }
+        return "No \(filter.title.lowercased()) markers are visible. Try All, or drop a new marker."
+    }
+
+    private var filterChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(MarkerFilter.allCases) { item in
+                    let selected = filter == item
+                    Button {
+                        filter = item
+                    } label: {
+                        Text(item.title)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(selected ? Theme.onAccent : Theme.textPrimary)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 44)
+                            .background(selected ? Theme.accent : Theme.card, in: Capsule())
+                            .overlay(Capsule().stroke(Theme.cardStroke, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(item.title)
+                    .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
+                }
+            }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .accessibilityLabel("Filter markers by tag")
+    }
+
+    private var noteCard: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "info.circle.fill")
+                .foregroundStyle(Theme.ghost)
+            Text("Based only on your own markers. Ghost Lap has no shared or live data, so no warning does not mean no police. Obey posted limits and local laws, and don't use the app in ways that distract you while driving.")
+                .font(.footnote)
+                .foregroundStyle(Theme.textSecondary)
+        }
+        .ghostCard(tint: Theme.ghost.opacity(0.35))
+    }
+}
+
+/// Tag and pin editor. Shown from the Markers tab, never as a modal on Drive.
+private struct MarkerEditSheet: View {
+    @Bindable var sighting: PoliceSighting
+    var onSave: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var customDraft: String = ""
+    @State private var picked: MarkerTag = .police
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(MarkerTag.presets, id: \.storageRaw) { tag in
+                        Button {
+                            picked = tag
+                            sighting.markerTag = tag
+                        } label: {
+                            HStack {
+                                Label(tag.displayName, systemImage: tag.systemImage)
+                                    .foregroundStyle(tag.color)
+                                Spacer()
+                                if picked == tag {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(Theme.accent)
+                                }
+                            }
+                        }
+                        .listRowBackground(Theme.card)
+                        .accessibilityAddTraits(picked == tag ? [.isSelected, .isButton] : .isButton)
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Custom")
+                            .font(.headline)
+                            .foregroundStyle(Theme.textPrimary)
+                        TextField("Label", text: $customDraft)
+                            .foregroundStyle(Theme.textPrimary)
+                            .submitLabel(.done)
+                            .onSubmit { applyCustom() }
+                            .accessibilityLabel("Custom marker label")
+                        Button("Use this label") { applyCustom() }
+                            .disabled(customDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .frame(minHeight: 44)
+                    }
+                    .listRowBackground(Theme.card)
+                } header: {
+                    SectionTitle("Tag")
+                }
+
+                Section {
+                    Toggle(isOn: Binding(
+                        get: { sighting.isPinned },
+                        set: { sighting.isPinned = $0 }
+                    )) {
+                        Label(sighting.isPinned ? "Pinned, stays forever" : "Pin this marker",
+                              systemImage: sighting.isPinned ? "pin.fill" : "pin")
+                    }
+                    .listRowBackground(Theme.card)
+                    .tint(Theme.accent)
+                    Text(sighting.isPinned
+                         ? "Pinned markers stay on the map and in patterns. They never fade."
+                         : "Unpinned markers fade from maps after 30 days. The data stays on this phone.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.textSecondary)
+                        .listRowBackground(Color.clear)
+                }
+            }
+            .ghostList()
+            .ghostChrome(title: "Edit marker")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        onSave()
+                        dismiss()
+                    }
+                }
+            }
+            .onAppear {
+                picked = sighting.markerTag
+                if picked.isCustom { customDraft = picked.displayName }
+            }
+            .onDisappear { onSave() }
+        }
+    }
+
+    private func applyCustom() {
+        let tag = MarkerTag.custom(MarkerTag.sanitizeLabel(customDraft))
+        picked = tag
+        sighting.markerTag = tag
+    }
+}

@@ -60,16 +60,24 @@ struct ReportPolicy {
 enum WarningCue {
     static let spokenText = "Police reported near here before."
 
+    static func spokenText(for tag: MarkerTag) -> String {
+        switch tag {
+        case .police: return spokenText
+        case .speedTrap: return "Speed trap reported near here before."
+        default: return "\(tag.displayName) reported near here before."
+        }
+    }
+
     /// Headline of the warning card: "Police spot ~400 m". The distance is rounded down to 100 m, never below 100.
-    static func headline(distanceMeters: Double) -> String {
-        "Police spot ~\(max(100, Int(distanceMeters / 100) * 100)) m"
+    static func headline(distanceMeters: Double, tag: MarkerTag = .police) -> String {
+        "\(tag.displayName) spot ~\(max(100, Int(distanceMeters / 100) * 100)) m"
     }
 }
 
 /// Spoken and Siri-dialog wording for a police report (the App Intent and the lock guard). Never includes a coordinate.
 enum ReportIntentSpeech {
     /// Spoken when the store cannot be written because the phone is locked.
-    static let lockedMessage = "Unlock your phone to log a report."
+    static let lockedMessage = "Unlock your phone to drop a marker."
     static let notReadyMessage = "Ghost Lap is not ready yet."
 
     /// A report writes to the store, so it must not run while protected data is unavailable.
@@ -80,7 +88,7 @@ enum ReportIntentSpeech {
         guard canWrite(protectedDataAvailable: protectedDataAvailable) else { return lockedMessage }
         guard let notice else { return ReportNotice.refusedMessage(nil) }
         switch notice.kind {
-        case .logged: return ReportNotice.loggedMessage
+        case .logged: return notice.message
         case .working: return ReportNotice.workingMessage
         case .refused, .info: return notice.message
         }
@@ -89,7 +97,7 @@ enum ReportIntentSpeech {
     /// Maps a `ReportPolicy` decision to the spoken confirmation or reason (no coordinates).
     static func reply(for decision: ReportPolicy.Decision) -> String {
         switch decision {
-        case .accept: return ReportNotice.loggedMessage
+        case .accept: return ReportNotice.loggedMessage(for: .police)
         case .noFix, .staleFix, .duplicate: return decision.message ?? ReportNotice.refusedMessage(nil)
         }
     }

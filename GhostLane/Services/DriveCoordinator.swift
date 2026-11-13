@@ -104,6 +104,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     @ObservationIgnored private var reportPolicy = ReportPolicy()
     @ObservationIgnored private var lastReportPoint: GeoPoint?
     @ObservationIgnored private var lastReportID: UUID?
+    /// Tag chosen for a report that is waiting on a fresh GPS fix. Not observed (hot path).
+    @ObservationIgnored private var pendingMarkerTag: MarkerTag?
     /// Protected, backup-excluded folder with the drive snapshot (nil if it could not be prepared: then nothing is persisted).
     @ObservationIgnored private var storage: ProtectedStorage?
     /// A report tap is waiting for a one-shot fresh fix (`requestLocation`).
@@ -808,16 +810,14 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         }
     }
 
-    // MARK: Police reports
+    // MARK: Markers
 
-    /// Log a sighting at the current location (`ReportPolicy`: debounce, and a usable GPS fix).
-    /// A fix up to 15 s old is used, or up to 2 minutes old if the phone is standing still (no new fixes arrive
-    /// while parked). Otherwise one fresh fix is requested and the report is logged when it arrives (`.pending`),
-    /// or refused after 4 seconds. Every result shows in `reportNotice` (logged with Undo, or refused with the reason).
-    /// The report stays on this phone.
+    /// Drop a marker at the current GPS fix (or at `point` when the user long-presses a map).
+    /// Default tag is the last used tag, or Police. Siri "report police" calls `reportPolice`,
+    /// which always uses the Police tag. A marker stays on this phone.
     @discardableResult
-    func reportPolice(allowFreshFix: Bool = true) -> ReportOutcome {
-        // A write while protected data is unavailable would fail or silently drop. Refuse with a reason (group e).
+    func dropMarker(tag: MarkerTag? = nil, at point: GeoPoint? = nil, allowFreshFix: Bool = true) -> ReportOutcome {
+        let resolved = tag ?? MarkerPreferences.lastTag()
         guard ReportIntentSpeech.canWrite(protectedDataAvailable: protectedDataAvailable) else {
             reportNotice = ReportNotice(kind: .refused, message: ReportNotice.refusedMessage(ReportIntentSpeech.lockedMessage))
             return .refused
@@ -827,6 +827,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             return .refused
         }
         let now = Date()
+        if let point {
+            return commitMarker(tag: resolved, point: point, now: now, container: container)
+        }
         let fixLocation = lastLocation ?? manager.location
         let previous: (point: GeoPoint, time: Date)? = {
             guard let p = lastReportPoint, let t = lastReportAt else { return nil }
@@ -838,29 +841,72 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             speed: fixLocation.flatMap { BreadcrumbPoint.validSpeed($0.speed) },
             lastReport: previous)
         if decision.needsFreshFix, allowFreshFix, isAuthorized {
+            pendingMarkerTag = resolved
             requestFreshFixForReport()
             return .pending
         }
         if decision != .accept {
-            // A duplicate tap means the report WAS logged moments ago: leave the "logged + Undo" snackbar alone, silently.
             if ReportNotice.showsRefusal(decision) {
                 reportNotice = ReportNotice(kind: .refused, message: ReportNotice.refusedMessage(decision.message))
             } else if let quiet = ReportNotice.duplicateNotice(current: reportNotice) {
-                // The Undo snackbar is gone (6 s) but the 10 s duplicate window is still open: say so quietly.
                 reportNotice = quiet
             }
             return .refused
         }
         guard let loc = fixLocation else { return .refused }
-        let sighting = PoliceSighting(location: GeoPoint(loc.coordinate), timestamp: now)
+        return commitMarker(tag: resolved, point: GeoPoint(loc.coordinate), now: now, container: container)
+    }
+
+    /// Siri "report police" (and any caller that must force the Police tag). The Drive button calls `dropMarker(tag: nil)` so it uses the last-used tag.
+    @discardableResult
+    func reportPolice(allowFreshFix: Bool = true) -> ReportOutcome {
+        dropMarker(tag: .police, allowFreshFix: allowFreshFix)
+    }
+
+    private func commitMarker(tag: MarkerTag, point: GeoPoint, now: Date, container: ModelContainer) -> ReportOutcome {
+        let previous: (point: GeoPoint, time: Date)? = {
+            guard let p = lastReportPoint, let t = lastReportAt else { return nil }
+            return (point: p, time: t)
+        }()
+        // Debounce still applies for an explicit map drop at the same spot.
+        if let last = previous,
+           now.timeIntervalSince(last.time) < reportPolicy.debounceSeconds,
+           last.point.distance(to: point) <= reportPolicy.sameSpotMeters {
+            if let quiet = ReportNotice.duplicateNotice(current: reportNotice) {
+                reportNotice = quiet
+            }
+            return .refused
+        }
+        let sighting = PoliceSighting(location: point, timestamp: now, tag: tag)
         container.mainContext.insert(sighting)
         try? container.mainContext.save()
         lastReportAt = sighting.timestamp
-        lastReportPoint = GeoPoint(loc.coordinate)
+        lastReportPoint = point
         lastReportID = sighting.id
-        reportNotice = ReportNotice(kind: .logged, message: ReportNotice.loggedMessage)
+        MarkerPreferences.setLastTag(tag)
+        reportNotice = ReportNotice(kind: .logged,
+                                    message: ReportNotice.loggedMessage(for: tag),
+                                    markerID: sighting.id,
+                                    tag: tag)
         refreshPatterns()
         return .logged
+    }
+
+    /// Change the tag of the marker just dropped (Drive snackbar chips). Updates last-used.
+    func retagLastMarker(_ tag: MarkerTag) {
+        guard let container, let id = lastReportID else { return }
+        let descriptor = FetchDescriptor<PoliceSighting>(predicate: #Predicate<PoliceSighting> { $0.id == id })
+        guard let sighting = (try? container.mainContext.fetch(descriptor))?.first else { return }
+        sighting.markerTag = tag
+        try? container.mainContext.save()
+        MarkerPreferences.setLastTag(tag)
+        if let notice = reportNotice, notice.kind == .logged, notice.markerID == id {
+            reportNotice = ReportNotice(kind: .logged,
+                                        message: ReportNotice.loggedMessage(for: tag),
+                                        markerID: id,
+                                        tag: tag)
+        }
+        refreshPatterns()
     }
 
     /// Siri / App Intent path: same `reportPolice` rules, then wait out a pending fresh-fix so the spoken result
@@ -868,6 +914,15 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     /// (`requestFreshFixForReport` will not start a second one).
     func performReportPoliceIntent() async -> String {
         _ = reportPolice()
+        return await waitForPendingMarkerSpeech()
+    }
+
+    func performDropMarkerIntent(tag: MarkerTag?) async -> String {
+        _ = dropMarker(tag: tag)
+        return await waitForPendingMarkerSpeech()
+    }
+
+    private func waitForPendingMarkerSpeech() async -> String {
         if pendingReport {
             let deadline = Date().addingTimeInterval(5)
             while pendingReport, Date() < deadline {
@@ -877,7 +932,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         return ReportIntentSpeech.spoken(protectedDataAvailable: protectedDataAvailable, notice: reportNotice)
     }
 
-    /// Undo for the report just logged: deletes it and clears the debounce so the driver can report again right away.
+        /// Undo for the report just logged: deletes it and clears the debounce so the driver can report again right away.
     func undoLastReport() {
         guard let container, let id = lastReportID else { return }
         let descriptor = FetchDescriptor<PoliceSighting>(predicate: #Predicate<PoliceSighting> { $0.id == id })
@@ -918,7 +973,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         pendingReportTask?.cancel()
         pendingReportTask = nil
         reportNotice = nil
-        reportPolice(allowFreshFix: false)
+        let tag = pendingMarkerTag
+        pendingMarkerTag = nil
+        dropMarker(tag: tag, allowFreshFix: false)
         // Make sure continuous updates carry on after the one-shot request (some setups stop them).
         if isAuthorized, isForeground || active != nil { startTracking() }
     }
@@ -928,7 +985,11 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         // Locked: keep the patterns we have rather than replacing them with an empty list from a failed read (R4-L3).
         guard protectedDataAvailable else { needsRefreshAfterUnlock = true; return }
         let sightings = (try? container.mainContext.fetch(FetchDescriptor<PoliceSighting>())) ?? []
-        cachedPatterns = analyzer.patterns(for: sightings.map { $0.record }, now: Date())
+        let now = Date()
+        let records = sightings.map { $0.record }.filter {
+            MarkerExpiry.isVisible(pinned: $0.isPinned, timestamp: $0.timestamp, now: now)
+        }
+        cachedPatterns = analyzer.patterns(for: records, now: now)
         updateWarnings()
     }
 
@@ -939,6 +1000,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         }
         let now = Date()
         let matches = analyzer.warnings(for: cachedPatterns, near: GeoPoint(loc.coordinate), at: now)
+            .filter { $0.pattern.tag.isDrivingAlert }
         warnings = matches
         var spoke = false
         for m in matches where m.distanceMeters < 2000 {
@@ -947,7 +1009,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             lastWarned[key] = now
             // The app is always open on screen now, so a notification would never show. Say it out loud instead.
             if !spoke {
-                speak(WarningCue.spokenText)
+                speak(WarningCue.spokenText(for: m.pattern.tag))
                 spoke = true
             }
         }
