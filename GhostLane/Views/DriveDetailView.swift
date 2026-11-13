@@ -187,7 +187,6 @@ struct DriveDetailView: View {
     }
 
     @ViewBuilder
-    @ViewBuilder
     private var splitComparisonRow: some View {
         if let comparison = splitComparisonValue {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -216,8 +215,8 @@ struct DriveDetailView: View {
         }
     }
 
+    @ViewBuilder
     private var stretchComparison: some View {
-
         if comparison.isReady {
             VStack(alignment: .leading, spacing: 6) {
                 stretchChips

@@ -9,7 +9,7 @@ struct MarkersView: View {
     @Query(sort: \PoliceSighting.timestamp, order: .reverse) private var sightings: [PoliceSighting]
     @State private var camera: MapCameraPosition = .userLocation(fallback: .automatic)
     @State private var pendingDelete: PoliceSighting?
-    @State private var editing: PoliceSighting?
+    @State private var editing: MarkerEditItem?
     @State private var filter: MarkerFilter = .all
     @State private var mapCenter: GeoPoint?
     @State private var customDraft = ""
@@ -63,10 +63,12 @@ struct MarkersView: View {
             } message: { _ in
                 Text("This marker will be removed from this phone.")
             }
-            .sheet(item: $editing) { sighting in
-                MarkerEditSheet(sighting: sighting) {
-                    try? modelContext.save()
-                    coordinator.refreshPatterns()
+            .sheet(item: $editing) { item in
+                if let sighting = sightings.first(where: { $0.id == item.id }) {
+                    MarkerEditSheet(sighting: sighting) {
+                        try? modelContext.save()
+                        coordinator.refreshPatterns()
+                    }
                 }
             }
         }
@@ -77,13 +79,13 @@ struct MarkersView: View {
             Map(position: $camera, interactionModes: [.pan, .zoom]) {
                 UserAnnotation()
                 ForEach(visibleSightings.prefix(50), id: \.id) { sighting in
-                    let tag = sighting.markerTag
-                    Marker(tag.displayName,
-                           systemImage: tag.systemImage,
+                    Marker(sighting.markerTag.displayName,
+                           systemImage: sighting.markerTag.systemImage,
                            coordinate: sighting.location.coordinate)
-                        .tint(tag.color.opacity(MarkerExpiry.opacity(pinned: sighting.isPinned,
-                                                                     timestamp: sighting.timestamp,
-                                                                     now: now)))
+                        .tint(sighting.markerTag.color.opacity(
+                            MarkerExpiry.opacity(pinned: sighting.isPinned,
+                                                 timestamp: sighting.timestamp,
+                                                 now: now)))
                 }
             }
             .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
@@ -221,7 +223,7 @@ struct MarkersView: View {
                             pendingDelete = s
                         }
                         Button("Edit", systemImage: "pencil") {
-                            editing = s
+                            editing = MarkerEditItem(id: s.id)
                         }
                         .tint(Theme.ghost)
                     }
@@ -265,7 +267,7 @@ struct MarkersView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(item.title)
-                    .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
+                    .accessibilityAddTraits(selected ? [.isSelected, .isButton] : [.isButton])
                 }
             }
         }
@@ -283,6 +285,12 @@ struct MarkersView: View {
         }
         .ghostCard(tint: Theme.ghost.opacity(0.35))
     }
+}
+
+/// Plain `Identifiable` handle for the edit sheet, so presentation does not
+/// depend on SwiftData `@Model` Identifiable conformance.
+private struct MarkerEditItem: Identifiable, Hashable {
+    let id: UUID
 }
 
 /// Tag and pin editor. Shown from the Markers tab, never as a modal on Drive.
@@ -313,7 +321,7 @@ private struct MarkerEditSheet: View {
                             }
                         }
                         .listRowBackground(Theme.card)
-                        .accessibilityAddTraits(picked == tag ? [.isSelected, .isButton] : .isButton)
+                        .accessibilityAddTraits(picked == tag ? [.isSelected, .isButton] : [.isButton])
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Custom")
