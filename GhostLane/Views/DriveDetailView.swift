@@ -79,29 +79,25 @@ struct DriveDetailView: View {
                     .foregroundStyle(Theme.textSecondary)
             }
 
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: Theme.Spacing.sm) {
-                StatTile(title: "Time", value: TimeUtils.durationString(drive.duration),
-                         color: isBest ? Theme.good : Theme.textPrimary, compact: true)
-                StatTile(title: "Distance", value: RouteDistance.milesString(drive.distanceMeters),
-                         compact: true)
-                StatTile(title: "Average", value: DriveTrack.speedString(metersPerSecond: trackStats?.averageSpeedMps),
-                         compact: true)
-                StatTile(title: "Top speed", value: DriveTrack.speedString(metersPerSecond: trackStats?.topSpeedMps),
-                         compact: true)
-            }
+            statsScopeLabel
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(DriveTrack.standingTitle(standing).uppercased())
-                    .font(.caption2.weight(.semibold))
-                    .tracking(1.1)
-                    .foregroundStyle(Theme.textSecondary)
-                Text(DriveTrack.standingDetail(standing))
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(standingColor)
-                    .fixedSize(horizontal: false, vertical: true)
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: Theme.Spacing.sm) {
+                StatTile(title: "Time", value: TimeUtils.durationString(displayedDuration),
+                         color: (focusedStretch == nil && isBest) ? Theme.good : Theme.textPrimary, compact: true)
+                    .accessibilityLabel(statAccessibility("Time", TimeUtils.durationString(displayedDuration)))
+                StatTile(title: "Distance", value: RouteDistance.milesString(displayedDistance),
+                         compact: true)
+                    .accessibilityLabel(statAccessibility("Distance", RouteDistance.milesString(displayedDistance)))
+                StatTile(title: "Average", value: DriveTrack.speedString(metersPerSecond: displayedAverage),
+                         compact: true)
+                    .accessibilityLabel(statAccessibility("Average", DriveTrack.speedString(metersPerSecond: displayedAverage)))
+                StatTile(title: "Top speed", value: DriveTrack.speedString(metersPerSecond: displayedTop),
+                         compact: true)
+                    .accessibilityLabel(statAccessibility("Top speed", DriveTrack.speedString(metersPerSecond: displayedTop)))
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .ghostCard(tint: (isBest ? Theme.good : Theme.ghost).opacity(0.45), padding: 10)
+            .animation(.easeInOut(duration: 0.25), value: focusedStretch)
+
+            standingCard
 
             splitComparisonRow
 
@@ -123,18 +119,6 @@ struct DriveDetailView: View {
         .padding(.bottom, 4)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ghostChrome(title: TimeUtils.driveSummaryTitle(departure: drive.departure, arrival: drive.arrival))
-        .confirmationDialog("Count this run?", isPresented: $confirmCount, titleVisibility: .visible) {
-            Button("Count this run") { applyOverride(count: true) }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This run will count toward your ghost, average and predictions. If it's your best, it becomes the ghost.")
-        }
-        .confirmationDialog("Don't count this run?", isPresented: $confirmDontCount, titleVisibility: .visible) {
-            Button("Don't count this run") { applyOverride(count: false) }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This run will not count toward your ghost, average or predictions.")
-        }
         .task { loadTrack(resetCamera: true) }
         .onChange(of: sightings.map(\.id)) { _, _ in
             refreshMapPins()
@@ -150,7 +134,7 @@ struct DriveDetailView: View {
     }
 
     private var speedLegend: some View {
-        let legend = heatmap.legend
+        let legend = displayedLegend
         let colors = SpeedHeatmap.legendSwatchColors(count: 24).map { speedColor($0) }
         return VStack(spacing: 4) {
             LinearGradient(colors: colors,
@@ -159,25 +143,32 @@ struct DriveDetailView: View {
                 .clipShape(Capsule())
             HStack {
                 Text(legend.lowLabel)
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
                 Spacer()
                 if legend.showsMid {
                     Text(legend.midLabel)
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
                 }
                 Spacer()
                 Text(legend.highLabel)
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
             }
         }
         .font(.caption2.weight(.semibold))
         .foregroundStyle(Theme.textSecondary)
+        .animation(.easeInOut(duration: 0.25), value: focusedStretch)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Speed colors, \(legend.lowLabel) to \(legend.highLabel)")
+        .accessibilityLabel(legendAccessibility(legend))
     }
 
     private var mapAccessibilityLabel: String {
         if !heatmap.hasPath {
             return "Route map"
         }
-        var label = "Route map, path colored by speed from \(heatmap.legend.lowLabel) to \(heatmap.legend.highLabel)"
+        var label = "Route map, path colored by speed from \(displayedLegend.lowLabel) to \(displayedLegend.highLabel)"
         if let focused = focusedStretch {
             label += ". Showing stretch \(focused + 1)"
         } else if let worst = comparison.worstLosingStretch {
@@ -272,8 +263,8 @@ struct DriveDetailView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(stretchAccessibility(stretch))
                 .accessibilityHint(focusedStretch == stretch.index
-                                   ? "Shows the whole drive on the map"
-                                   : "Highlights this stretch on the map and zooms to it")
+                                   ? "Shows the whole drive and its numbers again"
+                                   : "Highlights this stretch on the map, zooms to it, and shows its time, distance, speeds and ghost delta")
                 .accessibilityAddTraits(focusedStretch == stretch.index ? .isSelected : [])
             }
         }
@@ -329,28 +320,166 @@ struct DriveDetailView: View {
         }
     }
 
+    /// Reserved-height scope line so switching stretch / whole drive does not jump the layout.
+    private var statsScopeLabel: some View {
+        Text(focusedStretch.map { "Stretch \($0 + 1)" } ?? "Whole drive")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(Theme.textSecondary)
+            .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
+            .accessibilityLabel(focusedStretch.map { "Showing Stretch \($0 + 1)" } ?? "Showing the whole drive")
+    }
+
+    private var focusedStats: StretchStats? {
+        guard let index = focusedStretch,
+              let stretch = comparison.stretches.first(where: { $0.index == index }) else { return nil }
+        let verts = heatmap.vertices(from: stretch.startMeters, to: stretch.endMeters)
+        return StretchSummary.stats(points: points,
+                                    startMeters: stretch.startMeters,
+                                    endMeters: stretch.endMeters,
+                                    ghostSeconds: stretch.ghostSeconds,
+                                    mphValues: verts.map(\.mph))
+    }
+
+    private var displayedDuration: TimeInterval { focusedStats?.duration ?? drive.duration }
+    private var displayedDistance: Double { focusedStats?.distanceMeters ?? drive.distanceMeters }
+    private var displayedAverage: Double? { focusedStats?.averageSpeedMps ?? trackStats?.averageSpeedMps }
+    private var displayedTop: Double? { focusedStats?.topSpeedMps ?? trackStats?.topSpeedMps }
+    private var displayedLegend: HeatmapLegend { focusedStats?.legend ?? heatmap.legend }
+
+    /// Highlight vertices recolored to the stretch's own scale, matching `displayedLegend`.
+    private var displayedHighlight: [HeatmapVertex] {
+        guard let stats = focusedStats else { return highlightVertices }
+        return StretchSummary.recolored(highlightVertices, scale: stats.scale)
+    }
+
+    private var standingCardTitle: String {
+        focusedStats == nil ? DriveTrack.standingTitle(standing) : "Vs ghost"
+    }
+
+    private var standingCardDetail: String {
+        if let stats = focusedStats {
+            if let delta = stats.ghostDelta {
+                return "\(TimeUtils.signedDeltaString(delta)) \(GhostDeltaStyle.caption(delta))"
+            }
+            return "No ghost to compare."
+        }
+        return DriveTrack.standingDetail(standing)
+    }
+
+    private var standingCardColor: Color {
+        if let delta = focusedStats?.ghostDelta {
+            return stretchColor(delta)
+        }
+        if focusedStats != nil { return Theme.textSecondary }
+        return standingColor
+    }
+
+    private var standingCard: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(standingCardTitle.uppercased())
+                .font(.caption2.weight(.semibold))
+                .tracking(1.1)
+                .foregroundStyle(Theme.textSecondary)
+            Text(standingCardDetail)
+                .font(.body.weight(.semibold).monospacedDigit())
+                .foregroundStyle(standingCardColor)
+                .contentTransition(.numericText())
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .ghostCard(tint: focusedStats != nil
+                        ? standingCardColor.opacity(0.45)
+                        : (isBest ? Theme.good : Theme.ghost).opacity(0.45), padding: 10)
+        .animation(.easeInOut(duration: 0.25), value: focusedStretch)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(statAccessibility(standingCardTitle, standingCardDetail))
+    }
+
+    private func statAccessibility(_ title: String, _ value: String) -> String {
+        if let index = focusedStretch {
+            return "\(title), \(value), Stretch \(index + 1)"
+        }
+        return "\(title), \(value)"
+    }
+
+    private func legendAccessibility(_ legend: HeatmapLegend) -> String {
+        var label = "Speed colors, \(legend.lowLabel) to \(legend.highLabel)"
+        if let index = focusedStretch {
+            label += ", Stretch \(index + 1)"
+        }
+        return label
+    }
+
+    @ViewBuilder
     private var overrideButton: some View {
+        if drive.ghostEligible {
+            dontCountButton
+        } else {
+            notCountedRow
+        }
+    }
+
+    private var dontCountButton: some View {
         Button {
-            if drive.ghostEligible { confirmDontCount = true }
-            else { confirmCount = true }
+            confirmDontCount = true
         } label: {
-            Text(drive.ghostEligible ? "Don't count this run" : "Count this run")
+            Label("Don't count this run", systemImage: "eye.slash")
                 .font(.footnote.weight(.semibold))
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
+                .foregroundStyle(Theme.textPrimary)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(drive.ghostEligible ? Theme.textSecondary : Theme.good)
-        .accessibilityHint(drive.ghostEligible
-                           ? "Stops this run from counting toward your ghost"
-                           : "Counts this run toward your ghost. If it's your best, it becomes the ghost.")
+        .background(Theme.card, in: Capsule())
+        .overlay(Capsule().stroke(Theme.cardStroke, lineWidth: 1))
+        .accessibilityLabel("Don't count this run")
+        .accessibilityHint("Stops this run from counting toward your ghost")
+        .confirmationDialog("Don't count this run?", isPresented: $confirmDontCount, titleVisibility: .visible) {
+            Button("Don't count this run", role: .destructive) { applyOverride(count: false) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This run will not count toward your ghost, average or predictions.")
+        }
     }
+
+    private var notCountedRow: some View {
+        HStack(spacing: 8) {
+            Label("Not counted", systemImage: "eye.slash")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.textSecondary)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            Button {
+                confirmCount = true
+            } label: {
+                Text("Count this run")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.good)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 44)
+                    .background(Theme.card, in: Capsule())
+                    .overlay(Capsule().stroke(Theme.good.opacity(0.55), lineWidth: 1))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Count this run")
+            .accessibilityHint("Counts this run toward your ghost. If it's your best, it becomes the ghost.")
+            .confirmationDialog("Count this run?", isPresented: $confirmCount, titleVisibility: .visible) {
+                Button("Count this run") { applyOverride(count: true) }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This run will count toward your ghost, average and predictions. If it's your best, it becomes the ghost.")
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .accessibilityElement(children: .contain)
+    }
+
 
     private var summaryMap: some View {
         HeatmapRouteMap(
             runs: heatmap.runs,
             pins: mapPins,
-            highlight: highlightVertices,
+            highlight: displayedHighlight,
             dimBase: focusedStretch != nil,
             cameraRequest: cameraRequest,
             tapsEnabled: draft.isPlacing,
@@ -550,15 +679,19 @@ struct DriveDetailView: View {
 
     private func toggleStretch(_ index: Int) {
         selectedStretch = index
-        if focusedStretch == index {
-            applyFocus(nil, bumpCamera: true)
-        } else {
-            applyFocus(index, bumpCamera: true)
+        withAnimation(.easeInOut(duration: 0.25)) {
+            if focusedStretch == index {
+                applyFocus(nil, bumpCamera: true)
+            } else {
+                applyFocus(index, bumpCamera: true)
+            }
         }
     }
 
     private func showWholeDrive() {
-        applyFocus(nil, bumpCamera: true)
+        withAnimation(.easeInOut(duration: 0.25)) {
+            applyFocus(nil, bumpCamera: true)
+        }
     }
 
     private func applyFocus(_ index: Int?, bumpCamera: Bool) {

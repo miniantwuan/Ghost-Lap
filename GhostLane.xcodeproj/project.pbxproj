@@ -32,6 +32,7 @@
 		4880A3EEEC89FD43482E04EB /* ProtectedStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 005C6F46767A693C354A4542 /* ProtectedStorage.swift */;};
 		4A20EF3513F36CB02D6ECA25 /* MapSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8587CE4D450279C17BAAA0A /* MapSupport.swift */;};
 		4D49E27DBEF88069C0A40FD5 /* GhostComparison.swift in Sources */ = {isa = PBXBuildFile; fileRef = 197EA494A9B6D1CFC895BEFD /* GhostComparison.swift */;};
+		5115AAEBD4436D0371C84E14 /* StretchSummaryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A9FA9F0BCDB4AF42BAA5727 /* StretchSummaryTests.swift */;};
 		5295D0A4828ABB9088D1467D /* PendingFinish.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27F68BF3C419906986B0F90B /* PendingFinish.swift */;};
 		53A8EE6F86230E9690DD620F /* LaunchStorePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38AFC059F0E1D299967073AA /* LaunchStorePolicy.swift */;};
 		53F26CE0642C0E4F6C835D1B /* MarkerTagTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 912A6A79A979E2A796F00E55 /* MarkerTagTests.swift */;};
@@ -51,6 +52,7 @@
 		73B82DC0985EB07ECEE7B914 /* ReportPoliceIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2FFC5CBE14715005F05C041 /* ReportPoliceIntent.swift */;};
 		7414DB889F6E4D8D4AFD4DD7 /* RouteStats.swift in Sources */ = {isa = PBXBuildFile; fileRef = 544C035E94EA7524599E04C3 /* RouteStats.swift */;};
 		7991FCD02DF692F1BEA3EB4C /* GhostComparer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 113E6FAB5FF01407E99F87B5 /* GhostComparer.swift */;};
+		7BC021379C8091FE85C7E1D6 /* StretchSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5FE820B3D5EDEF1195A871A /* StretchSummary.swift */;};
 		7C63C547C9B66AA8A90890D3 /* SegmentPlacementTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7D2FF76942572734E763A2E /* SegmentPlacementTests.swift */;};
 		7E5FA023A7E807C67F858EE9 /* LiveMapPins.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A4B01B543B5C24523A992DD /* LiveMapPins.swift */;};
 		8113EFF529AD33933514E8F6 /* SegmentCleanup.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEEFA827B4E43077F6723435 /* SegmentCleanup.swift */;};
@@ -139,6 +141,7 @@
 		32D63FD1CF1ABF68FACC7697 /* SpeedHeatmap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeedHeatmap.swift; sourceTree = "<group>";};
 		362B87BB757DC953410C141F /* PoliceSightingV2.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PoliceSightingV2.swift; sourceTree = "<group>";};
 		38AFC059F0E1D299967073AA /* LaunchStorePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchStorePolicy.swift; sourceTree = "<group>";};
+		3A9FA9F0BCDB4AF42BAA5727 /* StretchSummaryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StretchSummaryTests.swift; sourceTree = "<group>";};
 		3BCE33829FECA49053D0E043 /* TestFlightFixes1Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestFlightFixes1Tests.swift; sourceTree = "<group>";};
 		40B2C3035D1F9861B92C6ECC /* LocationAccessPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationAccessPolicy.swift; sourceTree = "<group>";};
 		443E705A0A4D2C346747785F /* PredictionEngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PredictionEngineTests.swift; sourceTree = "<group>";};
@@ -185,6 +188,7 @@
 		BEBD212FBFEC56622C040EFF /* TestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestSupport.swift; sourceTree = "<group>";};
 		BF953214053A1D60F0289FD6 /* ReportPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReportPolicy.swift; sourceTree = "<group>";};
 		C0CF8EEAB66AB9B306B2F592 /* DriveCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveCoordinator.swift; sourceTree = "<group>";};
+		C5FE820B3D5EDEF1195A871A /* StretchSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StretchSummary.swift; sourceTree = "<group>";};
 		CA7C6458656C3FF81781291F /* HeatmapRouteMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeatmapRouteMap.swift; sourceTree = "<group>";};
 		CBBF8E68DE06F5471A6BA68F /* SavedRouteV3.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedRouteV3.swift; sourceTree = "<group>";};
 		CEEFA827B4E43077F6723435 /* SegmentCleanup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SegmentCleanup.swift; sourceTree = "<group>";};
@@ -298,6 +302,7 @@
 				25D5A72142CFAA6075A568D3 /* SightingAnalyzerTests.swift */,
 				A39DCF5F4DF4B3D2EFCC6367 /* SpeedHeatmapTests.swift */,
 				7FB03FD7A404F541DD5F6B47 /* StartGateTests.swift */,
+				3A9FA9F0BCDB4AF42BAA5727 /* StretchSummaryTests.swift */,
 				8946AA15E3F7C314137CA87E /* SwiftUIAttributesTests.swift */,
 				3BCE33829FECA49053D0E043 /* TestFlightFixes1Tests.swift */,
 				968E015B7BC53080C064AFE6 /* TestFlightFixes2Tests.swift */,
@@ -384,6 +389,7 @@
 				32D63FD1CF1ABF68FACC7697 /* SpeedHeatmap.swift */,
 				D59DE0F1069D6F8B8A013AFC /* StartDetector.swift */,
 				AAEC3A5CBF3F8BA51543AF56 /* StartGate.swift */,
+				C5FE820B3D5EDEF1195A871A /* StretchSummary.swift */,
 				625C6FF30CED03B9B066BE17 /* TimeUtils.swift */
 			);
 			path = Logic;
@@ -556,6 +562,7 @@
 				00A234195407B75C5E378B87 /* SpeedHeatmap.swift in Sources */,
 				AFB2753922BC384B047D0120 /* StartDetector.swift in Sources */,
 				E90D2CF9F6DC99FBFCC6DD84 /* StartGate.swift in Sources */,
+				7BC021379C8091FE85C7E1D6 /* StretchSummary.swift in Sources */,
 				88579CC78CDEC09A79AFABE4 /* TimeUtils.swift in Sources */,
 				C63FA369DB0F9E97B1B4DCD0 /* Drive.swift in Sources */,
 				69B81972F3F8CCCEAFF4E233 /* GhostLaneSchema.swift in Sources */,
@@ -618,6 +625,7 @@
 				FB1B0A33FCC4936D4F5E5DAF /* SightingAnalyzerTests.swift in Sources */,
 				EC3F10A3258E7BD8A86D95A9 /* SpeedHeatmapTests.swift in Sources */,
 				DEB6434EFC325604EACFCD52 /* StartGateTests.swift in Sources */,
+				5115AAEBD4436D0371C84E14 /* StretchSummaryTests.swift in Sources */,
 				5D2515A547447C0CA905C4D6 /* SwiftUIAttributesTests.swift in Sources */,
 				879D95F83FD680FD4991F99F /* TestFlightFixes1Tests.swift in Sources */,
 				998EE01AF4D55CBD92862436 /* TestFlightFixes2Tests.swift in Sources */,
