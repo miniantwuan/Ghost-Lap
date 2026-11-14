@@ -38,7 +38,19 @@ The drag's `location` is converted with `proxy.convert(_:from: .local)`. `Spatia
 
 Unpinned markers fade from displays after 30 days (`MarkerExpiry.defaultLifetime`), for every tag, Police and Speed trap included. Pinned markers stay visible forever. Each marker has a pin toggle on the Markers tab (row button, swipe Edit, and the edit sheet).
 
-Fading is a display filter: expired unpinned markers are omitted from the Markers map and list, pattern refresh, the live Drive map (`LiveMapPins.build` takes `now` and filters with `MarkerExpiry.isVisible`), and the after-drive summary. A cheap opacity (1 down to 0.45) is applied as they age. **Data is never deleted** by expiry. The lifetime math lives in `MarkerExpiry` (pure Foundation, tested). Accessibility labels are the tag name plus the age ("Police, 3 days ago") or "pinned".
+Fading is a display filter: expired unpinned markers are omitted from the Markers map and list, pattern refresh, the live Drive map (see below), and the after-drive summary. On the Markers tab and summary a cheap opacity (1 down to 0.45) is applied as they age. **Data is never deleted** by expiry. The lifetime math lives in `MarkerExpiry` (pure Foundation, tested). Accessibility labels are the tag name plus the age ("Police, 3 days ago") or "pinned".
+
+## Live Drive map
+
+The live Drive map shows only markers that are useful right now. `LiveMapPins.markerVisibility(markers:now:calendar:)` (pure Foundation, tested in `LiveMapMarkerVisibilityTests`) classifies each marker, and `LiveMapPins.build` turns the shown ones into pins:
+
+1. **Expired** markers (`MarkerExpiry.isVisible` false) are hidden. This filter runs before clustering, so expired markers never make a pattern.
+2. **Pattern:** markers with the same tag (presets by case; custom labels trimmed and compared case- and diacritic-insensitively) within 150 m of each other (single linkage), logged on at least 2 calendar days. One pin per cluster at the newest marker, full opacity, with a count capsule such as "3×". A pinned marker inside a cluster is covered by the cluster pin.
+3. **Pinned** (not in a pattern): full opacity, no capsule.
+4. **Recent one-off** from today, yesterday or the day before (calendar days from `calendar.startOfDay`): 45% opacity with a capsule reading "Today", "1d ago" or "2d ago". The capsule stays fully opaque so it reads clearly.
+5. **Older one-offs** (3+ calendar days) are hidden on the live map only. They still appear on the Markers tab and the summary.
+
+Pinned and pattern pins are kept ahead of faded one-offs when the 50-pin cap or the 20 m dedupe applies. The existing along-the-route filter still applies, and start, finish, checkpoints and segment ends are unchanged. The pins are SwiftUI `Annotation`s (route pins stay `Marker`s). The capsule uses `lineLimit(1)` and `fixedSize()`, so it is never clipped. VoiceOver reads, for example, "Police marker, 1 day ago, faded", "Police marker, pattern, 3 sightings" or "Speed trap marker, pinned". The map stays `allowsHitTesting(false)`.
 
 ## Patterns
 

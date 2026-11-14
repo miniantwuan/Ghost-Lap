@@ -149,6 +149,8 @@ struct DriveView: View {
         // a marker is in `sightings` as soon as `dropMarker` inserts it, so its pin appears
         // on the next view turn — the Map content is this list, not a one-shot snapshot.
         let pins = liveMapPins(route: route, driveStartedAt: state.startedAt)
+        let routePins = pins.filter { !$0.kind.isMarker }
+        let markerPins = pins.filter { $0.kind.isMarker }
         return ZStack(alignment: .top) {
             Map(position: $driveCamera, interactionModes: MapInteractionModes()) {
                 UserAnnotation()
@@ -156,11 +158,18 @@ struct DriveView: View {
                     MapPolyline(coordinates: state.points.coordinates)
                         .stroke(Theme.accent, lineWidth: 6)
                 }
-                ForEach(pins) { pin in
+                ForEach(routePins) { pin in
                     Marker(pin.title, systemImage: pin.systemImage,
                            coordinate: CLLocationCoordinate2D(latitude: pin.latitude,
                                                               longitude: pin.longitude))
                         .tint(Self.livePinTint(pin))
+                }
+                ForEach(markerPins) { pin in
+                    Annotation("", coordinate: CLLocationCoordinate2D(latitude: pin.latitude,
+                                                                      longitude: pin.longitude),
+                               anchor: .bottom) {
+                        LiveMarkerPinView(pin: pin)
+                    }
                 }
             }
             .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
@@ -447,8 +456,8 @@ struct DriveView: View {
                                  usualPath: path)
     }
 
-    /// Same tints as the summary start flag / finish pin and the Markers-tab tag colors.
-    /// Police red is used only for a Police-tag marker. Opacity fades unpinned markers as they age.
+    /// Same tints as the summary start flag / finish pin. Route pins only; user markers are
+    /// drawn by `LiveMarkerPinView`. Police red is used only for a Police-tag marker.
     private static func livePinTint(_ pin: LiveMapPin) -> Color {
         let rgb = pin.tintRGB
         return Color(red: rgb.r, green: rgb.g, blue: rgb.b).opacity(pin.opacity)
@@ -659,5 +668,44 @@ struct DriveView: View {
         coordinator.retagLastMarker(.custom(label))
         customDraft = label
         showingCustomField = false
+    }
+}
+
+/// A user marker on the live Drive map: a tag-colored glyph (faded for a recent one-off)
+/// with an optional capsule above it ("Today", "1d ago", "2d ago", or a pattern count "3×").
+/// The map ignores touches, so this view is display-only.
+private struct LiveMarkerPinView: View {
+    let pin: LiveMapPin
+
+    var body: some View {
+        VStack(spacing: 3) {
+            if let caption = pin.caption {
+                Text(caption)
+                    .font(.caption2.weight(.semibold))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize()
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(Color(red: 0.04, green: 0.06, blue: 0.08).opacity(0.9)))
+                    .overlay(Capsule().stroke(tint.opacity(0.8), lineWidth: 1))
+            }
+            Image(systemName: pin.systemImage)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 28, height: 28)
+                .background(Circle().fill(tint))
+                .overlay(Circle().stroke(Color.black.opacity(0.6), lineWidth: 1))
+                .opacity(pin.opacity)
+        }
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(pin.accessibilityText ?? pin.title)
+    }
+
+    private var tint: Color {
+        let rgb = pin.tintRGB
+        return Color(red: rgb.r, green: rgb.g, blue: rgb.b)
     }
 }
