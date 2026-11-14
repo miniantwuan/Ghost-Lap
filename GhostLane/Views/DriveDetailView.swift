@@ -9,6 +9,8 @@ struct DriveDetailView: View {
     @State private var points: [BreadcrumbPoint] = []
     @State private var heatmap: DriveHeatmap = .empty
     @State private var trackStats: DriveTrackStats?
+    /// Walks and runs: start-to-finish time minus auto-pauses (`AutoPause`). Nil for a drive.
+    @State private var movingSeconds: Double?
     @State private var comparison = GhostComparison.empty
     @State private var selectedStretch = 0
     @State private var focusedStretch: Int? = nil
@@ -28,14 +30,16 @@ struct DriveDetailView: View {
     @Query(sort: \PoliceSighting.timestamp, order: .reverse) private var sightings: [PoliceSighting]
     @Environment(\.modelContext) private var modelContext
 
+    /// This run's mode: every comparison on this screen is against runs of the same mode only.
+    private var mode: ActivityMode { drive.activity }
+
     private var isBest: Bool {
-        drive.route?.stats?.bestID == drive.id
+        drive.route?.stats(for: mode)?.bestID == drive.id
     }
 
     private var otherBest: TimeInterval? {
         drive.route?.drives.filter {
-            AlternateRoutes.countsTowardGhost(eligible: $0.ghostEligible, groupId: $0.alternateGroupId)
-                && $0.id != drive.id
+            $0.countsTowardGhost(in: mode) && $0.id != drive.id
         }.map(\.duration).min()
     }
 
@@ -45,12 +49,11 @@ struct DriveDetailView: View {
         guard drive.alternateGroupId != nil,
               let splitM = drive.splitMeters,
               let rejoinM = drive.rejoinMeters,
-              let usual = drive.route?.ghostDrive?.breadcrumbs,
+              let usual = drive.route?.ghostDrive(for: mode)?.breadcrumbs,
               let split = AlternateRoutes.point(along: usual, at: splitM),
               let rejoin = AlternateRoutes.point(along: usual, at: rejoinM) else { return nil }
         let others = (drive.route?.drives ?? []).filter {
-            AlternateRoutes.countsTowardGhost(eligible: $0.ghostEligible, groupId: $0.alternateGroupId)
-                && $0.id != drive.id
+            $0.countsTowardGhost(in: mode) && $0.id != drive.id
         }.map(\.breadcrumbs)
         return AlternateRoutes.comparison(thisPoints: points.isEmpty ? drive.breadcrumbs : points,
                                           split: split,
@@ -88,12 +91,14 @@ struct DriveDetailView: View {
                 StatTile(title: "Distance", value: RouteDistance.milesString(displayedDistance),
                          compact: true)
                     .accessibilityLabel(statAccessibility("Distance", RouteDistance.milesString(displayedDistance)))
-                StatTile(title: "Average", value: DriveTrack.speedString(metersPerSecond: displayedAverage),
+                StatTile(title: SpeedDisplay.averageTitle(mode),
+                         value: SpeedDisplay.string(metersPerSecond: displayedAverage, mode: mode),
                          compact: true)
-                    .accessibilityLabel(statAccessibility("Average", DriveTrack.speedString(metersPerSecond: displayedAverage)))
-                StatTile(title: "Top speed", value: DriveTrack.speedString(metersPerSecond: displayedTop),
+                    .accessibilityLabel(statAccessibility(SpeedDisplay.averageTitle(mode), speedSpoken(displayedAverage)))
+                StatTile(title: SpeedDisplay.topTitle(mode),
+                         value: SpeedDisplay.string(metersPerSecond: displayedTop, mode: mode),
                          compact: true)
-                    .accessibilityLabel(statAccessibility("Top speed", DriveTrack.speedString(metersPerSecond: displayedTop)))
+                    .accessibilityLabel(statAccessibility(SpeedDisplay.topTitle(mode), speedSpoken(displayedTop)))
             }
             .animation(.easeInOut(duration: 0.25), value: focusedStretch)
 
@@ -303,7 +308,7 @@ struct DriveDetailView: View {
     }
 
     private func slowestLabel(_ stretch: SlowestStretch) -> String {
-        "\(Int(stretch.speedMph.rounded())) mph"
+        mode.showsPace ? PaceFormat.string(mph: stretch.speedMph) : "\(Int(stretch.speedMph.rounded())) mph"
     }
 
     private var standingColor: Color {
@@ -325,8 +330,10 @@ struct DriveDetailView: View {
     /// drive's median GPS accuracy was worse than 10 m (`GPSQuality`), so no new band is added.
     private var statsScopeLabel: some View {
         HStack(spacing: 8) {
-            Text(focusedStretch.map { "Stretch \($0 + 1)" } ?? "Whole drive")
-                .accessibilityLabel(focusedStretch.map { "Showing Stretch \($0 + 1)" } ?? "Showing the whole drive")
+            Text(focusedStretch.map { "Stretch \($0 + 1)" } ?? scopeTitle)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .accessibilityLabel(focusedStretch.map { "Showing Stretch \($0 + 1)" } ?? scopeSpoken)
             Spacer(minLength: 8)
             if let gps = gpsQualityLabel {
                 Text(gps)
@@ -356,9 +363,34 @@ struct DriveDetailView: View {
 
     private var displayedDuration: TimeInterval { focusedStats?.duration ?? drive.duration }
     private var displayedDistance: Double { focusedStats?.distanceMeters ?? drive.distanceMeters }
-    private var displayedAverage: Double? { focusedStats?.averageSpeedMps ?? trackStats?.averageSpeedMps }
+    /// Whole-run average: over moving time on foot (auto-pauses excluded), start-to-finish for a drive (as before).
+    private var displayedAverage: Double? {
+        if let focusedStats { return focusedStats.averageSpeedMps }
+        if let movingSeconds {
+            return AutoPause.averageSpeed(distanceMeters: drive.distanceMeters, movingSeconds: movingSeconds)
+        }
+        return trackStats?.averageSpeedMps
+    }
     private var displayedTop: Double? { focusedStats?.topSpeedMps ?? trackStats?.topSpeedMps }
-    private var displayedLegend: HeatmapLegend { focusedStats?.legend ?? heatmap.legend }
+    /// mph for a drive, pace on foot (same color ramp, fast end unchanged).
+    private var displayedLegend: HeatmapLegend { SpeedDisplay.legend(focusedStats?.legend ?? heatmap.legend, mode: mode) }
+
+    /// "Whole drive", or "Whole walk · moving 41:20" when auto-pause removed time.
+    private var scopeTitle: String {
+        let whole = "Whole \(mode.noun(count: 1))"
+        guard let movingSeconds, movingSeconds < drive.duration - 1 else { return whole }
+        return whole + " · moving " + TimeUtils.stopwatchString(movingSeconds)
+    }
+
+    private var scopeSpoken: String {
+        let whole = "Showing the whole \(mode.noun(count: 1))"
+        guard let movingSeconds, movingSeconds < drive.duration - 1 else { return whole }
+        return whole + ", moving time " + TimeUtils.durationString(movingSeconds)
+    }
+
+    private func speedSpoken(_ mps: Double?) -> String {
+        mode.showsPace ? PaceFormat.spoken(metersPerSecond: mps) : DriveTrack.speedString(metersPerSecond: mps)
+    }
 
     /// Highlight vertices recolored to the stretch's own scale, matching `displayedLegend`.
     private var displayedHighlight: [HeatmapVertex] {
@@ -671,8 +703,11 @@ struct DriveDetailView: View {
         trackStats = DriveTrack.stats(points: points,
                                       duration: drive.duration,
                                       distanceMeters: drive.distanceMeters)
+        movingSeconds = mode.isOnFoot
+            ? AutoPause.movingTime(total: drive.duration, pauses: AutoPause.intervals(points: points))
+            : nil
         let ghostPoints = drive.route?.drives
-            .filter { AlternateRoutes.countsTowardGhost(eligible: $0.ghostEligible, groupId: $0.alternateGroupId) && $0.id != drive.id }
+            .filter { $0.countsTowardGhost(in: mode) && $0.id != drive.id }
             .min(by: { $0.duration < $1.duration })?
             .breadcrumbs ?? []
         comparison = GhostComparison.compare(drive: points, ghost: ghostPoints)

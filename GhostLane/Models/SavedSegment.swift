@@ -1,7 +1,7 @@
 import Foundation
 import SwiftData
 
-extension GhostLaneSchemaV4 {
+extension GhostLaneSchemaV5 {
     /// A named stretch between two pins, compared across any drive whose track passes both
     /// (within about 40 m, start then end, in order). Added in V2 — see docs/checkpoints-1.md.
     @Model

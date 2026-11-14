@@ -6,6 +6,8 @@ struct SegmentListRow: View {
     let name: String
     let bestDuration: TimeInterval?
     let timedCount: Int
+    /// Wording only ("drives" / "walks" / "runs"); the caller already ranked runs of this mode.
+    var mode: ActivityMode = .drive
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -27,18 +29,18 @@ struct SegmentListRow: View {
         if let bestDuration {
             return "Best \(TimeUtils.durationString(bestDuration)) · \(drivesTimed)"
         }
-        return "No drives timed yet"
+        return "No \(mode.noun(count: 2)) timed yet"
     }
 
     private var accessibilityText: String {
         if let bestDuration {
             return "\(name), best \(TimeUtils.durationString(bestDuration)), \(drivesTimed)"
         }
-        return "\(name), no drives timed yet"
+        return "\(name), no \(mode.noun(count: 2)) timed yet"
     }
 
     private var drivesTimed: String {
-        timedCount == 1 ? "1 drive timed" : "\(timedCount) drives timed"
+        "\(timedCount) \(mode.noun(count: timedCount)) timed"
     }
 }
 
@@ -55,9 +57,12 @@ struct DriveSegmentsSheet: View {
 
     private var locked: Bool { coordinator.active != nil }
 
+    /// Splits and segment times compare this run only with runs of its own mode.
+    private var mode: ActivityMode { drive.activity }
+
     private var ghostPoints: [BreadcrumbPoint] {
         drive.route?.drives
-            .filter { AlternateRoutes.countsTowardGhost(eligible: $0.ghostEligible, groupId: $0.alternateGroupId) && $0.id != drive.id }
+            .filter { $0.countsTowardGhost(in: mode) && $0.id != drive.id }
             .min(by: { $0.duration < $1.duration })?
             .breadcrumbs ?? []
     }
@@ -135,14 +140,15 @@ struct DriveSegmentsSheet: View {
         let ranks: [SegmentRanking] = rankings(for: segment)
         SegmentListRow(name: segment.name,
                        bestDuration: ranks.first?.duration,
-                       timedCount: ranks.count)
+                       timedCount: ranks.count,
+                       mode: mode)
     }
 
     private func rankings(for segment: SavedSegment) -> [SegmentRanking] {
         SegmentMatching.rankings(
             start: segment.start,
             end: segment.end,
-            drives: drives.filter { $0.alternateGroupId == nil }.map { ($0.id, $0.route?.name ?? "Route", $0.departure, $0.breadcrumbs) }
+            drives: drives.filter { $0.alternateGroupId == nil && ActivityMode.matches($0.activityRaw, mode) }.map { ($0.id, $0.route?.name ?? "Route", $0.departure, $0.breadcrumbs) }
         )
     }
 
@@ -209,12 +215,16 @@ struct SegmentDetailView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @State private var confirmDelete = false
+    /// Rankings are for the selected mode (the start button's), never mixed.
+    @AppStorage(ActivityMode.storageKey) private var modeRaw: String = ActivityMode.drive.rawValue
+
+    private var mode: ActivityMode { ActivityMode.selected(raw: modeRaw) }
 
     private var rankings: [SegmentRanking] {
         SegmentMatching.rankings(
             start: segment.start,
             end: segment.end,
-            drives: drives.filter { $0.alternateGroupId == nil }.map { ($0.id, $0.route?.name ?? "Route", $0.departure, $0.breadcrumbs) }
+            drives: drives.filter { $0.alternateGroupId == nil && ActivityMode.matches($0.activityRaw, mode) }.map { ($0.id, $0.route?.name ?? "Route", $0.departure, $0.breadcrumbs) }
         )
     }
 
@@ -226,7 +236,7 @@ struct SegmentDetailView: View {
                     .onChange(of: segment.name) { _, _ in try? modelContext.save() }
                     .ghostFormRow()
             }
-            Section("Best") {
+            Section("Best \(mode.noun(count: 1))") {
                 if let best = rankings.first {
                     LabeledContent("Time", value: TimeUtils.durationString(best.duration))
                         .ghostFormRow()
@@ -234,12 +244,13 @@ struct SegmentDetailView: View {
                         .ghostFormRow()
                     LabeledContent("Date", value: best.departure.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
                         .ghostFormRow()
-                    LabeledContent("Drives timed", value: "\(rankings.count)")
+                    LabeledContent("\(mode.title)s timed", value: "\(rankings.count)")
                         .ghostFormRow()
-                    LabeledContent("Average", value: DriveTrack.speedString(metersPerSecond: best.averageSpeedMps))
+                    LabeledContent(SpeedDisplay.averageTitle(mode),
+                                   value: SpeedDisplay.string(metersPerSecond: best.averageSpeedMps, mode: mode))
                         .ghostFormRow()
                 } else {
-                    Text("No saved drive has passed this stretch yet.")
+                    Text("No saved \(mode.noun(count: 1)) has passed this stretch yet.")
                         .font(.footnote)
                         .foregroundStyle(Theme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)

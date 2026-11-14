@@ -24,6 +24,8 @@ struct DriveView: View {
     @AppStorage(MarkerPreferences.customLabelKey) private var lastCustomLabel: String = ""
     @State private var customDraft = ""
     @State private var showingCustomField = false
+    /// The mode the start button starts (Drive / Walk / Run). Shared with Plan, History and Segments.
+    @AppStorage(ActivityMode.storageKey) private var modeRaw: String = ActivityMode.drive.rawValue
     private let movingClock = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
     private let clock = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
@@ -33,6 +35,14 @@ struct DriveView: View {
     }
 
     private var route: SavedRoute? { routes.selected(selectedRouteID) }
+
+    private var selectedMode: ActivityMode { ActivityMode.selected(raw: modeRaw) }
+
+    /// The run in progress decides; idle, the selected mode.
+    private var sessionMode: ActivityMode { coordinator.active?.mode ?? selectedMode }
+
+    /// The drop-a-marker button is drive-only (docs/modes.md).
+    private var showsReportButton: Bool { sessionMode.allowsMarkers }
 
     var body: some View {
         NavigationStack {
@@ -71,17 +81,51 @@ struct DriveView: View {
                 }
             }
             // The report button never moves: it is pinned above the tab bar, with its snackbar right above it.
+            // On foot there is no button; the inset then only exists while a notice shows (no blank band).
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(spacing: Theme.Spacing.sm) {
-                    if let notice = coordinator.reportNotice {
-                        reportSnackbar(notice)
-                    }
+                bottomInset
+            }
+            .onChange(of: coordinator.reportNotice) { _, notice in
+                announce(notice)
+            }
+            .onChange(of: modeRaw) {
+                coordinator.selectedModeChanged()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var bottomInset: some View {
+        if showsReportButton || coordinator.reportNotice != nil {
+            VStack(spacing: Theme.Spacing.sm) {
+                if let notice = coordinator.reportNotice {
+                    reportSnackbar(notice)
+                }
+                if showsReportButton {
                     reportButton
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 6)
-                .background(Theme.background)
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+            .background(Theme.background)
+        }
+    }
+
+    /// Haptic and VoiceOver announcement for a marker or finish notice (moved off the report button, which is
+    /// hidden on foot, so refusals are still announced there).
+    private func announce(_ notice: ReportNotice?) {
+        guard let notice else { return }
+        switch notice.kind {
+        case .working:
+            break
+        case .logged:
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            AccessibilityNotification.Announcement(ReportNotice.loggedAnnouncement(for: notice.tag ?? defaultTag)).post()
+        case .refused:
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            AccessibilityNotification.Announcement(notice.message).post()
+        case .info:
+            break   // "Already logged": quiet, no haptic and no announcement
         }
     }
 
@@ -212,7 +256,7 @@ struct DriveView: View {
             driveCamera = .userLocation(followsHeading: false, fallback: .automatic)
             // Decode the ghost path once, when the drive screen appears, not on every location tick.
             if let route {
-                usualPathCache = route.ghostDrive?.breadcrumbs.map(\.geo) ?? []
+                usualPathCache = route.ghostDrive(for: state.mode)?.breadcrumbs.map(\.geo) ?? []
                 usualPathRouteID = route.id
             }
         }
@@ -267,13 +311,19 @@ struct DriveView: View {
     private func liveStats(_ state: ActiveDriveState) -> some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let elapsed = max(0, context.date.timeIntervalSince(state.startedAt))
+            let foot = OnFootLive(state: state, elapsed: elapsed)
             HStack(spacing: 10) {
                 liveStat(title: "Elapsed",
                          value: TimeUtils.stopwatchString(elapsed),
-                         spoken: "Elapsed, \(TimeUtils.durationString(elapsed))")
+                         subtitle: foot?.elapsedCaption,
+                         color: Theme.textPrimary,
+                         spoken: "Elapsed, \(TimeUtils.durationString(elapsed))" + (foot.map { ", \($0.elapsedSpoken)" } ?? ""))
                 liveStat(title: "Distance",
                          value: RouteDistance.milesString(state.smoothedDistanceMeters),
-                         spoken: "Distance, \(RouteDistance.milesString(state.smoothedDistanceMeters))")
+                         subtitle: foot?.paceCaption,
+                         color: Theme.textPrimary,
+                         spoken: "Distance, \(RouteDistance.milesString(state.smoothedDistanceMeters))"
+                            + (foot.map { ", average pace \($0.paceSpoken)" } ?? ""))
                 if let delta = coordinator.ghostDelta {
                     liveStat(title: "Ghost",
                              value: TimeUtils.signedDeltaString(delta),
@@ -391,7 +441,8 @@ struct DriveView: View {
     }
 
     private func idleCard(_ route: SavedRoute) -> some View {
-        let engine = PredictionEngine(drives: route.records)
+        let mode = selectedMode
+        let engine = PredictionEngine(drives: route.records(for: mode))
         let prediction = engine.predictDuration(departingAt: now)
         return VStack(alignment: .leading, spacing: 12) {
             SectionTitle("Ready")
@@ -399,28 +450,20 @@ struct DriveView: View {
                 Text("If you leave now it usually takes \(TimeUtils.durationString(prediction.duration)).")
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(Theme.textPrimary)
-                if let best = route.stats?.best {
+                if let best = route.stats(for: mode)?.best {
                     Text("Your ghost: \(TimeUtils.durationString(best))")
                         .font(.subheadline)
                         .foregroundStyle(Theme.ghost)
                 }
             } else {
-                Text("No drives yet. Start one to set your first ghost.")
+                Text("No \(mode.noun(count: 2)) yet. Start one to set your first ghost.")
                     .font(.subheadline)
                     .foregroundStyle(Theme.textSecondary)
             }
-            Button {
+            ModeStartButton(modeRaw: $modeRaw) { chosen in
                 coordinator.requestPermissions()
-                coordinator.startDrive(route: route, auto: false)
-            } label: {
-                Label("Start drive", systemImage: "play.fill")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity, minHeight: 60)
-                    .contentShape(Rectangle())
+                coordinator.startDrive(route: route, auto: false, mode: chosen)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .foregroundStyle(Theme.onAccent)
             if route.autoDetect {
                 Text("Auto-detect is on: timing starts when you leave \(route.startLabel.isEmpty ? "the start area" : route.startLabel), as long as Ghost Lap is open.")
                     .font(.caption)
@@ -549,21 +592,6 @@ struct DriveView: View {
         .accessibilityHint(coordinator.isAuthorized
                            ? "Drops a marker at your current spot. You can change the tag or undo for a few seconds."
                            : "Location is off. Allow location first.")
-        .onChange(of: coordinator.reportNotice) { _, notice in
-            guard let notice else { return }
-            switch notice.kind {
-            case .working:
-                break
-            case .logged:
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-                AccessibilityNotification.Announcement(ReportNotice.loggedAnnouncement(for: notice.tag ?? tag)).post()
-            case .refused:
-                UINotificationFeedbackGenerator().notificationOccurred(.error)
-                AccessibilityNotification.Announcement(notice.message).post()
-            case .info:
-                break   // "Already logged": quiet, no haptic and no announcement
-            }
-        }
     }
 
     /// Bottom snackbar above the drop button: Undo, tag chips, and why nothing was logged.

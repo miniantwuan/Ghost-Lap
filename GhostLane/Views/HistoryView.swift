@@ -10,6 +10,9 @@ struct HistoryView: View {
     @State private var chartMode: ChartMode = .timeOfDay
     @State private var showingNewRoute = false
     @State private var pendingDelete: Drive?
+    /// All / Drive / Walk / Run. Stats never mix modes (see `HistoryModeFilter.statsMode`).
+    @State private var modeFilter: HistoryModeFilter = .all
+    @AppStorage(ActivityMode.storageKey) private var modeRaw: String = ActivityMode.drive.rawValue
 
     enum ChartMode: String, CaseIterable, Identifiable {
         case timeOfDay = "By departure time"
@@ -46,9 +49,13 @@ struct HistoryView: View {
 
     @ViewBuilder
     private func historyContent(_ route: SavedRoute) -> some View {
-        let drives = route.drives.sorted { $0.departure > $1.departure }
-        let stats = route.stats
-        let pathSummaries = AlternateRoutes.pathSummaries(drives.map {
+        let allDrives = route.drives.sorted { $0.departure > $1.departure }
+        let drives = allDrives.filter { modeFilter.includes($0.activityRaw) }
+        let statsMode = modeFilter.statsMode(selected: ActivityMode.selected(raw: modeRaw))
+        let modeDrives = allDrives.filter { ActivityMode.matches($0.activityRaw, statsMode) }
+        let stats = route.stats(for: statsMode)
+        let bestIDs = Self.bestIDs(route)
+        let pathSummaries = AlternateRoutes.pathSummaries(modeDrives.map {
             AlternateRoutes.PathDrive(id: $0.id,
                                       duration: $0.duration,
                                       ghostEligible: $0.ghostEligible,
@@ -61,6 +68,14 @@ struct HistoryView: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 6)
                 .padding(.bottom, 8)
+            Picker("Mode", selection: $modeFilter) {
+                ForEach(HistoryModeFilter.allCases) { filter in
+                    Text(filter.title).tag(filter)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
             List {
             if let stats {
                 Section {
@@ -76,9 +91,9 @@ struct HistoryView: View {
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                     .listRowSeparator(.hidden)
-                    Text("\(stats.count) drive\(stats.count == 1 ? "" : "s") counted"
-                         + (NotCountedReason.summary(stoppedEarly: drives.filter { $0.savedAnyway }.count,
-                                                     paused: drives.filter { !$0.ghostEligible && !$0.savedAnyway }.count)
+                    Text("\(stats.count) \(statsMode.noun(count: stats.count)) counted"
+                         + (NotCountedReason.summary(stoppedEarly: modeDrives.filter { $0.savedAnyway }.count,
+                                                     paused: modeDrives.filter { !$0.ghostEligible && !$0.savedAnyway }.count)
                             .map { " " + $0 } ?? ""))
                         .font(.footnote)
                         .foregroundStyle(Theme.textSecondary)
@@ -95,10 +110,8 @@ struct HistoryView: View {
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 8, trailing: 16))
 
-                    DurationChart(drives: drives.filter {
-                                    AlternateRoutes.countsTowardGhost(eligible: $0.ghostEligible,
-                                                                      groupId: $0.alternateGroupId)
-                                }, mode: chartMode, bestID: stats.bestID)
+                    DurationChart(drives: modeDrives.filter { $0.countsTowardGhost(in: statsMode) },
+                                  mode: chartMode, bestID: stats.bestID)
                         .listRowBackground(Color.clear)
                 }
             }
@@ -107,7 +120,8 @@ struct HistoryView: View {
                     ForEach(pathSummaries) { summary in
                         SegmentListRow(name: summary.title,
                                        bestDuration: summary.bestDuration,
-                                       timedCount: summary.driveCount)
+                                       timedCount: summary.driveCount,
+                                       mode: statsMode)
                             .listRowBackground(Theme.card)
                     }
                 } header: {
@@ -116,7 +130,9 @@ struct HistoryView: View {
             }
             Section {
                 if drives.isEmpty {
-                    Text("No drives yet. Start one from the Drive tab, or leave your start area with auto-detect on.")
+                    Text(modeFilter == .all || modeFilter == .drive
+                         ? "No drives yet. Start one from the Drive tab, or leave your start area with auto-detect on."
+                         : "No \(statsMode.noun(count: 2)) yet. Long-press Start on the Drive tab to pick \(statsMode.title).")
                         .font(.subheadline)
                         .foregroundStyle(Theme.textSecondary)
                         .listRowBackground(Color.clear)
@@ -125,7 +141,7 @@ struct HistoryView: View {
                     NavigationLink {
                         DriveDetailView(drive: drive)
                     } label: {
-                        DriveRow(drive: drive, isBest: drive.id == stats?.bestID)
+                        DriveRow(drive: drive, isBest: drive.id == bestIDs[drive.activity])
                     }
                     .listRowBackground(Theme.card)
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -135,7 +151,7 @@ struct HistoryView: View {
                     }
                 }
             } header: {
-                SectionTitle("All drives")
+                SectionTitle(modeFilter == .all ? "All drives" : "All \(statsMode.noun(count: 2))")
             }
         }
         .ghostList()
@@ -155,6 +171,15 @@ struct HistoryView: View {
             }
     }
 
+    /// The ghost of each mode, so every row is compared only with its own mode.
+    private static func bestIDs(_ route: SavedRoute) -> [ActivityMode: UUID] {
+        var result: [ActivityMode: UUID] = [:]
+        for mode in ActivityMode.allCases {
+            if let id = route.stats(for: mode)?.bestID { result[mode] = id }
+        }
+        return result
+    }
+
     @ViewBuilder
     private func historyTiles(_ stats: RouteStats) -> some View {
         StatTile(title: "Ghost", value: TimeUtils.durationString(stats.best), color: Theme.good)
@@ -168,7 +193,12 @@ struct DriveRow: View {
     let isBest: Bool
 
     var body: some View {
-        HStack {
+        HStack(spacing: 12) {
+            Image(systemName: drive.activity.systemImage)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Theme.textSecondary)
+                .frame(width: 24)
+                .accessibilityLabel(drive.activity.title)
             VStack(alignment: .leading, spacing: 3) {
                 Text(drive.departure.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
                     .font(.subheadline.weight(.semibold))

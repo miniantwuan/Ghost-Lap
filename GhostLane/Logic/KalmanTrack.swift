@@ -13,10 +13,27 @@ struct KalmanTrack: Equatable {
         var speed: Double { (velocityEast * velocityEast + velocityNorth * velocityNorth).squareRoot() }
     }
 
-    /// Standard deviation of the unmodelled acceleration (m/s²). Cars rarely exceed this for long.
-    static let accelerationNoise: Double = 2
-    /// Initial velocity uncertainty (m/s, 1σ) when no Doppler velocity seeds the filter.
-    static let initialVelocitySigma: Double = 10
+    /// Process-noise settings for one kind of movement. `.drive` is the original tuning, unchanged.
+    struct Profile: Equatable {
+        /// Standard deviation of the unmodelled acceleration (m/s²).
+        var accelerationNoise: Double
+        /// Initial velocity uncertainty (m/s, 1σ) when no Doppler velocity seeds the filter.
+        var initialVelocitySigma: Double
+        /// Velocity uncertainty (m/s, 1σ) when a Doppler velocity seeds the filter.
+        var seededVelocitySigma: Double
+
+        /// Cars: 2 m/s² (cars rarely exceed this for long), 10 m/s unseeded, 2 m/s seeded.
+        static let drive = Profile(accelerationNoise: 2, initialVelocitySigma: 10, seededVelocitySigma: 2)
+        /// Walking and running: 0.5 m/s² (a runner's pace changes slowly; a 4x lower σ trusts the
+        /// motion model more, so the few meters of GPS wander at 1–4 m/s are smoothed out), 3 m/s unseeded
+        /// (nobody on foot is much faster), 1 m/s seeded.
+        static let onFoot = Profile(accelerationNoise: 0.5, initialVelocitySigma: 3, seededVelocitySigma: 1)
+    }
+
+    /// Standard deviation of the unmodelled acceleration (m/s²) of the drive profile. Cars rarely exceed this for long.
+    static let accelerationNoise: Double = Profile.drive.accelerationNoise
+    /// Initial velocity uncertainty (m/s, 1σ) of the drive profile when no Doppler velocity seeds the filter.
+    static let initialVelocitySigma: Double = Profile.drive.initialVelocitySigma
     /// A longer gap than this between fixes restarts the filter at the new fix.
     static let resetGapSeconds: Double = 10
     /// Re-center the tangent plane when the estimate is this far from the origin.
@@ -56,12 +73,19 @@ struct KalmanTrack: Equatable {
     private var east = Axis(p: 0, v: 0, pp: 0, pv: 0, vv: 0)
     private var north = Axis(p: 0, v: 0, pp: 0, pv: 0, vv: 0)
     private var lastTime: Date?
+    /// The tuning in use. Kept across `reset()`.
+    private(set) var profile: Profile
 
-    init() {}
+    init(profile: Profile = .drive) {
+        self.profile = profile
+    }
 
     var isStarted: Bool { origin != nil }
 
-    mutating func reset() { self = KalmanTrack() }
+    mutating func reset() { self = KalmanTrack(profile: profile) }
+
+    /// Restart with a different tuning (a walk after a drive, say).
+    mutating func reset(profile: Profile) { self = KalmanTrack(profile: profile) }
 
     /// Feed one accepted fix. `velocity` (east, north in m/s), when known from Doppler speed and
     /// course, seeds the velocity on (re)start so the first estimates do not lag.
@@ -74,7 +98,7 @@ struct KalmanTrack: Equatable {
             return estimate
         }
         let z = project(point, origin: origin)
-        let q = Self.accelerationNoise * Self.accelerationNoise
+        let q = profile.accelerationNoise * profile.accelerationNoise
         east.predict(dt: dt, q: q)
         north.predict(dt: dt, q: q)
         east.update(z: z.east, r: r)
@@ -97,7 +121,8 @@ struct KalmanTrack: Equatable {
 
     private mutating func start(at point: GeoPoint, r: Double, time: Date, velocity: (east: Double, north: Double)?) {
         origin = point
-        let vSigma2 = velocity == nil ? Self.initialVelocitySigma * Self.initialVelocitySigma : 4
+        let sigma = velocity == nil ? profile.initialVelocitySigma : profile.seededVelocitySigma
+        let vSigma2 = sigma * sigma
         east = Axis(p: 0, v: velocity?.east ?? 0, pp: r, pv: 0, vv: vSigma2)
         north = Axis(p: 0, v: velocity?.north ?? 0, pp: r, pv: 0, vv: vSigma2)
         lastTime = time

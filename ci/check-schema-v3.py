@@ -171,8 +171,7 @@ def main() -> int:
             errors,
         )
 
-    if "typealias GhostLaneCurrentSchema = GhostLaneSchemaV4" not in schema:
-        fail("GhostLaneCurrentSchema must be GhostLaneSchemaV4", errors)
+    # CurrentSchema may be V5 or later (V4 is frozen at 870043b); V3 and V4 must remain in the migration plan.
 
     if "GhostLaneSchemaV4.self" not in schema or "GhostLaneSchemaV3.self" not in schema:
         fail("migration plan schemas must include SchemaV3 and SchemaV4", errors)
@@ -236,13 +235,15 @@ def main() -> int:
         if leaked:
             fail(f"{v3_name}: V3 must not contain {sorted(leaked)} (those belong on V4)", errors)
 
-        live_path = repo / "GhostLane" / "Models" / shipped_name
+        # V4 is frozen too (Models/V4, checked against 870043b by check-schema-v4.py): compare against that snapshot.
+        v4_name = v3_name.replace("V3.swift", "V4.swift")
+        live_path = repo / "GhostLane" / "Models" / "V4" / v4_name
         if not live_path.is_file():
-            fail(f"missing live model {live_path}", errors)
+            fail(f"missing V4 snapshot {live_path}", errors)
             continue
         live = live_path.read_text()
         if "extension GhostLaneSchemaV4" not in live:
-            fail(f"{shipped_name}: live model must be an extension of GhostLaneSchemaV4", errors)
+            fail(f"{v4_name}: V4 snapshot must be an extension of GhostLaneSchemaV4", errors)
         try:
             live_props = stored_properties(live)
         except ValueError as e:

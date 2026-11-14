@@ -340,14 +340,43 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     /// During a drive (including waiting for A): best-for-navigation accuracy and every fix
     /// (no distance filter), so crossings can be interpolated between 1 Hz fixes. Idle on the
     /// Drive tab: the previous lighter settings. Only these two values change between the modes.
+    /// Activity type follows the mode: `.fitness` on foot, `.automotiveNavigation` for a drive (as before).
     private func applyLocationSettings() {
         let driving = active != nil
         let accuracy = driving ? kCLLocationAccuracyBestForNavigation : kCLLocationAccuracyBest
         let filter = driving ? kCLDistanceFilterNone : 10
+        let activity: CLActivityType = sessionMode.isOnFoot ? .fitness : .automotiveNavigation
         if manager.desiredAccuracy != accuracy { manager.desiredAccuracy = accuracy }
         if manager.distanceFilter != filter { manager.distanceFilter = filter }
-        if manager.activityType != .automotiveNavigation { manager.activityType = .automotiveNavigation }
+        if manager.activityType != activity { manager.activityType = activity }
         if manager.pausesLocationUpdatesAutomatically { manager.pausesLocationUpdatesAutomatically = false }
+        applyModeTuning()
+    }
+
+    /// The mode the Drive button starts (`@AppStorage(ActivityMode.storageKey)` in the views).
+    private var selectedMode: ActivityMode {
+        ActivityMode.selected(raw: UserDefaults.standard.string(forKey: ActivityMode.storageKey))
+    }
+
+    /// The run in progress decides; with none, the selected mode.
+    var sessionMode: ActivityMode {
+        active?.mode ?? selectedMode
+    }
+
+    /// Walk/run tuning (docs/modes.md): fix-filter limits, Kalman noise and the drive rules follow `sessionMode`.
+    /// A drive gets exactly the previous values (`.drive` profiles, `DrivePolicy()`).
+    private func applyModeTuning() {
+        let mode = sessionMode
+        if fixFilter.profile != mode.fixProfile { fixFilter.setProfile(mode.fixProfile) }
+        if kalman.profile != mode.kalmanProfile { kalman.reset(profile: mode.kalmanProfile) }
+        policy = mode.policy
+    }
+
+    /// The picker changed the selected mode while idle: re-apply the activity type and the warning rules.
+    func selectedModeChanged() {
+        guard active == nil else { return }
+        applyLocationSettings()
+        updateWarnings()
     }
 
     private func stopTrackingIfIdle() {
@@ -425,8 +454,11 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
 
     /// - Parameter startPoint: where an auto-start left the start circle (interpolated between two fixes).
     ///   When given, the track starts there at `date` instead of at the last fix.
-    func startDrive(route: SavedRoute, auto: Bool, at date: Date = Date(), startPoint: GeoPoint? = nil) {
+    /// - Parameter mode: walk, run or drive; nil uses the selected mode (auto-start included).
+    func startDrive(route: SavedRoute, auto: Bool, at date: Date = Date(), startPoint: GeoPoint? = nil,
+                    mode: ActivityMode? = nil) {
         guard active == nil else { return }
+        let runMode = mode.map { $0.isSelectable ? $0 : .drive } ?? selectedMode
         guard StoreRecoveryPolicy.canStartDrive(storeIsTemporary: storeIsTemporary) else {
             statusMessage = StoreRecoveryPolicy.cannotStartMessage
             return
@@ -440,7 +472,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         let alreadyAtStart = auto || (recent.map { StartGate.isInside($0, route: route.geometry) } ?? false)
         var state = ActiveDriveState(routeID: route.id, routeName: route.name, startedAt: date,
                                      autoStarted: auto, points: [], distanceMeters: 0,
-                                     waitingForStart: !alreadyAtStart)
+                                     waitingForStart: !alreadyAtStart,
+                                     activityRaw: runMode.storedRaw)
         if let startPoint {
             state.resetTrack(to: BreadcrumbPoint(lat: startPoint.latitude, lon: startPoint.longitude, t: 0,
                                                  speed: lastLocation.flatMap { BreadcrumbPoint.validSpeed($0.speed) }))
@@ -449,8 +482,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
                                                  t: 0, speed: BreadcrumbPoint.validSpeed(loc.speed),
                                                  acc: loc.horizontalAccuracy >= 0 ? loc.horizontalAccuracy : nil))
         }
-        kalman.reset()
+        kalman.reset(profile: runMode.kalmanProfile)
         active = state
+        applyModeTuning()
         // However this drive started (button, geofence exit, GPS), the start circle counts as already left,
         // so the first fix at the destination later cannot look like a new start.
         startDetector.markStarted(routeID: route.id)
@@ -511,7 +545,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         let duration = arrival.timeIntervalSince(state.startedAt)
         let points = trackWithLastFix(state, duration: duration, fix: arrivalFix)
 
-        let priorStats = route.stats
+        let mode = state.mode
+        let priorStats = route.stats(for: mode)
         let verdict = policy.completion(duration: duration, points: points, route: route.geometry,
                                         typicalDuration: typicalDuration(of: route))
         var savedAnyway = false
@@ -539,13 +574,15 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         let drive = Drive(departure: state.startedAt, arrival: arrival, breadcrumbs: points,
                           distanceMeters: distance, wasAutoStarted: state.autoStarted, route: route,
                           ghostEligible: eligible,
-                          savedAnyway: savedAnyway)
+                          savedAnyway: savedAnyway,
+                          activityRaw: state.activityRaw)
         // Detect a branch against the usual path (the prior ghost) before insert, so a faster
         // shortcut cannot become the ghost. Existing drives stay nil until a later run is detected.
-        let usualPoints = route.ghostDrive?.breadcrumbs ?? []
+        // Only runs of the same mode: a walk's shortcut is not a branch off the driving path.
+        let usualPoints = route.ghostDrive(for: mode)?.breadcrumbs ?? []
         var prototypes: [UUID: [BreadcrumbPoint]] = [:]
         var prototypeDuration: [UUID: Double] = [:]
-        for prior in route.drives {
+        for prior in route.drives(for: mode) {
             guard let g = prior.alternateGroupId else { continue }
             let better = prototypeDuration[g].map { prior.duration < $0 } ?? true
             if better {
@@ -562,8 +599,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         container.mainContext.insert(drive)
         try? container.mainContext.save()
 
-        let wasBest = AlternateRoutes.countsTowardGhost(eligible: drive.ghostEligible,
-                                                        groupId: drive.alternateGroupId)
+        let wasBest = drive.countsTowardGhost(in: mode)
             && (priorStats == nil || duration < (priorStats?.best ?? .infinity))
         lastResult = DriveResult(routeName: route.name, duration: duration, wasBest: wasBest,
                                  previousBest: priorStats?.best, average: priorStats?.average,
@@ -587,9 +623,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         return points
     }
 
-    /// Median duration of the route's clean runs (paused runs are excluded, like everywhere else).
+    /// Median duration of the route's clean runs of the session's mode (paused runs are excluded, like everywhere else).
     private func typicalDuration(of route: SavedRoute) -> TimeInterval? {
-        DrivePolicy.typicalDuration(of: route.records.map { $0.duration })
+        DrivePolicy.typicalDuration(of: route.records(for: sessionMode).map { $0.duration })
     }
 
     /// The Stop button. A drive that looks real is saved; one stopped away from the destination asks first
@@ -726,7 +762,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         ghostTotalDuration = nil
         ghostDelta = nil
         ghostTrend = .steady
-        guard let best = route.ghostDrive else { return }
+        guard let best = route.ghostDrive(for: sessionMode) else { return }
         liveGap.prepare(ghostPoints: best.breadcrumbs)
         guard liveGap.hasGhost else { return }
         ghostTotalDuration = best.duration
@@ -803,6 +839,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         // A shorter true-background absence is handled by `applyReturn` below, only if the snapshot
         // stored `backgroundedAt` (not the last GPS timestamp). Skipped while waiting for A.
         active = state
+        // A resumed walk gets its on-foot filter, Kalman, rules and activity type back.
+        applyLocationSettings()
         if let route = fetchRoute(id: state.routeID) { prepareGhost(for: route) }
         if StartGate.shouldApplyAwayRules(waitingForStart: state.waitingForStart),
            let away = GhostEligibility.restoreAwayStart(backgroundedAt: state.backgroundedAt,
@@ -865,6 +903,11 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         let now = Date()
         if let point {
             return commitMarker(tag: resolved, point: point, now: now, container: container)
+        }
+        // Live drops (button, Siri) are drive-only: a walk or run in progress refuses them (docs/modes.md).
+        if let state = active, !state.mode.allowsMarkers {
+            reportNotice = ReportNotice(kind: .refused, message: ReportNotice.refusedMessage(Self.onFootMarkerMessage))
+            return .refused
         }
         let fixLocation = lastLocation ?? manager.location
         let previous: (point: GeoPoint, time: Date)? = {
@@ -1029,8 +1072,12 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         updateWarnings()
     }
 
+    /// Why a live marker drop was refused during a walk or run (shown, and spoken by Siri).
+    static let onFootMarkerMessage = "Markers are off during a walk or run."
+
     private func updateWarnings() {
-        guard isForeground || active != nil, let loc = lastLocation else {
+        // Marker warnings (spoken and on screen) are drive-only; the ghost gap is still spoken on foot.
+        guard isForeground || active != nil, sessionMode.allowsMarkers, let loc = lastLocation else {
             if !warnings.isEmpty { warnings = [] }
             return
         }
@@ -1198,6 +1245,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
                                                                     courseAccuracy: loc.courseAccuracy))
         return state.appendFix(latitude: loc.coordinate.latitude, longitude: loc.coordinate.longitude,
                                rawSpeed: doppler ?? estimate.speed, at: loc.timestamp,
+                               minSpacing: state.mode.breadcrumbSpacing,
                                accuracy: loc.horizontalAccuracy,
                                smoothedPoint: estimate.point)
     }

@@ -38,6 +38,8 @@ struct FixSample: Equatable {
 ///    when both fixes have one. Speeds implied from positions are too noisy at 1 Hz (3–5 m of noise
 ///    is already ±5 m/s² of phantom acceleration), so without Doppler only rule 4 applies.
 ///
+/// On foot (`MotionProfile.onFoot`) rules 4 and 5 use 12 m/s and 2 m/s² instead: see `MotionProfile`.
+///
 /// Recovery: rules 4 and 5 compare against the last accepted fix, so one bad accepted fix could
 /// otherwise reject every good fix after it. After 3 consecutive motion rejections, or when the next
 /// fix is more than 10 s after the last accepted one, the next fix that passes rules 1–3 is accepted
@@ -63,22 +65,47 @@ struct FixFilter: Equatable {
         }
     }
 
+    /// The motion limits of rules 4 and 5 for one kind of movement. Rules 1–3 and recovery are shared.
+    struct MotionProfile: Equatable {
+        /// Teleport limit (m/s), after the accuracy allowance.
+        var maxImpliedSpeed: Double
+        /// Doppler acceleration limit (m/s²).
+        var maxAcceleration: Double
+
+        /// Cars: 75 m/s (about 168 mph) and 12 m/s², as before.
+        static let drive = MotionProfile(maxImpliedSpeed: 75, maxAcceleration: 12)
+        /// Walking and running: 12 m/s (about 27 mph, a sprinter's top speed) and the drive acceleration limit
+        /// scaled by the same ratio, 12 × 12/75 = 1.92, rounded to 2 m/s². A hard sprint start can exceed it for
+        /// a second; those fixes are dropped and the 3-rejection re-anchor picks the runner up again.
+        static let onFoot = MotionProfile(maxImpliedSpeed: 12, maxAcceleration: 2)
+    }
+
     static let maxGoodAccuracy: Double = 25
     static let maxFallbackAccuracy: Double = 50
     static let fallbackAfterSeconds: Double = 3
     static let maxAgeSeconds: Double = 2
-    static let maxImpliedSpeed: Double = 75
-    static let maxAcceleration: Double = 12
+    static let maxImpliedSpeed: Double = MotionProfile.drive.maxImpliedSpeed
+    static let maxAcceleration: Double = MotionProfile.drive.maxAcceleration
     static let reanchorAfterRejections: Int = 3
     static let reanchorAfterGapSeconds: Double = 10
 
+    /// Rules 4 and 5 limits. Kept across `reset()`.
+    private(set) var profile: MotionProfile
     private(set) var lastAccepted: FixSample?
     private(set) var lastGoodAt: Date?
     private(set) var consecutiveMotionRejections: Int = 0
 
-    init() {}
+    init(profile: MotionProfile = .drive) {
+        self.profile = profile
+    }
 
-    mutating func reset() { self = FixFilter() }
+    mutating func reset() { self = FixFilter(profile: profile) }
+
+    /// Restart with different motion limits (a walk after a drive, say).
+    mutating func reset(profile: MotionProfile) { self = FixFilter(profile: profile) }
+
+    /// Switch the motion limits but keep the anchor, so the fix before a start is still a crossing partner.
+    mutating func setProfile(_ profile: MotionProfile) { self.profile = profile }
 
     mutating func evaluate(_ fix: FixSample, now: Date) -> Decision {
         let acc = fix.horizontalAccuracy
@@ -96,7 +123,7 @@ struct FixFilter: Equatable {
             let dt = fix.timestamp.timeIntervalSince(last.timestamp)
             if dt > Self.reanchorAfterGapSeconds || consecutiveMotionRejections >= Self.reanchorAfterRejections {
                 reanchored = true
-            } else if let why = Self.motionRejection(from: last, to: fix, dt: dt) {
+            } else if let why = Self.motionRejection(from: last, to: fix, dt: dt, profile: profile) {
                 consecutiveMotionRejections += 1
                 return .rejected(why)
             }
@@ -109,12 +136,13 @@ struct FixFilter: Equatable {
     }
 
     /// Rules 4 and 5 for a positive `dt`.
-    static func motionRejection(from a: FixSample, to b: FixSample, dt: Double) -> Rejection? {
+    static func motionRejection(from a: FixSample, to b: FixSample, dt: Double,
+                                profile: MotionProfile = .drive) -> Rejection? {
         guard dt > 0 else { return .notNewer }
         let jump = a.point.distance(to: b.point)
         let allowance = max(0, a.horizontalAccuracy) + max(0, b.horizontalAccuracy)
-        if max(0, jump - allowance) / dt > maxImpliedSpeed { return .teleport }
-        if let v0 = a.speed, let v1 = b.speed, abs(v1 - v0) / dt > maxAcceleration { return .acceleration }
+        if max(0, jump - allowance) / dt > profile.maxImpliedSpeed { return .teleport }
+        if let v0 = a.speed, let v1 = b.speed, abs(v1 - v0) / dt > profile.maxAcceleration { return .acceleration }
         return nil
     }
 }

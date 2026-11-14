@@ -27,11 +27,16 @@ struct ActiveDriveState: Codable, Equatable {
     /// Length of `smoothed` (no distance across a pause). `distanceMeters` stays the raw-track length,
     /// which the live ghost gap uses because ghost profiles are built from raw breadcrumbs.
     var smoothedDistanceMeters: Double = 0
+    /// `ActivityMode` raw value of this run (`nil` = drive). Optional so older snapshots still decode (as drives).
+    var activityRaw: String?
+    /// The newest accepted fix, even one closer than the breadcrumb spacing (so auto-pause sees a stop while no new
+    /// points are stored). Not persisted.
+    var tail: BreadcrumbPoint?
 
     init(routeID: UUID, routeName: String, startedAt: Date, autoStarted: Bool,
          points: [BreadcrumbPoint] = [], distanceMeters: Double = 0,
          lastFixAt: Date? = nil, pauses: [DrivePause] = [], backgroundedAt: Date? = nil,
-         waitingForStart: Bool = false) {
+         waitingForStart: Bool = false, activityRaw: String? = nil) {
         self.routeID = routeID
         self.routeName = routeName
         self.startedAt = startedAt
@@ -44,11 +49,16 @@ struct ActiveDriveState: Codable, Equatable {
         self.waitingForStart = waitingForStart
         self.smoothed = points
         self.smoothedDistanceMeters = distanceMeters
+        self.activityRaw = activityRaw
     }
+
+    /// This run's mode (`nil` or unknown = drive).
+    var mode: ActivityMode { ActivityMode(raw: activityRaw) }
 
     private enum CodingKeys: String, CodingKey {
         case routeID, routeName, startedAt, autoStarted, points, distanceMeters, lastFixAt, pauses, backgroundedAt, waitingForStart
         case smoothedDistanceMeters
+        case activityRaw
     }
 
     /// Newer keys are optional in stored data (older snapshots omit them).
@@ -66,6 +76,7 @@ struct ActiveDriveState: Codable, Equatable {
         waitingForStart = try c.decodeIfPresent(Bool.self, forKey: .waitingForStart) ?? false
         smoothed = points
         smoothedDistanceMeters = try c.decodeIfPresent(Double.self, forKey: .smoothedDistanceMeters) ?? distanceMeters
+        activityRaw = try c.decodeIfPresent(String.self, forKey: .activityRaw)
     }
 
     /// Replace the track (the official start at A): raw and smoothed restart together.
@@ -74,6 +85,16 @@ struct ActiveDriveState: Codable, Equatable {
         smoothed = points
         distanceMeters = 0
         smoothedDistanceMeters = 0
+        tail = nil
+    }
+
+    /// Track points plus the live tail, for `AutoPause` (walks and runs).
+    var autoPauseSamples: [AutoPause.Sample] {
+        var samples = points.map { AutoPause.Sample(t: $0.t, point: $0.geo) }
+        if let tail, tail.t > (points.last?.t ?? -1) {
+            samples.append(AutoPause.Sample(t: tail.t, point: tail.geo))
+        }
+        return samples
     }
 
     /// The path to draw: smoothed when it is in lockstep with the raw track, else raw.
@@ -93,6 +114,7 @@ struct ActiveDriveState: Codable, Equatable {
         let geo = GeoPoint(latitude: latitude, longitude: longitude)
         if smoothed.count != points.count { smoothed = points }
         let smooth = smoothedPoint ?? geo
+        tail = BreadcrumbPoint(lat: latitude, lon: longitude, t: t, speed: BreadcrumbPoint.validSpeed(rawSpeed))
         if let last = points.last {
             let moved = last.geo.distance(to: geo)
             guard moved >= minSpacing else { return false }

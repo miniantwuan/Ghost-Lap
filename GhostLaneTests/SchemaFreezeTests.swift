@@ -78,6 +78,30 @@ final class SchemaFreezeTests: XCTestCase {
         XCTAssertTrue(stdout.contains("store-open was not exercised"), stdout)
     }
 
+    func testV4ModelsMatchShipped870043b() throws {
+        let repo = try Self.repoRoot()
+        let script = repo.appendingPathComponent("ci/check-schema-v4.py")
+        XCTAssertTrue(FileManager.default.isReadableFile(atPath: script.path),
+                      "missing schema check script at \(script.path)")
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        proc.arguments = [script.path]
+        proc.currentDirectoryURL = repo
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = errPipe
+        try proc.run()
+        proc.waitUntilExit()
+        let stdout = Self.read(outPipe)
+        let stderr = Self.read(errPipe)
+        XCTAssertEqual(proc.terminationStatus, 0,
+                       "check-schema-v4.py failed (exit \(proc.terminationStatus)):\n\(stdout)\n\(stderr)")
+        XCTAssertTrue(stdout.contains("V4 matches 870043b"), stdout)
+        XCTAssertTrue(stdout.contains("store-open was not exercised"), stdout)
+    }
+
     private static func read(_ pipe: Pipe) -> String {
         String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
     }

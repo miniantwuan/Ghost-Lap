@@ -1,7 +1,7 @@
 import Foundation
 import SwiftData
 
-extension GhostLaneSchemaV4 {
+extension GhostLaneSchemaV5 {
     /// One timed run of a route.
     @Model
     final class Drive {
@@ -34,6 +34,9 @@ extension GhostLaneSchemaV4 {
         /// Distance along the usual path, in meters, of the first point back on the path (or the end B).
         /// `nil` when this run is not an alternate.
         var rejoinMeters: Double? = nil
+        /// How this run was done: `ActivityMode` raw value. `nil` (default, so V4 stores migrate untouched)
+        /// and any unknown value mean `.drive`. Ghosts, bests and every aggregate compare only runs of the same mode.
+        var activityRaw: String? = nil
 
         init(departure: Date,
              arrival: Date,
@@ -43,7 +46,8 @@ extension GhostLaneSchemaV4 {
              route: SavedRoute?,
              ghostEligible: Bool = true,
              savedAnyway: Bool = false,
-             countOverride: Bool? = nil) {
+             countOverride: Bool? = nil,
+             activityRaw: String? = nil) {
             self.id = UUID()
             self.departure = departure
             self.arrival = arrival
@@ -56,6 +60,7 @@ extension GhostLaneSchemaV4 {
             self.ghostEligible = ghostEligible
             self.savedAnyway = savedAnyway
             self.countOverride = countOverride
+            self.activityRaw = activityRaw
         }
 
         var notCountedReason: NotCountedReason? {
@@ -74,8 +79,22 @@ extension GhostLaneSchemaV4 {
         var isAlternate: Bool {
             alternateGroupId != nil
         }
+
+        /// This run's mode (`nil` or unknown raw value = drive).
+        var activity: ActivityMode {
+            ActivityMode(raw: activityRaw)
+        }
+
+        /// The shared ghost/best/aggregate predicate (`ActivityMode.countsTowardGhost`) for this run against `mode`.
+        func countsTowardGhost(in mode: ActivityMode) -> Bool {
+            ActivityMode.countsTowardGhost(eligible: ghostEligible, groupId: alternateGroupId,
+                                           activityRaw: activityRaw, mode: mode)
+        }
     }
 }
 
 /// The app's `Drive` is the one in the CURRENT schema version (see GhostLaneSchema.swift).
 typealias Drive = GhostLaneCurrentSchema.Drive
+
+/// Lets `ModeFiltering` pick ghosts, bests and stats per mode (all members already exist on `Drive`).
+extension GhostLaneSchemaV5.Drive: ModeRun {}

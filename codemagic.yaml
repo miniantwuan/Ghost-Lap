@@ -35,6 +35,8 @@ workflows:
         script: python3 ci/check-schema-v2.py
       - name: Check frozen schema V3
         script: python3 ci/check-schema-v3.py
+      - name: Check frozen schema V4
+        script: python3 ci/check-schema-v4.py
       - name: Check SwiftUI result-builder attributes
         script: python3 ci/check-swiftui-attributes.py
       - name: Build and test on iOS Simulator

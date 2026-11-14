@@ -1,7 +1,7 @@
 import Foundation
 import SwiftData
 
-extension GhostLaneSchemaV4 {
+extension GhostLaneSchemaV5 {
     /// A route the user drives repeatedly (e.g. home -> work).
     @Model
     final class SavedRoute {
@@ -64,23 +64,32 @@ extension GhostLaneSchemaV4 {
             RouteGeometry(start: start, end: end, radius: max(geofenceRadius, 100))
         }
 
-        /// Drives that stayed on the usual path (including runs that are not counted).
-        var usualPathDrives: [Drive] {
-            drives.filter { $0.alternateGroupId == nil }
+        /// Runs of one mode (walks never mix with drives). The route itself is shared by every mode.
+        /// All of these go through `ModeFiltering` (Logic/ActivityMode.swift), which is unit tested.
+        func drives(for mode: ActivityMode) -> [Drive] {
+            ModeFiltering.runs(drives, mode: mode)
         }
 
-        /// The ghost: the quickest counted run on the usual path. Alternates never become the ghost.
-        var ghostDrive: Drive? {
-            usualPathDrives.filter {
-                AlternateRoutes.countsTowardGhost(eligible: $0.ghostEligible, groupId: $0.alternateGroupId)
-            }.min(by: { $0.duration < $1.duration })
+        /// Runs of `mode` that stayed on the usual path (including runs that are not counted).
+        func usualPathDrives(for mode: ActivityMode) -> [Drive] {
+            ModeFiltering.usualPath(drives, mode: mode)
         }
 
-        /// Clean usual-path runs only (paused runs and alternates are excluded): used for predictions,
-        /// typical time, average, ghost, worst, so they all agree and a faster alternate cannot
-        /// replace the main route's ghost.
-        var records: [DriveRecord] { DriveRecord.countable(usualPathDrives.map { $0.record }) }
-        var stats: RouteStats? { RouteStats(drives: usualPathDrives.map { $0.record }) }
+        /// The ghost for `mode`: the quickest counted usual-path run of that mode. Alternates never become the ghost.
+        func ghostDrive(for mode: ActivityMode) -> Drive? {
+            ModeFiltering.ghost(drives, mode: mode)
+        }
+
+        /// Clean usual-path runs of `mode` only (paused runs, alternates and other modes are excluded): used for
+        /// predictions, typical time, average, ghost, worst, so they all agree and a faster alternate (or a drive,
+        /// for a walk) cannot replace the ghost.
+        func records(for mode: ActivityMode) -> [DriveRecord] {
+            ModeFiltering.records(drives, mode: mode)
+        }
+
+        func stats(for mode: ActivityMode) -> RouteStats? {
+            ModeFiltering.stats(drives, mode: mode)
+        }
     }
 }
 

@@ -13,6 +13,10 @@ struct RoutesView: View {
     /// A drive started while an editor was open: the editor was closed and its unsaved edits were not kept.
     @State private var editorClosedByDrive = false
     @State private var pendingDelete: SavedRoute?
+    /// Counts, ghosts, distances and segment bests are for the selected mode (the start button's).
+    @AppStorage(ActivityMode.storageKey) private var modeRaw: String = ActivityMode.drive.rawValue
+
+    private var mode: ActivityMode { ActivityMode.selected(raw: modeRaw) }
 
     /// No adding, editing, deleting or copying routes while a drive is being timed (typing while driving).
     private var locked: Bool { !DriveSafety.canEditRoutes(driveActive: coordinator.active != nil) }
@@ -165,20 +169,23 @@ struct RoutesView: View {
         let ranks: [SegmentRanking] = SegmentMatching.rankings(
             start: segment.start,
             end: segment.end,
-            drives: drives.map { ($0.id, $0.route?.name ?? "Route", $0.departure, $0.breadcrumbs) }
+            drives: drives.filter { ActivityMode.matches($0.activityRaw, mode) }
+                .map { ($0.id, $0.route?.name ?? "Route", $0.departure, $0.breadcrumbs) }
         )
         SegmentListRow(name: segment.name,
                        bestDuration: ranks.first?.duration,
-                       timedCount: ranks.count)
+                       timedCount: ranks.count,
+                       mode: mode)
     }
 
     @ViewBuilder
     private func routeMeta(_ route: SavedRoute) -> some View {
-        Text("\(route.drives.count) drive\(route.drives.count == 1 ? "" : "s")")
-        if let best = route.stats?.best {
+        let count = route.drives(for: mode).count
+        Text("\(count) \(mode.noun(count: count))")
+        if let best = route.stats(for: mode)?.best {
             Text("Ghost \(TimeUtils.durationString(best))")
         }
-        if let meters = RouteDistance.medianMeters(route.drives.filter { AlternateRoutes.countsTowardGhost(eligible: $0.ghostEligible, groupId: $0.alternateGroupId) }.map(\.distanceMeters)) {
+        if let meters = RouteDistance.medianMeters(route.drives.filter { $0.countsTowardGhost(in: mode) }.map(\.distanceMeters)) {
             Text(RouteDistance.milesString(meters))
         }
     }

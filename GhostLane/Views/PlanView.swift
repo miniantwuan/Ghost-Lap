@@ -7,12 +7,15 @@ import Charts
 struct PlanView: View {
     @Query(sort: \SavedRoute.createdAt) private var routes: [SavedRoute]
     @AppStorage("selectedRouteID") private var selectedRouteID: String = ""
+    /// Predictions use only runs of the selected mode (the start button's): a walk never predicts a drive.
+    @AppStorage(ActivityMode.storageKey) private var modeRaw: String = ActivityMode.drive.rawValue
     @State private var now = Date()
     @State private var showingNewRoute = false
     @ScaledMetric(relativeTo: .body) private var chartHeight: CGFloat = 220
     private let clock = Timer.publish(every: 20, on: .main, in: .common).autoconnect()
 
     private var route: SavedRoute? { routes.selected(selectedRouteID) }
+    private var mode: ActivityMode { ActivityMode.selected(raw: modeRaw) }
     private let calendar = Calendar.current
 
     var body: some View {
@@ -45,7 +48,7 @@ struct PlanView: View {
 
     @ViewBuilder
     private func content(for route: SavedRoute) -> some View {
-        let engine = PredictionEngine(drives: route.records, calendar: calendar)
+        let engine = PredictionEngine(drives: route.records(for: mode), calendar: calendar)
         if let prediction = engine.predictDuration(departingAt: now) {
             let arrival = now.addingTimeInterval(prediction.duration)
             nowCard(prediction: prediction, arrival: arrival)
@@ -58,14 +61,14 @@ struct PlanView: View {
         } else {
             EmptyStateView(systemImage: "chart.xyaxis.line",
                            title: "Not enough data",
-                           message: "No \(DayType.of(now, calendar: calendar).label) drives on this route yet. Log a few and predictions will show up here.")
+                           message: "No \(DayType.of(now, calendar: calendar).label) \(mode.noun(count: 2)) on this route yet. Log a few and predictions will show up here.")
                 .ghostCard()
         }
     }
 
     private func nowCard(prediction: DurationPrediction, arrival: Date) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            SectionTitle("If you leave now")
+            SectionTitle(mode == .drive ? "If you leave now" : "If you leave now · \(mode.title)")
             Text("It usually takes \(TimeUtils.durationString(prediction.duration))")
                 .font(.title2.weight(.bold))
                 .foregroundStyle(Theme.textPrimary)

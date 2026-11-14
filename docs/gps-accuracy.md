@@ -76,3 +76,7 @@ On synthetic 1 Hz tracks (`CrossingInterpolatorTests`), all of these land within
 ## 5. GPS quality on the summary (`Logic/GPSQuality.swift`)
 
 Each stored breadcrumb now carries its fix's `horizontalAccuracy` as `acc`. This is an optional key inside the breadcrumb JSON blob, so **no schema change** was needed: it stays V4, and older drives decode with `acc = nil`. The summary computes the median `acc` over the drive's points. Only when that median is **worse than 10 m** does it show **GPS ±N m**, right-aligned in the existing **Whole drive / Stretch N** row, so no new band is added. Older drives without stored accuracy show nothing. VoiceOver reads "GPS accuracy about N meters".
+
+## Walks and runs
+
+On foot the fix filter uses 12 m/s and 2 m/s² (`FixFilter.MotionProfile.onFoot`), the Kalman filter uses 0.5 m/s² process noise (`KalmanTrack.Profile.onFoot`), breadcrumbs are stored every 5 m, and the activity type is `.fitness`. Drive values are unchanged. See docs/modes.md.
