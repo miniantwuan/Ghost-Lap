@@ -1,10 +1,10 @@
-# Ghost Lane: build readiness for the first Codemagic simulator build
+# Ghost Lap: build readiness for the first Codemagic simulator build
 
 Written Nov 4, 2026 (ET) by the iOS developer. Local work only: nothing was pushed, no account was made, no service was contacted except downloading the public Swift toolchain and reading Codemagic's public docs.
 
 ## Bottom line
 
-> **Update (Phase 2 group (a)):** Ghost Lane is now When In Use only, with no background location mode and no Always string. Where this page says `UIBackgroundModes` or the Always usage string is present, that is out of date. See `docs/phase2-group-a.md`.
+> **Update (Phase 2 group (a)):** Ghost Lap is now When In Use only, with no background location mode and no Always string. Where this page says `UIBackgroundModes` or the Always usage string is present, that is out of date. See `docs/phase2-group-a.md`.
 
 - The project is ready to try its first **simulator build** on Codemagic. That build needs **nothing from Anthony except a Codemagic account and the code in a GitHub repo** (see "Simulator build needs" below).
 - The 24 logic tests pass here on Linux (Swift 6.2), also in Swift 6 language mode with no warnings from our code.
@@ -141,6 +141,6 @@ The simulator build passed at `ea04254`. Section 6B's placeholders are now real 
 - **Home-screen name** (`CFBundleDisplayName`) is now **Ghost Lap**, because the store name Ghost Lane was taken. Target, module, scheme and folder names are unchanged. The Siri phrase already used `\(.applicationName)`, so it follows the display name. The App Intent title is now "Report police in Ghost Lap" (a static title can't use the token).
 - `submit_to_testflight` stays `false`.
 - **Siri capability: deliberately not added.** The App Intents / App Shortcuts route needs no Siri entitlement. Only SiriKit (INIntent) extensions need `com.apple.developer.siri`. Adding it would also force that capability onto the App ID and the profile, and a mismatch fails signing. The App ID can stay with no special capabilities.
-- Still says "Ghost Lane": in-app copy (navigation title, messages) and the location permission text. That's left for a separate copy pass if the team wants it.
+- **Update (branding pass):** all user-facing text now says Ghost Lap: in-app copy, Siri/App Intent titles, spoken text, the location permission string and these docs. `ci/check-branding.py` keeps it that way. Internal identifiers (bundle ID, target, module, store, schema names) are unchanged on purpose.
 
 Anthony still needs to do (Codemagic UI, before the first `testflight` run): make sure the explicit App ID `com.ghostlane.mini` exists in the Developer portal (it does if the ASC app record was made with it). Then, in Codemagic > Team settings > codemagic.yaml settings > Code signing identities, generate or upload an **Apple Distribution** certificate and fetch the **App Store** provisioning profile for `com.ghostlane.mini`. Finally, add himself as an internal tester in App Store Connect > TestFlight, and start the `testflight` workflow by hand.

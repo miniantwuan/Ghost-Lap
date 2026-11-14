@@ -4,7 +4,7 @@ Written Nov 4, 2026 (ET). Local edits only; nothing was pushed. Line numbers are
 
 ## Design (from Anthony)
 
-Ghost Lane uses **When In Use location only** and tracks **only while the app is open on screen**. There is no background mode, no Always request, no notifications. Police reports stay on the phone; nothing was added to share or export them.
+Ghost Lap uses **When In Use location only** and tracks **only while the app is open on screen**. There is no background mode, no Always request, no notifications. Police reports stay on the phone; nothing was added to share or export them.
 
 ## Answers to the Test Engineer's section 6 questions
 
@@ -42,7 +42,7 @@ Ghost Lane uses **When In Use location only** and tracks **only while the app is
 |---|---|
 | "Allow location" asks the first time, and after a denial it **opens the Settings app** (`UIApplication.openSettingsURLString`). Text and button label follow the state. | `DriveCoordinator.swift` `allowLocationTapped` (136); `Logic/LocationAccessPolicy.swift`; `DriveView.swift` `permissionCard` |
 | Always and background tracking removed everywhere (Finding 19): no Always request, no Always string, no background mode. | `DriveCoordinator.swift` (127, 210); `Info.plist` (only `NSLocationWhenInUseUsageDescription` remains, rewritten: "uses your location only while the app is open..."); `project.yml` `info.properties`; `DriveView.swift`; `RouteEditorView.swift` (caption); README. The generator script never wrote the plist, so it needed no change. |
-| A short note on the Drive tab: "Ghost Lane tracks your drive only while it is open on screen. If you switch apps or lock the phone, timing stops." | `DriveView.swift` (note under the header); `LocationAccessPolicy.openAppNote` |
+| A short note on the Drive tab: "Ghost Lap tracks your drive only while it is open on screen. If you switch apps or lock the phone, timing stops." | `DriveView.swift` (note under the header); `LocationAccessPolicy.openAppNote` |
 | Geofence failures are visible: `monitoringDidFailFor` implemented (code 5 = region limit, with the 20-place explanation), `didFailWithError` no longer swallowed (denied shows a message; the harmless "no fix yet" is ignored), and a pre-check says when more than 10 auto-detect routes exceed the 20-region limit. They show as warning cards on the Drive tab. | `DriveCoordinator.swift` (627, 636, `syncGeofences` 223); `Logic/LocationAccessPolicy.swift`, `GeofenceBudget` |
 | An invalid speed (`-1`) is no longer saved as 0. `BreadcrumbPoint.speed` is now optional. | `Logic/GeoMath.swift`; three call sites in `DriveCoordinator.swift` |
 | Scene phase: only `.background` counts as away (a pulled-down Control Center no longer stops tracking). | `Views/RootView.swift` |
@@ -72,7 +72,7 @@ Ghost Lane uses **When In Use location only** and tracks **only while the app is
 
 1. **False start (TM3, TM5).** Scratch route, app open. Leave the start circle, drive away from the destination for 1 km, come back and park inside the start circle. Within about 90 s of being back, the drive cancels with "came back to the start" and nothing is saved. The next real trip auto-starts. Variant: leave the start circle and stay put for 10 minutes: "never got far" cancels it. (The 12-hour variant is covered by the unit tests.)
 2. **61 s drive (TM8, GH6).** Scratch route: Start drive, Stop after 61 s while parked. Message: "did not reach the destination", nothing saved, no ghost. Then do one real full drive: saved, and it becomes the ghost.
-3. **Pause rules (AS2, AS3, AS6).** Manual Start. Switch to Maps for about 5 s: nothing happens. Switch for about 2 min: on return a message says Ghost Lane was away, timing carried on, and the finished run shows the "can't be your ghost" line and no BEST tag. Away for more than 5 min (or force-quit and reopen after 5 min): the drive ends, message, nothing saved. Do these parked.
+3. **Pause rules (AS2, AS3, AS6).** Manual Start. Switch to Maps for about 5 s: nothing happens. Switch for about 2 min: on return a message says Ghost Lap was away, timing carried on, and the finished run shows the "can't be your ghost" line and no BEST tag. Away for more than 5 min (or force-quit and reopen after 5 min): the drive ends, message, nothing saved. Do these parked.
 4. **Permissions (PM1, PM2, PM5).** Fresh install: prompt shows only While Using, with the new wording, and no second "Always" prompt later. Choose Don't Allow: the card says to open Settings, the button reads "Open Settings" and opens the Settings app.
 5. **Geofence errors.** On a scratch install create 11 auto-detect routes: the Drive tab warns that only 10 are watched. (With one extra, a start-circle exit still starts a drive through the GPS backup.)
 6. **Audible warning (PR8).** With a pattern saved, drive toward the spot with the app open: you hear the spoken cue once; music or Maps ducks briefly.

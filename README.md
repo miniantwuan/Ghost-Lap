@@ -1,4 +1,4 @@
-# Ghost Lane
+# Ghost Lap
 
 A dark, ghost-themed iOS app for people who drive the same route every day. It times each run, keeps the
 best one as your **ghost** to beat, predicts how long the drive will take if you leave now (or a bit
@@ -32,7 +32,7 @@ before, on the days and times you reported them.
    patterns such as "Reported near here on 3 of the last 4 Tuesdays, usually 7:00 AM – 8:00 AM" are detected per
    weekday and tag, shown on the Markers tab, and trigger an on-screen warning and a short spoken cue (the app is always open on screen) for Police and Speed trap when you approach a matching spot on a matching day/time. Unpinned markers fade from the map after 30 days (data is kept); pinned markers stay. The Markers tab says clearly that this is
    based only on your own markers. See [docs/markers.md](docs/markers.md).
-5. **UI** – dark ghost theme, `Info.plist` location string. Location is **While Using only**: Ghost Lane tracks only while it is open on screen.
+5. **UI** – dark ghost theme, `Info.plist` location string. Location is **While Using only**: Ghost Lap tracks only while it is open on screen.
 
 Tuning knobs live in `PredictionConfig` (`Logic/PredictionEngine.swift`) and `SightingAnalyzer`
 (`Logic/SightingAnalyzer.swift`).
@@ -50,7 +50,7 @@ Tuning knobs live in `PredictionConfig` (`Logic/PredictionEngine.swift`) and `Si
 5. Plug in your iPhone, pick it as the run destination, press **Run** (Cmd+R). On the phone, trust the developer
    profile under *Settings > General > VPN & Device Management* if asked, and turn on Developer Mode
    (*Settings > Privacy & Security*) the first time.
-6. When iOS asks for location, choose **While Using the App**. Ghost Lane asks for nothing beyond that and has no
+6. When iOS asks for location, choose **While Using the App**. Ghost Lap asks for nothing beyond that and has no
    background tracking: keep it open on screen while you drive (it keeps the screen awake for you).
 7. Run tests with Cmd+U.
 

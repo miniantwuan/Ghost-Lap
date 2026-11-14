@@ -2,7 +2,7 @@ import AppIntents
 
 /// Hands-free police report (Ohio ORC 4511.204(B)(11): voice-operated / hands-free).
 ///
-/// `openAppWhenRun` is true on purpose: Ghost Lane is foreground-only (When In Use location, no background mode)
+/// `openAppWhenRun` is true on purpose: Ghost Lap is foreground-only (When In Use location, no background mode)
 /// and a marker needs the app open and the phone unlocked (the store is not written while protected data is unavailable).
 /// Siri opens the app, then this calls `DriveCoordinator.reportPolice`, which always drops a Police-tag marker
 /// (10 s debounce, 15 s fix age, 2-minute stationary allowance). No parameters, no coordinates in the result.

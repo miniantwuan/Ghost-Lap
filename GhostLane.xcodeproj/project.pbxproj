@@ -33,6 +33,7 @@
 		402A42642182BE55DFFA4FBA /* ActivityMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8228F8D1D01FA9CC6DFBB640 /* ActivityMode.swift */;};
 		426B47F4D8063A47263C3E1D /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D1B39A21CC59AE8752F74E3 /* Theme.swift */;};
 		43BED469DAF6C3259833A8DD /* DriveV1.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB1D07C4FC048DD0E78A7BD7 /* DriveV1.swift */;};
+		44E8F8AD34650AA616444F55 /* BrandingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C918CFA2EFBA1D422A08224B /* BrandingTests.swift */;};
 		460FF835DDF873A1DA312F64 /* DriveV3.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0431485BBD46C8D699873977 /* DriveV3.swift */;};
 		4880A3EEEC89FD43482E04EB /* ProtectedStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 005C6F46767A693C354A4542 /* ProtectedStorage.swift */;};
 		4A20EF3513F36CB02D6ECA25 /* MapSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8587CE4D450279C17BAAA0A /* MapSupport.swift */;};
@@ -241,6 +242,7 @@
 		BF953214053A1D60F0289FD6 /* ReportPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReportPolicy.swift; sourceTree = "<group>";};
 		C0CF8EEAB66AB9B306B2F592 /* DriveCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveCoordinator.swift; sourceTree = "<group>";};
 		C5FE820B3D5EDEF1195A871A /* StretchSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StretchSummary.swift; sourceTree = "<group>";};
+		C918CFA2EFBA1D422A08224B /* BrandingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrandingTests.swift; sourceTree = "<group>";};
 		CA7C6458656C3FF81781291F /* HeatmapRouteMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeatmapRouteMap.swift; sourceTree = "<group>";};
 		CBBF8E68DE06F5471A6BA68F /* SavedRouteV3.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedRouteV3.swift; sourceTree = "<group>";};
 		CEEFA827B4E43077F6723435 /* SegmentCleanup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SegmentCleanup.swift; sourceTree = "<group>";};
@@ -347,6 +349,7 @@
 			children = (
 				4C1C8C3977A49D23B44994C5 /* ActivityModeTests.swift */,
 				57F091C4596A00C126D52473 /* AlternateRoutesTests.swift */,
+				C918CFA2EFBA1D422A08224B /* BrandingTests.swift */,
 				2B75BD393AA37FEC432AEFC0 /* CrossingInterpolatorTests.swift */,
 				7C975363F667D6CD93A42756 /* DrivePolicyTests.swift */,
 				77F4FDF6D8D51F510F1B7851 /* DriveSafetyTests.swift */,
@@ -720,6 +723,7 @@
 			files = (
 				C3AB25220E62A8733671A4E7 /* ActivityModeTests.swift in Sources */,
 				E7940E293B11A522A6A0974A /* AlternateRoutesTests.swift in Sources */,
+				44E8F8AD34650AA616444F55 /* BrandingTests.swift in Sources */,
 				862C4191AB78770071393E6F /* CrossingInterpolatorTests.swift in Sources */,
 				66B9ABD2B08E495DC0F5BBCE /* DrivePolicyTests.swift in Sources */,
 				3A99D8B2B971593AB5618703 /* DriveSafetyTests.swift in Sources */,

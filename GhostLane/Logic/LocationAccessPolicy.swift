@@ -1,7 +1,7 @@
 import Foundation
 
 // Location permission and geofence rules, kept free of CoreLocation so they can be unit tested.
-// Ghost Lane uses "When In Use" location only and tracks only while the app is open.
+// Ghost Lap uses "When In Use" location only and tracks only while the app is open.
 
 enum LocationAuthState: Equatable {
     case notDetermined, restricted, denied, whenInUse, always

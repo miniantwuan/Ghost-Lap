@@ -3,7 +3,7 @@ import Foundation
 // Rules for when a drive in progress should be cancelled, and when a finished drive may be saved.
 // Pure Foundation so they are unit tested (GhostLaneTests/DrivePolicyTests.swift).
 //
-// Design: Ghost Lane tracks only while the app is open (When In Use location, no background mode).
+// Design: Ghost Lap tracks only while the app is open (When In Use location, no background mode).
 // So a drive can only be trusted if tracking never stopped for long, and it only counts if it
 // really went from the start area to the destination.
 

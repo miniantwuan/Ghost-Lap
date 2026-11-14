@@ -1,6 +1,6 @@
 import Foundation
 
-/// Where Ghost Lane keeps its files, and how they are protected (docs/privacy-review.md findings 2 and 3).
+/// Where Ghost Lap keeps its files, and how they are protected (docs/privacy-review.md findings 2 and 3).
 ///
 /// Everything lives in ONE directory, `Application Support/GhostLane/`:
 /// - the SwiftData store (`GhostLane.store` plus SQLite's `-wal` and `-shm` files)

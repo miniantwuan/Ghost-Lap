@@ -40,7 +40,7 @@ struct StopOffer: Equatable {
 
 /// Owns location updates, geofences, the drive in progress and police-pattern warnings.
 ///
-/// Created once at launch (see `GhostLaneApp`). Ghost Lane uses "When In Use" location only: it tracks and
+/// Created once at launch (see `GhostLaneApp`). Ghost Lap uses "When In Use" location only: it tracks and
 /// reacts to geofences only while the app is open. Nothing runs in the background.
 @MainActor
 @Observable

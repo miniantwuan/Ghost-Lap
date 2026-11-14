@@ -1,4 +1,4 @@
-# Codemagic CI/CD for Ghost Lane.
+# Codemagic CI/CD for Ghost Lap (repo, targets and workflow ids keep the GhostLane name).
 # Docs: https://docs.codemagic.io/yaml-quick-start/building-a-native-ios-app/
 #
 # Two workflows:
@@ -41,6 +41,8 @@ workflows:
         script: python3 ci/check-schema-v5.py
       - name: Check SwiftUI result-builder attributes
         script: python3 ci/check-swiftui-attributes.py
+      - name: Check user-facing branding (Ghost Lap)
+        script: python3 ci/check-branding.py
       - name: Build and test on iOS Simulator
         script: ./ci/simulator_build_and_test.sh
     artifacts:
