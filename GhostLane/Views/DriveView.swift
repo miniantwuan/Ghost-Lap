@@ -452,6 +452,7 @@ struct DriveView: View {
                                  checkpoints: checkpoints,
                                  segments: segs,
                                  reports: reports,
+                                 patterns: coordinator.cachedPatterns,
                                  driveStartedAt: driveStartedAt,
                                  usualPath: path)
     }

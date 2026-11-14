@@ -44,6 +44,8 @@ struct SightingPattern: Identifiable, Hashable {
     let windowEndMinute: Double
     /// Total reports in this cluster (all days).
     let totalReports: Int
+    /// IDs of every report in this cluster (all days), so a view can find the markers a pattern covers.
+    var memberIDs: [UUID] = []
 }
 
 struct PatternWarning: Identifiable, Hashable {
@@ -198,7 +200,8 @@ struct SightingAnalyzer {
                     clusterID: cluster.id, center: cluster.center, tag: tag, weekday: weekday,
                     hits: bestDays, outOf: days.count,
                     windowStartMinute: bestMin, windowEndMinute: bestMax,
-                    totalReports: cluster.count))
+                    totalReports: cluster.count,
+                    memberIDs: cluster.sightings.map(\.id)))
             }
         }
         return output
@@ -206,19 +209,36 @@ struct SightingAnalyzer {
 
     // MARK: Matching
 
+    /// Minutes before a pattern's usual window opens that it already counts as active (warnings and the live map).
+    static let warningLeadMinutes: Double = 20
+    /// Minutes after a pattern's usual window closes that it still counts as active.
+    static let warningTrailMinutes: Double = 15
+
+    /// The one weekday/time-window test shared by spoken warnings and the live Drive map:
+    /// `date` falls on the pattern's weekday, between window start − lead and window end + trail.
+    static func isActive(_ pattern: SightingPattern,
+                         at date: Date,
+                         calendar: Calendar,
+                         leadMinutes: Double = warningLeadMinutes,
+                         trailMinutes: Double = warningTrailMinutes) -> Bool {
+        guard calendar.component(.weekday, from: date) == pattern.weekday else { return false }
+        let minute = TimeUtils.minuteOfDay(date, calendar: calendar)
+        return minute >= pattern.windowStartMinute - leadMinutes
+            && minute <= pattern.windowEndMinute + trailMinutes
+    }
+
     /// Patterns that apply to the current weekday/time and are within `warnDistance` of `location`.
     /// `leadMinutes` warns slightly before the usual window opens; `trailMinutes` keeps it active a bit after.
     func warnings(for patterns: [SightingPattern],
                   near location: GeoPoint,
                   at date: Date,
                   warnDistance: Double = 3000,
-                  leadMinutes: Double = 20,
-                  trailMinutes: Double = 15) -> [PatternWarning] {
-        let weekday = calendar.component(.weekday, from: date)
-        let minute = TimeUtils.minuteOfDay(date, calendar: calendar)
+                  leadMinutes: Double = SightingAnalyzer.warningLeadMinutes,
+                  trailMinutes: Double = SightingAnalyzer.warningTrailMinutes) -> [PatternWarning] {
         var out: [PatternWarning] = []
-        for p in patterns where p.weekday == weekday {
-            guard minute >= p.windowStartMinute - leadMinutes, minute <= p.windowEndMinute + trailMinutes else { continue }
+        for p in patterns {
+            guard Self.isActive(p, at: date, calendar: calendar,
+                                leadMinutes: leadMinutes, trailMinutes: trailMinutes) else { continue }
             let d = p.center.distance(to: location)
             if d <= warnDistance {
                 out.append(PatternWarning(pattern: p, distanceMeters: d))

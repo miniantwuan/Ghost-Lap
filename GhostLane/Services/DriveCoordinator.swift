@@ -83,7 +83,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     @ObservationIgnored private var container: ModelContainer?
     @ObservationIgnored private var liveGap = LiveGhostGap()
     @ObservationIgnored private var ghostAnnounceSequence = 0
-    @ObservationIgnored private var cachedPatterns: [SightingPattern] = []
+    /// Patterns from `refreshPatterns` (expired markers excluded). Read-only outside: the live
+    /// Drive map uses the same list as the spoken warnings.
+    @ObservationIgnored private(set) var cachedPatterns: [SightingPattern] = []
     @ObservationIgnored private var lastWarned: [String: Date] = [:]
     @ObservationIgnored private var isForeground = false
     @ObservationIgnored private var pointsSincePersist = 0

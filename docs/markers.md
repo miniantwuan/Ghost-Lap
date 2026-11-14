@@ -42,10 +42,10 @@ Fading is a display filter: expired unpinned markers are omitted from the Marker
 
 ## Live Drive map
 
-The live Drive map shows only markers that are useful right now. `LiveMapPins.markerVisibility(markers:now:calendar:)` (pure Foundation, tested in `LiveMapMarkerVisibilityTests`) classifies each marker, and `LiveMapPins.build` turns the shown ones into pins:
+The live Drive map shows only markers that are useful right now. `LiveMapPins.markerVisibility(markers:patterns:now:calendar:)` (pure Foundation, tested in `LiveMapMarkerVisibilityTests`) classifies each marker, and `LiveMapPins.build` turns the shown ones into pins:
 
-1. **Expired** markers (`MarkerExpiry.isVisible` false) are hidden. This filter runs before clustering, so expired markers never make a pattern.
-2. **Pattern:** markers with the same tag (presets by case; custom labels trimmed and compared case- and diacritic-insensitively) within 150 m of each other (single linkage), logged on at least 2 calendar days. One pin per cluster at the newest marker, full opacity, with a count capsule such as "3×". A pinned marker inside a cluster is covered by the cluster pin.
+1. **Expired** markers (`MarkerExpiry.isVisible` false) are hidden and never count toward a pattern pin.
+2. **Active pattern:** `SightingAnalyzer` is the single source of truth (see Patterns below: ~300 m clusters, same tag, 2 of the last 4 of one weekday within a time window). DriveView passes `DriveCoordinator.cachedPatterns`, the same list the spoken warnings use. A pattern counts only when `SightingAnalyzer.isActive` says so: today is its weekday, and now is between its window start minus 20 minutes and its window end plus 15 minutes (`warningLeadMinutes` / `warningTrailMinutes`, the warnings' lead and trail; `warnings(for:)` calls the same helper). Its live member markers (`SightingPattern.memberIDs`, same tag, at least 2) become one pin at the newest member, full opacity, with a count capsule such as "3×". A pinned member is covered by that pin. When the pattern isn't active, its members are treated as normal one-offs by age (pinned ones as pinned). There is no separate live-map clustering rule.
 3. **Pinned** (not in a pattern): full opacity, no capsule.
 4. **Recent one-off** from today, yesterday or the day before (calendar days from `calendar.startOfDay`): 45% opacity with a capsule reading "Today", "1d ago" or "2d ago". The capsule stays fully opaque so it reads clearly.
 5. **Older one-offs** (3+ calendar days) are hidden on the live map only. They still appear on the Markers tab and the summary.

@@ -283,30 +283,41 @@ final class LiveMapPinsTests: XCTestCase {
         XCTAssertTrue(pins.allSatisfy { $0.caption == nil && $0.accessibilityText == nil && $0.opacity == 1 })
     }
 
-    func testPatternPinOnLiveMapHasBadgeAndFullOpacity() {
+    func testActiveAnalyzerPatternGivesOneBadgedPinOnLiveMap() {
+        // Thursdays Oct 29 and Nov 5 2026 around 08:00 UTC; now is Thursday Nov 12, 08:10.
         let cal = testCalendar()
-        let now = makeDate(2026, 11, 13, 18)
+        let now = makeDate(2026, 11, 12, 8, 10)
         let a = LiveMapPins.Report(id: UUID(), point: point(north: 500, east: 0),
-                                   timestamp: makeDate(2026, 11, 1, 8))
-        let b = LiveMapPins.Report(id: UUID(), point: point(north: 600, east: 0),
-                                   timestamp: makeDate(2026, 11, 5, 8))
-        let c = LiveMapPins.Report(id: UUID(), point: point(north: 700, east: 0),
-                                   timestamp: makeDate(2026, 11, 8, 8))
+                                   timestamp: makeDate(2026, 10, 29, 8, 0))
+        let b = LiveMapPins.Report(id: UUID(), point: point(north: 560, east: 0),
+                                   timestamp: makeDate(2026, 11, 5, 8, 5))
+        var analyzer = SightingAnalyzer()
+        analyzer.calendar = cal
+        let records = [a, b].map { SightingRecord(id: $0.id, location: $0.point, timestamp: $0.timestamp,
+                                                  tag: $0.tag, isPinned: $0.isPinned) }
+        let patterns = analyzer.patterns(for: records, now: now)
+        XCTAssertEqual(patterns.count, 1)
         let pins = LiveMapPins.build(start: point(north: 0, east: 0),
                                      end: point(north: 2000, east: 0),
-                                     reports: [a, b, c],
+                                     reports: [a, b], patterns: patterns,
                                      now: now, calendar: cal)
         let markers = pins.filter(\.kind.isMarker)
         XCTAssertEqual(markers.count, 1)
-        XCTAssertEqual(markers[0].id, "marker-\(c.id.uuidString)")
-        XCTAssertEqual(markers[0].latitude, c.point.latitude)
+        XCTAssertEqual(markers[0].id, "marker-\(b.id.uuidString)")
         XCTAssertEqual(markers[0].opacity, 1)
-        XCTAssertEqual(markers[0].caption, "3\u{00D7}")
-        XCTAssertEqual(markers[0].accessibilityText, "Police marker, pattern, 3 sightings")
+        XCTAssertEqual(markers[0].caption, "2\u{00D7}")
+        XCTAssertEqual(markers[0].accessibilityText, "Police marker, pattern, 2 sightings")
+        // Friday: the pattern doesn't apply, both markers are 7+ days old, so nothing shows.
+        let friday = LiveMapPins.build(start: point(north: 0, east: 0),
+                                       end: point(north: 2000, east: 0),
+                                       reports: [a, b], patterns: patterns,
+                                       now: makeDate(2026, 11, 13, 8, 10), calendar: cal)
+        XCTAssertFalse(friday.contains { $0.kind.isMarker })
     }
 }
 
-/// `LiveMapPins.markerVisibility` — the live Drive map's marker classification.
+/// `LiveMapPins.markerVisibility` — the live Drive map's marker classification, driven by
+/// `SightingAnalyzer` patterns and the warnings' window test.
 final class LiveMapMarkerVisibilityTests: XCTestCase {
 
     private func point(north: Double, east: Double) -> GeoPoint {
@@ -321,15 +332,27 @@ final class LiveMapMarkerVisibilityTests: XCTestCase {
                            timestamp: date, tag: tag, isPinned: pinned)
     }
 
-    private func classify(_ markers: [LiveMapPins.Report], now: Date,
+    /// Thursday (weekday 5), usual window 08:00–08:10 (minutes 480–490).
+    private func thursdayPattern(_ members: [LiveMapPins.Report], tag: MarkerTag = .police) -> SightingPattern {
+        SightingPattern(clusterID: "c", center: members[0].point, tag: tag, weekday: 5,
+                        hits: members.count, outOf: 4,
+                        windowStartMinute: 480, windowEndMinute: 490,
+                        totalReports: members.count, memberIDs: members.map(\.id))
+    }
+
+    private func classify(_ markers: [LiveMapPins.Report], patterns: [SightingPattern] = [], now: Date,
                           calendar: Calendar = testCalendar()) -> [LiveMapPins.ClassifiedMarker] {
-        LiveMapPins.markerVisibility(markers: markers, now: now, calendar: calendar)
+        LiveMapPins.markerVisibility(markers: markers, patterns: patterns, now: now, calendar: calendar)
     }
 
     private func visibility(of r: LiveMapPins.Report,
                             in result: [LiveMapPins.ClassifiedMarker]) -> LiveMapPins.MarkerVisibility? {
         result.first { $0.id == r.id }?.visibility
     }
+
+    // Thursday Nov 12 2026 (UTC test calendar). Members: Thu Nov 5 and Wed Nov 11 (1 day before).
+    private lazy var older = report(0, makeDate(2026, 11, 5, 8, 0))
+    private lazy var recent = report(60, makeDate(2026, 11, 11, 8, 5))
 
     func testPinnedOldMarkerShowsAtFullOpacity() {
         let now = makeDate(2026, 11, 13, 12)
@@ -342,85 +365,102 @@ final class LiveMapMarkerVisibilityTests: XCTestCase {
         XCTAssertEqual(result[0].accessibilityText, "Police marker, pinned")
     }
 
-    func testPatternClusterAcrossTwoDays() {
-        let now = makeDate(2026, 11, 13, 12)
-        let older = report(0, makeDate(2026, 11, 2, 8))
-        let newer = report(100, makeDate(2026, 11, 6, 8))
-        let result = classify([older, newer], now: now)
+    func testPatternActiveNowGivesOnePatternPinAtNewestMarker() {
+        let pattern = thursdayPattern([older, recent])
+        let result = classify([older, recent], patterns: [pattern], now: makeDate(2026, 11, 12, 8, 5))
         XCTAssertEqual(result.count, 1, "one pin per cluster")
         XCTAssertEqual(result[0].visibility, .pattern(count: 2))
-        XCTAssertEqual(result[0].id, newer.id, "pattern pin uses the newest marker")
-        XCTAssertEqual(result[0].point, newer.point)
-        XCTAssertEqual(Set(result[0].memberIDs), [older.id, newer.id])
+        XCTAssertEqual(result[0].id, recent.id)
+        XCTAssertEqual(result[0].point, recent.point)
+        XCTAssertEqual(Set(result[0].memberIDs), [older.id, recent.id])
         XCTAssertEqual(result[0].visibility.opacity, 1)
         XCTAssertEqual(result[0].visibility.caption, "2\u{00D7}")
         XCTAssertEqual(result[0].accessibilityText, "Police marker, pattern, 2 sightings")
     }
 
-    func testSingleLinkageChainsBeyondRadius() {
-        let now = makeDate(2026, 11, 13, 12)
-        // 0 → 140 → 280: the ends are 280 m apart but linked through the middle.
-        let a = report(0, makeDate(2026, 11, 1, 8))
-        let b = report(140, makeDate(2026, 11, 2, 8))
-        let c = report(280, makeDate(2026, 11, 3, 8))
-        let result = classify([a, b, c], now: now)
-        XCTAssertEqual(result.map(\.visibility), [.pattern(count: 3)])
-        XCTAssertEqual(result[0].id, c.id)
+    func testSamePatternOnDifferentWeekdayFallsBackToAge() {
+        let pattern = thursdayPattern([older, recent])
+        // Friday Nov 13, same time of day.
+        let result = classify([older, recent], patterns: [pattern], now: makeDate(2026, 11, 13, 8, 5))
+        XCTAssertEqual(visibility(of: recent, in: result), .recent(daysAgo: 2))
+        XCTAssertEqual(visibility(of: older, in: result), .hidden)
     }
 
-    func testMarkersFartherThanRadiusAreNotAPattern() {
-        let now = makeDate(2026, 11, 13, 12)
-        let a = report(0, makeDate(2026, 11, 12, 8))
-        let b = report(200, makeDate(2026, 11, 13, 8))
-        let result = classify([a, b], now: now)
+    func testSamePatternOutsideTheWindowFallsBackToAge() {
+        let pattern = thursdayPattern([older, recent])
+        let result = classify([older, recent], patterns: [pattern], now: makeDate(2026, 11, 12, 17, 0))
+        XCTAssertEqual(visibility(of: recent, in: result), .recent(daysAgo: 1))
+        XCTAssertEqual(visibility(of: older, in: result), .hidden)
+    }
+
+    func testWindowLeadAndTrailEdgesMatchTheWarnings() {
+        XCTAssertEqual(SightingAnalyzer.warningLeadMinutes, 20)
+        XCTAssertEqual(SightingAnalyzer.warningTrailMinutes, 15)
+        let pattern = thursdayPattern([older, recent])
+        func isPattern(_ h: Int, _ m: Int) -> Bool {
+            let r = classify([older, recent], patterns: [pattern], now: makeDate(2026, 11, 12, h, m))
+            return r.first?.visibility == .pattern(count: 2)
+        }
+        // Window 08:00–08:10, lead 20 → 07:40, trail 15 → 08:25.
+        XCTAssertFalse(isPattern(7, 39))
+        XCTAssertTrue(isPattern(7, 40))
+        XCTAssertTrue(isPattern(8, 25))
+        XCTAssertFalse(isPattern(8, 26))
+        // The warnings use the same test at the same edges.
+        var analyzer = SightingAnalyzer()
+        analyzer.calendar = testCalendar()
+        let here = pattern.center
+        XCTAssertTrue(analyzer.warnings(for: [pattern], near: here, at: makeDate(2026, 11, 12, 7, 39)).isEmpty)
+        XCTAssertEqual(analyzer.warnings(for: [pattern], near: here, at: makeDate(2026, 11, 12, 7, 40)).count, 1)
+        XCTAssertEqual(analyzer.warnings(for: [pattern], near: here, at: makeDate(2026, 11, 12, 8, 25)).count, 1)
+        XCTAssertTrue(analyzer.warnings(for: [pattern], near: here, at: makeDate(2026, 11, 12, 8, 26)).isEmpty)
+    }
+
+    func testPatternTagMustMatchMarkerTag() {
+        let pattern = thursdayPattern([older, recent], tag: .speedTrap)
+        let result = classify([older, recent], patterns: [pattern], now: makeDate(2026, 11, 12, 8, 5))
+        XCTAssertEqual(visibility(of: recent, in: result), .recent(daysAgo: 1))
+        XCTAssertEqual(visibility(of: older, in: result), .hidden)
+    }
+
+    func testNoPatternsMeansNoPatternPinsEvenForCloseRepeats() {
+        // Close markers on 2 days are not a pattern unless the analyzer says so.
+        let a = report(0, makeDate(2026, 11, 11, 8))
+        let b = report(20, makeDate(2026, 11, 12, 8))
+        let result = classify([a, b], now: makeDate(2026, 11, 12, 9))
         XCTAssertEqual(visibility(of: a, in: result), .recent(daysAgo: 1))
         XCTAssertEqual(visibility(of: b, in: result), .recent(daysAgo: 0))
     }
 
-    func testTwoMarkersSameDayAreNotAPattern() {
-        let now = makeDate(2026, 11, 13, 20)
-        let a = report(0, makeDate(2026, 11, 13, 7))
-        let b = report(50, makeDate(2026, 11, 13, 18))
-        let result = classify([a, b], now: now)
-        XCTAssertEqual(result.count, 2)
-        XCTAssertEqual(visibility(of: a, in: result), .recent(daysAgo: 0))
-        XCTAssertEqual(visibility(of: b, in: result), .recent(daysAgo: 0))
-        // Same day long ago: both hidden, still not a pattern.
-        let oldA = report(0, makeDate(2026, 11, 1, 7))
-        let oldB = report(50, makeDate(2026, 11, 1, 18))
-        let old = classify([oldA, oldB], now: now)
-        XCTAssertEqual(old.map(\.visibility), [.hidden, .hidden])
+    func testPinnedMarkerInsideActivePatternIsCoveredByThePatternPin() {
+        let pinned = report(0, makeDate(2026, 10, 29, 8), pinned: true)
+        let pattern = thursdayPattern([pinned, recent])
+        let active = classify([pinned, recent], patterns: [pattern], now: makeDate(2026, 11, 12, 8, 5))
+        XCTAssertEqual(active.count, 1, "no duplicate pin for the pinned member")
+        XCTAssertEqual(active[0].visibility, .pattern(count: 2))
+        // Inactive: the pinned marker is back as pinned, the other by its age.
+        let inactive = classify([pinned, recent], patterns: [pattern], now: makeDate(2026, 11, 12, 18))
+        XCTAssertEqual(visibility(of: pinned, in: inactive), .pinned)
+        XCTAssertEqual(visibility(of: recent, in: inactive), .recent(daysAgo: 1))
     }
 
-    func testDifferentTagsAreNotAPattern() {
-        let now = makeDate(2026, 11, 13, 12)
-        let police = report(0, makeDate(2026, 11, 1, 8), tag: .police)
-        let trap = report(30, makeDate(2026, 11, 5, 8), tag: .speedTrap)
-        let result = classify([police, trap], now: now)
-        XCTAssertEqual(visibility(of: police, in: result), .hidden)
-        XCTAssertEqual(visibility(of: trap, in: result), .hidden)
-    }
-
-    func testCustomLabelsCompareSensibly() {
-        let now = makeDate(2026, 11, 13, 12)
-        let a = report(0, makeDate(2026, 11, 1, 8), tag: .custom("School"))
-        let b = report(40, makeDate(2026, 11, 4, 8), tag: .custom(" school "))
-        let other = report(20, makeDate(2026, 11, 7, 8), tag: .custom("Deer"))
-        let result = classify([a, b, other], now: now)
+    func testAnalyzerPatternsDriveTheLiveMap() {
+        // Real analyzer output: Thursdays Oct 29 and Nov 5 at about 08:00, about 60 m apart.
+        let cal = testCalendar()
+        var analyzer = SightingAnalyzer()
+        analyzer.calendar = cal
+        let a = report(0, makeDate(2026, 10, 29, 8, 0))
+        let b = report(60, makeDate(2026, 11, 5, 8, 4))
+        let lone = report(5000, makeDate(2026, 11, 5, 8, 0))
+        let markers = [a, b, lone]
+        let now = makeDate(2026, 11, 12, 8, 2)
+        let records = markers.map { SightingRecord(id: $0.id, location: $0.point, timestamp: $0.timestamp,
+                                                   tag: $0.tag, isPinned: $0.isPinned) }
+        let patterns = analyzer.patterns(for: records, now: now)
+        let result = classify(markers, patterns: patterns, now: now, calendar: cal)
         XCTAssertEqual(result.first?.visibility, .pattern(count: 2))
         XCTAssertEqual(result.first?.id, b.id)
-        XCTAssertEqual(visibility(of: other, in: result), .hidden)
-        XCTAssertNotEqual(LiveMapPins.patternKey(.custom("Police")), LiveMapPins.patternKey(.police))
-    }
-
-    func testPinnedMarkerInsideClusterIsCoveredByThePatternPin() {
-        let now = makeDate(2026, 11, 13, 12)
-        let pinned = report(0, makeDate(2026, 11, 1, 8), pinned: true)
-        let other = report(60, makeDate(2026, 11, 3, 8))
-        let result = classify([pinned, other], now: now)
-        XCTAssertEqual(result.count, 1, "no duplicate pin for the pinned member")
-        XCTAssertEqual(result[0].visibility, .pattern(count: 2))
-        XCTAssertEqual(result[0].id, other.id)
+        XCTAssertEqual(visibility(of: lone, in: result), .hidden)
     }
 
     func testDayBoundaries() {
@@ -438,8 +478,7 @@ final class LiveMapMarkerVisibilityTests: XCTestCase {
         XCTAssertEqual(LiveMapPins.MarkerVisibility.recent(daysAgo: 1).caption, "1d ago")
         XCTAssertEqual(LiveMapPins.MarkerVisibility.recent(daysAgo: 2).caption, "2d ago")
         XCTAssertEqual(LiveMapPins.MarkerVisibility.recent(daysAgo: 2).opacity, 0.45, accuracy: 0.01)
-        let twoText = result.first { $0.id == two.id }?.accessibilityText
-        XCTAssertEqual(twoText, "Police marker, 2 days ago, faded")
+        XCTAssertEqual(result.first { $0.id == two.id }?.accessibilityText, "Police marker, 2 days ago, faded")
         XCTAssertEqual(result.first { $0.id == today.id }?.accessibilityText, "Police marker, today, faded")
     }
 
@@ -449,7 +488,6 @@ final class LiveMapMarkerVisibilityTests: XCTestCase {
         func nyDate(_ d: Int, _ h: Int, _ m: Int) -> Date {
             ny.date(from: DateComponents(year: 2026, month: 11, day: d, hour: h, minute: m))!
         }
-        // 00:05 local on the 13th: a marker at 23:55 on the 12th is "1d ago" though 10 minutes old.
         let now = nyDate(13, 0, 5)
         let lateYesterday = report(0, nyDate(12, 23, 55))
         let earlyToday = report(1000, nyDate(13, 0, 1))
@@ -460,7 +498,6 @@ final class LiveMapMarkerVisibilityTests: XCTestCase {
         XCTAssertEqual(visibility(of: earlyToday, in: result), .recent(daysAgo: 0))
         XCTAssertEqual(visibility(of: twoDays, in: result), .recent(daysAgo: 2))
         XCTAssertEqual(visibility(of: threeDays, in: result), .hidden)
-        // The same instants in UTC (05:05 on the 13th) give different days: the calendar decides.
         let utc = classify([lateYesterday], now: now, calendar: testCalendar())
         XCTAssertEqual(utc.first?.visibility, .recent(daysAgo: 0))
     }
@@ -471,29 +508,30 @@ final class LiveMapMarkerVisibilityTests: XCTestCase {
         XCTAssertEqual(classify([future], now: now).first?.visibility, .recent(daysAgo: 0))
     }
 
-    func testExpiredMarkersAreHiddenAndDoNotFormPatterns() {
-        let placed = makeDate(2026, 9, 1, 8)
-        let now = placed.addingTimeInterval(MarkerExpiry.defaultLifetime + 86_400 * 2)
-        let expiredA = report(0, placed)
-        let expiredB = report(50, placed.addingTimeInterval(86_400))
-        let fresh = report(80, now.addingTimeInterval(-3600))
-        let result = classify([expiredA, expiredB, fresh], now: now)
+    func testExpiredMarkersAreHiddenAndNeverJoinAPatternPin() {
+        // Thursday Nov 12 08:05; one member expired, one fresh, under an active Thursday pattern.
+        let now = makeDate(2026, 11, 12, 8, 5)
+        let expiredA = report(0, now.addingTimeInterval(-(MarkerExpiry.defaultLifetime + 86_400)))
+        let expiredB = report(30, now.addingTimeInterval(-(MarkerExpiry.defaultLifetime + 2 * 86_400)))
+        let fresh = report(60, makeDate(2026, 11, 11, 8))
+        let pattern = thursdayPattern([expiredA, expiredB, fresh])
+        let result = classify([expiredA, expiredB, fresh], patterns: [pattern], now: now)
         XCTAssertEqual(visibility(of: expiredA, in: result), .hidden)
         XCTAssertEqual(visibility(of: expiredB, in: result), .hidden)
-        XCTAssertEqual(visibility(of: fresh, in: result), .recent(daysAgo: 0),
-                       "expired markers are filtered before clustering")
-        // build() drops them entirely.
+        XCTAssertEqual(visibility(of: fresh, in: result), .recent(daysAgo: 1),
+                       "a pattern pin needs 2 live members; expired ones don't count")
         let pins = LiveMapPins.build(start: point(north: 0, east: 0), end: point(north: 2000, east: 0),
-                                     reports: [expiredA, expiredB], now: now, calendar: testCalendar())
+                                     reports: [expiredA, expiredB], patterns: [pattern],
+                                     now: now, calendar: testCalendar())
         XCTAssertFalse(pins.contains { $0.kind.isMarker })
     }
 
     func testEveryMarkerIsAccountedForExactlyOnce() {
-        let now = makeDate(2026, 11, 13, 12)
-        let markers = [report(0, makeDate(2026, 11, 1, 8)), report(60, makeDate(2026, 11, 2, 8)),
-                       report(5000, makeDate(2026, 11, 12, 8)), report(9000, makeDate(2026, 10, 1, 8), pinned: true),
+        let now = makeDate(2026, 11, 12, 8, 5)
+        let markers = [older, recent, report(5000, makeDate(2026, 11, 12, 7)),
+                       report(9000, makeDate(2026, 10, 1, 8), pinned: true),
                        report(9050, makeDate(2026, 11, 1, 8), tag: .hazard)]
-        let result = classify(markers, now: now)
+        let result = classify(markers, patterns: [thursdayPattern([older, recent])], now: now)
         let all = result.flatMap(\.memberIDs)
         XCTAssertEqual(all.count, markers.count)
         XCTAssertEqual(Set(all), Set(markers.map(\.id)))

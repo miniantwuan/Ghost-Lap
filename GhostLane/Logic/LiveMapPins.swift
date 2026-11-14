@@ -94,8 +94,8 @@ enum LiveMapPins {
 
     /// Build the live-map pin list. Start and destination (when provided) are always included
     /// and are never dropped by deduping. User markers are first classified by
-    /// `markerVisibility` (pinned, pattern, recent one-off, or hidden; expired ones are hidden,
-    /// not deleted). Of the shown ones, markers placed at or after `driveStartedAt` are always
+    /// `markerVisibility` against the analyzer's `patterns` (pinned, active pattern, recent
+    /// one-off, or hidden; expired ones are hidden, not deleted). Of the shown ones, markers placed at or after `driveStartedAt` are always
     /// included; older ones only if they lie along the route. User markers are not merged away
     /// into a route pin.
     static func build(start: GeoPoint?,
@@ -103,6 +103,7 @@ enum LiveMapPins {
                       checkpoints: [Checkpoint] = [],
                       segments: [Segment] = [],
                       reports: [Report] = [],
+                      patterns: [SightingPattern] = [],
                       driveStartedAt: Date? = nil,
                       usualPath: [GeoPoint] = [],
                       now: Date = Date(),
@@ -141,7 +142,8 @@ enum LiveMapPins {
             }
         }
 
-        let classified = markerVisibility(markers: reports, now: now, calendar: calendar)
+        let classified = markerVisibility(markers: reports, patterns: patterns,
+                                          now: now, calendar: calendar)
             .filter { $0.isShown }
         let along = classified.filter { entry in
             if let started = driveStartedAt, entry.timestamp >= started { return true }
@@ -177,10 +179,6 @@ enum LiveMapPins {
 
     // MARK: - Marker visibility (live map only)
 
-    /// Markers of the same tag within this distance of each other (single linkage) form a cluster.
-    static let patternRadiusMeters: Double = 150
-    /// A cluster is a pattern when its markers were logged on at least this many calendar days.
-    static let patternMinimumDays: Int = 2
     /// A non-pinned one-off shows on the live map while it is 0, 1 or 2 calendar days old.
     static let recentDays: Int = 3
     /// Opacity of a recent one-off marker.
@@ -220,7 +218,7 @@ enum LiveMapPins {
     }
 
     /// One classified live-map marker. For a pattern, `id`, `point` and `timestamp` are the
-    /// newest marker in the cluster and `memberIDs` lists every marker it covers.
+    /// newest marker of the analyzer cluster and `memberIDs` lists every marker it covers.
     struct ClassifiedMarker: Equatable {
         var id: UUID
         var point: GeoPoint
@@ -248,17 +246,6 @@ enum LiveMapPins {
         }
     }
 
-    /// Key that decides "same tag" for clustering. Presets compare by case; custom markers
-    /// compare by label, trimmed and case/diacritic-insensitive ("School" == " school ").
-    static func patternKey(_ tag: MarkerTag) -> String {
-        if let label = tag.customLabel {
-            let folded = label.trimmingCharacters(in: .whitespacesAndNewlines)
-                .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
-            return "custom:" + folded
-        }
-        return tag.storageRaw
-    }
-
     /// Whole calendar days from the day `date` was logged to the day of `now`
     /// (0 = today, 1 = yesterday), using `calendar.startOfDay`. A future date counts as today.
     static func calendarDaysAgo(_ date: Date, now: Date, calendar: Calendar) -> Int {
@@ -268,76 +255,58 @@ enum LiveMapPins {
         return max(0, days)
     }
 
-    /// Classify markers for the live Drive map. Pure; `now` and `calendar` are injected.
+    /// Classify markers for the live Drive map. Pure; `patterns`, `now` and `calendar` are injected.
     ///
-    /// 1. Expired markers (`MarkerExpiry.isVisible` false) are `.hidden` and never cluster.
-    /// 2. The rest are clustered per `patternKey` with single linkage at `patternRadiusMeters`.
-    ///    A cluster of 2+ markers spanning `patternMinimumDays`+ calendar days becomes one
-    ///    `.pattern(count:)` entry at its newest marker (covering any pinned member).
-    /// 3. Remaining markers: pinned → `.pinned`; 0…2 calendar days old → `.recent(daysAgo:)`;
-    ///    older → `.hidden`.
+    /// `patterns` come from `SightingAnalyzer.patterns` (the same list the Markers tab and the
+    /// spoken warnings use); there is no second clustering rule here.
+    ///
+    /// 1. Expired markers (`MarkerExpiry.isVisible` false) are `.hidden` and never join a pattern pin.
+    /// 2. A pattern whose weekday/time window is active now (`SightingAnalyzer.isActive`, the same
+    ///    test and lead/trail minutes as the warnings) becomes one `.pattern(count:)` entry at the
+    ///    newest of its live member markers, covering them all (pinned members included). Its tag
+    ///    must match the members' tag.
+    /// 3. Every other marker: pinned → `.pinned`; 0…2 calendar days old → `.recent(daysAgo:)`;
+    ///    older → `.hidden`. A member of a pattern that isn't active now lands here by its age.
     ///
     /// Every input marker is either returned once or listed in exactly one pattern's `memberIDs`.
     /// Output order: patterns first (newest first), then the rest in input order.
-    static func markerVisibility(markers: [Report], now: Date, calendar: Calendar) -> [ClassifiedMarker] {
-        var expired: [Report] = []
-        var live: [Report] = []
-        for m in markers {
-            if MarkerExpiry.isVisible(pinned: m.isPinned, timestamp: m.timestamp, now: now) {
-                live.append(m)
-            } else {
-                expired.append(m)
-            }
+    static func markerVisibility(markers: [Report],
+                                 patterns: [SightingPattern],
+                                 now: Date,
+                                 calendar: Calendar) -> [ClassifiedMarker] {
+        let live = markers.filter {
+            MarkerExpiry.isVisible(pinned: $0.isPinned, timestamp: $0.timestamp, now: now)
         }
-
-        // Single-linkage clusters within each tag key (union-find over close pairs).
-        var parent = Array(live.indices)
-        func root(_ i: Int) -> Int {
-            var i = i
-            while parent[i] != i {
-                parent[i] = parent[parent[i]]
-                i = parent[i]
-            }
-            return i
-        }
-        let keys = live.map { patternKey($0.tag) }
-        for i in live.indices {
-            for j in live.indices where j > i && keys[i] == keys[j] {
-                if live[i].point.distance(to: live[j].point) <= patternRadiusMeters {
-                    let ri = root(i), rj = root(j)
-                    if ri != rj { parent[rj] = ri }
-                }
-            }
-        }
-        var groups: [Int: [Int]] = [:]
-        for i in live.indices { groups[root(i), default: []].append(i) }
+        let liveIDs = Set(live.map(\.id))
 
         var covered = Set<UUID>()
-        var patterns: [ClassifiedMarker] = []
-        for members in groups.values where members.count >= 2 {
-            let days = Set(members.map { calendar.startOfDay(for: live[$0].timestamp) })
-            guard days.count >= patternMinimumDays else { continue }
+        var patternEntries: [ClassifiedMarker] = []
+        for pattern in patterns where SightingAnalyzer.isActive(pattern, at: now, calendar: calendar) {
+            let ids = Set(pattern.memberIDs)
+            let members = live.filter {
+                ids.contains($0.id) && !covered.contains($0.id) && $0.tag == pattern.tag
+            }
+            guard members.count >= 2 else { continue }
             let newest = members.max { a, b in
-                if live[a].timestamp != live[b].timestamp { return live[a].timestamp < live[b].timestamp }
-                return live[a].id.uuidString < live[b].id.uuidString
+                if a.timestamp != b.timestamp { return a.timestamp < b.timestamp }
+                return a.id.uuidString < b.id.uuidString
             }!
-            let rep = live[newest]
-            let ids = members.map { live[$0].id }
-            covered.formUnion(ids)
-            patterns.append(ClassifiedMarker(id: rep.id, point: rep.point, tag: rep.tag,
-                                             timestamp: rep.timestamp,
-                                             visibility: .pattern(count: members.count),
-                                             memberIDs: ids))
+            let memberIDs = members.map(\.id)
+            covered.formUnion(memberIDs)
+            patternEntries.append(ClassifiedMarker(id: newest.id, point: newest.point, tag: newest.tag,
+                                                   timestamp: newest.timestamp,
+                                                   visibility: .pattern(count: members.count),
+                                                   memberIDs: memberIDs))
         }
-        patterns.sort { a, b in
+        patternEntries.sort { a, b in
             if a.timestamp != b.timestamp { return a.timestamp > b.timestamp }
             return a.id.uuidString < b.id.uuidString
         }
 
-        var result = patterns
+        var result = patternEntries
         for m in markers where !covered.contains(m.id) {
             let visibility: MarkerVisibility
-            if expired.contains(where: { $0.id == m.id }) {
+            if !liveIDs.contains(m.id) {
                 visibility = .hidden
             } else if m.isPinned {
                 visibility = .pinned
