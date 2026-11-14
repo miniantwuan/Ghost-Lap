@@ -6,6 +6,8 @@ import SwiftData
 struct GhostLaneApp: App {
     @State private var store = AppStore()
     @State private var coordinator: DriveCoordinator
+    /// Remove Ads (StoreKit 2). Created at launch so the cached entitlement hides ads before StoreKit answers.
+    @State private var purchases = PurchaseStore.shared
 
     init() {
         // Create the coordinator right away so location events are handled as soon as the app is open.
@@ -27,6 +29,8 @@ struct GhostLaneApp: App {
             case .ready(let container, let storeProblem):
                 RootView()
                     .environment(coordinator)
+                    .environment(purchases)
+                    .task { await purchases.start() }
                     .preferredColorScheme(.dark)
                     .tint(Theme.accent)
                     .optionalTopBanner(storeProblem)

@@ -113,6 +113,17 @@ Do this at an outdoor kart track or circuit, phone mounted, screen on, Ghost Lap
 - **History.** Choose Track (or select the track): Best lap / Average lap / Worst lap tiles in tenths, "N laps counted", no chart. Each session row shows its best lap and lap count, and **BEST LAP** on the session holding the track's best. Plan in Track mode explains there are no leave times on a track.
 - **Accuracy expectations:** the phone gives about one fix per second with 3–5 m error, so lap times are good to roughly a tenth of a second (crossings are interpolated between fixes), but where exactly the line sits on the ground is approximate. A lap where the app left the screen does not count.
 
+## Ads and Remove Ads (see docs/ads.md)
+
+This build uses Google's **test** ads, which are labelled "Test Ad".
+
+- **Where banners show.** A banner shows at the bottom of History, Routes and Plan, just above the tab bar, and on the summary after a drive, walk, run or track session (also when opened from History). Check that the last row of each list scrolls fully above the banner, that nothing is hidden behind it or the tab bar, and that the 6.1" summary still fits with the banner: the map gets shorter, and the tiles and lap table are not clipped.
+- **No ad, no gap.** Turn on Airplane Mode and open History: there is no banner and no empty band.
+- **Never live.** Start a drive, walk, run or track session, then visit every tab. No banner anywhere until you stop. The Drive tab and Markers never show a banner, even when idle.
+- **No tracking prompt.** On first launch, iOS shows only the location prompt. There is no "Allow to track" prompt, and Settings > Privacy & Security > Tracking does not list Ghost Lap.
+- **Remove Ads.** At the bottom of Routes, the **Ghost Lap** section shows **Remove Ads** with the price, **Restore Purchases** and **Privacy Policy**, which opens https://miniantwuan.github.io/ghostlap-privacy/ in Safari. In TestFlight, purchases use the sandbox and are free. Buy Remove Ads: every banner disappears at once, and the row reads "Ads removed". Force-quit and reopen: still no ads. Delete and reinstall, then tap **Restore Purchases**: ads go away again. During a session, both buttons are disabled.
+- **Xcode StoreKit testing.** Running from Xcode uses StoreKit/RemoveAds.storekit. Debug > StoreKit > Manage Transactions lets you refund the purchase: the banners come back without a relaunch.
+
 ## Markers tab
 
 - The tab label and the screen title are **Markers** (this used to be Reports, and before that Police). The map is tall (about half the screen). You can pan and zoom. The arrow control recenters on you. VoiceOver on the map is “Markers map”.

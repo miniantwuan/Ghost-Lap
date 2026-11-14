@@ -1,0 +1,33 @@
+import Foundation
+import GoogleMobileAds
+
+/// Google Mobile Ads SDK setup (targets SDK 13.x Swift names: `MobileAds`, `Request`, `Extras`, `BannerView`).
+///
+/// Non-personalized ads only: no App Tracking Transparency prompt, no IDFA (the app never asks, so iOS returns
+/// zeros), no NSUserTrackingUsageDescription. Every request carries `npa=1`, the request configuration turns
+/// personalization off (publisher privacy treatment) and marks requests as not under the age of consent, and
+/// the SDK's own coarse-location collection (on by default from 13.12.0) is turned off, so the app's location
+/// stays on the phone. Started lazily, only when a banner may show (`AdPlacementPolicy.shouldStartSDK`).
+@MainActor
+enum AdsSDK {
+    private static var started = false
+
+    static func startIfNeeded() {
+        guard !started else { return }
+        started = true
+        let configuration = MobileAds.shared.requestConfiguration
+        configuration.tagForUnderAgeOfConsent = false
+        configuration.publisherPrivacyPersonalizationState = .disabled
+        configuration.coarseLocationCollectionEnabled = false
+        MobileAds.shared.start(completionHandler: nil)
+    }
+
+    /// A banner request with the non-personalized extra.
+    static func request() -> Request {
+        let request = Request()
+        let extras = Extras()
+        extras.additionalParameters = AdConfig.nonPersonalizedExtras
+        request.register(extras)
+        return request
+    }
+}

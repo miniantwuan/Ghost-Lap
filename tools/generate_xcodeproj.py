@@ -31,6 +31,19 @@ TESTS = "GhostLaneTests"
 BUNDLE_ID = "com.ghostlane.mini"
 TEAM_ID = "4HK3V25X32"
 
+# Swift packages for the app target (keep in sync with `packages:` in project.yml).
+# Google Mobile Ads SDK (AdMob), up to next major from 13.12.0.
+PACKAGES = [
+    {
+        "name": "swift-package-manager-google-mobile-ads",
+        "url": "https://github.com/googleads/swift-package-manager-google-mobile-ads.git",
+        "minimum": "13.12.0",
+        "products": ["GoogleMobileAds"],
+    },
+]
+# Local StoreKit testing config referenced by the shared scheme's Run action (path from the repo root).
+STOREKIT_CONFIG = "StoreKit/RemoveAds.storekit"
+
 def uid(key):
     return hashlib.md5(key.encode()).hexdigest()[:24].upper()
 
@@ -140,7 +153,27 @@ def phase(kind, key, files, comment):
 
 app_src_phase = phase("PBXSourcesBuildPhase", "app-src", app_sources, "Sources")
 app_res_phase = phase("PBXResourcesBuildPhase", "app-res", [APP + "/Assets.xcassets"] + app_resources, "Resources")
-app_fw_phase = phase("PBXFrameworksBuildPhase", "app-fw", [], "Frameworks")
+# Swift package products linked by the app (PBXBuildFile with productRef, not fileRef).
+package_refs = []      # (id, name)
+product_deps = []      # (id, productName)
+for pkg in PACKAGES:
+    rid = uid("pkgref:" + pkg["url"])
+    package_refs.append((rid, pkg["name"]))
+    add(rid, 'XCRemoteSwiftPackageReference "%s"' % pkg["name"],
+        "isa = XCRemoteSwiftPackageReference;\n\t\t\trepositoryURL = \"%s\";\n\t\t\trequirement = {\n\t\t\t\tkind = upToNextMajorVersion;\n\t\t\t\tminimumVersion = %s;\n\t\t\t};" % (pkg["url"], pkg["minimum"]))
+    for product in pkg["products"]:
+        did = uid("pkgproduct:%s:%s" % (pkg["url"], product))
+        product_deps.append((did, product))
+        add(did, product, "isa = XCSwiftPackageProductDependency;\n\t\t\tpackage = %s /* XCRemoteSwiftPackageReference \"%s\" */;\n\t\t\tproductName = %s;" % (rid, pkg["name"], product))
+
+app_fw_pid = uid("phase:app-fw")
+app_fw_lines = []
+for did, product in product_deps:
+    b = uid("bf:pkgproduct:%s:app-fw" % product)
+    add(b, "%s in Frameworks" % product, "isa = PBXBuildFile; productRef = %s /* %s */;" % (did, product))
+    app_fw_lines.append("\t\t\t\t%s /* %s in Frameworks */," % (b, product))
+add(app_fw_pid, "Frameworks", "isa = PBXFrameworksBuildPhase;\n\t\t\tbuildActionMask = 2147483647;\n\t\t\tfiles = (\n%s\n\t\t\t);\n\t\t\trunOnlyForDeploymentPostprocessing = 0;" % "\n".join(app_fw_lines))
+app_fw_phase = app_fw_pid
 test_src_phase = phase("PBXSourcesBuildPhase", "test-src", test_sources, "Sources")
 test_res_phase = phase("PBXResourcesBuildPhase", "test-res", [], "Resources")
 test_fw_phase = phase("PBXFrameworksBuildPhase", "test-fw", [], "Frameworks")
@@ -213,6 +246,8 @@ app_common = {
     "INFOPLIST_FILE": "GhostLane/Info.plist",
     "LD_RUNPATH_SEARCH_PATHS": ["$(inherited)", "@executable_path/Frameworks"],
     "MARKETING_VERSION": "1.0",
+    # Google Mobile Ads uses Objective-C categories; -ObjC makes sure they are linked.
+    "OTHER_LDFLAGS": ["$(inherited)", "-ObjC"],
     "PRODUCT_BUNDLE_IDENTIFIER": BUNDLE_ID,
     "PRODUCT_NAME": "$(TARGET_NAME)",
     "SWIFT_EMIT_LOC_STRINGS": "YES",
@@ -248,17 +283,18 @@ project = uid("project")
 proxy = uid("proxy")
 dep = uid("dependency")
 
-add(app_target, "GhostLane", "isa = PBXNativeTarget;\n\t\t\tbuildConfigurationList = %s;\n\t\t\tbuildPhases = (\n\t\t\t\t%s /* Sources */,\n\t\t\t\t%s /* Frameworks */,\n\t\t\t\t%s /* Resources */,\n\t\t\t);\n\t\t\tbuildRules = (\n\t\t\t);\n\t\t\tdependencies = (\n\t\t\t);\n\t\t\tname = GhostLane;\n\t\t\tproductName = GhostLane;\n\t\t\tproductReference = %s /* GhostLane.app */;\n\t\t\tproductType = \"com.apple.product-type.application\";" % (app_cfgs, app_src_phase, app_fw_phase, app_res_phase, prod_app))
+add(app_target, "GhostLane", "isa = PBXNativeTarget;\n\t\t\tbuildConfigurationList = %s;\n\t\t\tbuildPhases = (\n\t\t\t\t%s /* Sources */,\n\t\t\t\t%s /* Frameworks */,\n\t\t\t\t%s /* Resources */,\n\t\t\t);\n\t\t\tbuildRules = (\n\t\t\t);\n\t\t\tdependencies = (\n\t\t\t);\n\t\t\tname = GhostLane;\n\t\t\tpackageProductDependencies = (\n%s\n\t\t\t);\n\t\t\tproductName = GhostLane;\n\t\t\tproductReference = %s /* GhostLane.app */;\n\t\t\tproductType = \"com.apple.product-type.application\";" % (app_cfgs, app_src_phase, app_fw_phase, app_res_phase, "\n".join("\t\t\t\t%s /* %s */," % (d, n) for d, n in product_deps), prod_app))
 add(test_target, "GhostLaneTests", "isa = PBXNativeTarget;\n\t\t\tbuildConfigurationList = %s;\n\t\t\tbuildPhases = (\n\t\t\t\t%s /* Sources */,\n\t\t\t\t%s /* Frameworks */,\n\t\t\t\t%s /* Resources */,\n\t\t\t);\n\t\t\tbuildRules = (\n\t\t\t);\n\t\t\tdependencies = (\n\t\t\t\t%s /* PBXTargetDependency */,\n\t\t\t);\n\t\t\tname = GhostLaneTests;\n\t\t\tproductName = GhostLaneTests;\n\t\t\tproductReference = %s /* GhostLaneTests.xctest */;\n\t\t\tproductType = \"com.apple.product-type.bundle.unit-test\";" % (test_cfgs, test_src_phase, test_fw_phase, test_res_phase, dep, prod_tests))
 add(proxy, "PBXContainerItemProxy", "isa = PBXContainerItemProxy;\n\t\t\tcontainerPortal = %s /* Project object */;\n\t\t\tproxyType = 1;\n\t\t\tremoteGlobalIDString = %s;\n\t\t\tremoteInfo = GhostLane;" % (project, app_target))
 add(dep, "PBXTargetDependency", "isa = PBXTargetDependency;\n\t\t\ttarget = %s /* GhostLane */;\n\t\t\ttargetProxy = %s /* PBXContainerItemProxy */;" % (app_target, proxy))
-add(project, "Project object", "isa = PBXProject;\n\t\t\tattributes = {\n\t\t\t\tBuildIndependentTargetsInParallel = 1;\n\t\t\t\tLastSwiftUpdateCheck = 1500;\n\t\t\t\tLastUpgradeCheck = 1500;\n\t\t\t\tTargetAttributes = {\n\t\t\t\t\t%s = {\n\t\t\t\t\t\tCreatedOnToolsVersion = 15.0;\n\t\t\t\t\t};\n\t\t\t\t\t%s = {\n\t\t\t\t\t\tCreatedOnToolsVersion = 15.0;\n\t\t\t\t\t\tTestTargetID = %s;\n\t\t\t\t\t};\n\t\t\t\t};\n\t\t\t};\n\t\t\tbuildConfigurationList = %s;\n\t\t\tcompatibilityVersion = \"Xcode 14.0\";\n\t\t\tdevelopmentRegion = en;\n\t\t\thasScannedForEncodings = 0;\n\t\t\tknownRegions = (\n\t\t\t\ten,\n\t\t\t\tBase,\n\t\t\t);\n\t\t\tmainGroup = %s;\n\t\t\tproductRefGroup = %s /* Products */;\n\t\t\tprojectDirPath = \"\";\n\t\t\tprojectRoot = \"\";\n\t\t\ttargets = (\n\t\t\t\t%s /* GhostLane */,\n\t\t\t\t%s /* GhostLaneTests */,\n\t\t\t);" % (app_target, test_target, app_target, proj_cfgs, main_group, products_group, app_target, test_target))
+add(project, "Project object", "isa = PBXProject;\n\t\t\tattributes = {\n\t\t\t\tBuildIndependentTargetsInParallel = 1;\n\t\t\t\tLastSwiftUpdateCheck = 1500;\n\t\t\t\tLastUpgradeCheck = 1500;\n\t\t\t\tTargetAttributes = {\n\t\t\t\t\t%s = {\n\t\t\t\t\t\tCreatedOnToolsVersion = 15.0;\n\t\t\t\t\t};\n\t\t\t\t\t%s = {\n\t\t\t\t\t\tCreatedOnToolsVersion = 15.0;\n\t\t\t\t\t\tTestTargetID = %s;\n\t\t\t\t\t};\n\t\t\t\t};\n\t\t\t};\n\t\t\tbuildConfigurationList = %s;\n\t\t\tcompatibilityVersion = \"Xcode 14.0\";\n\t\t\tdevelopmentRegion = en;\n\t\t\thasScannedForEncodings = 0;\n\t\t\tknownRegions = (\n\t\t\t\ten,\n\t\t\t\tBase,\n\t\t\t);\n\t\t\tmainGroup = %s;\n\t\t\tpackageReferences = (\n%s\n\t\t\t);\n\t\t\tproductRefGroup = %s /* Products */;\n\t\t\tprojectDirPath = \"\";\n\t\t\tprojectRoot = \"\";\n\t\t\ttargets = (\n\t\t\t\t%s /* GhostLane */,\n\t\t\t\t%s /* GhostLaneTests */,\n\t\t\t);" % (app_target, test_target, app_target, proj_cfgs, main_group, "\n".join("\t\t\t\t%s /* XCRemoteSwiftPackageReference \"%s\" */," % (r, n) for r, n in package_refs), products_group, app_target, test_target))
 
 # ---- serialize
 sections = [
     "PBXBuildFile", "PBXContainerItemProxy", "PBXFileReference", "PBXFrameworksBuildPhase", "PBXGroup",
     "PBXNativeTarget", "PBXProject", "PBXResourcesBuildPhase", "PBXSourcesBuildPhase",
     "PBXTargetDependency", "XCBuildConfiguration", "XCConfigurationList",
+    "XCRemoteSwiftPackageReference", "XCSwiftPackageProductDependency",
 ]
 out = ["// !$*UTF8*$!", "{", "\tarchiveVersion = 1;", "\tclasses = {", "\t};", "\tobjectVersion = 56;", "\tobjects = {", ""]
 for sec in sections:
@@ -346,6 +382,9 @@ scheme = '''<?xml version="1.0" encoding="UTF-8"?>
             ReferencedContainer = "container:GhostLane.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
+      <StoreKitConfigurationFileReference
+         identifier = "../../%(storekit)s">
+      </StoreKitConfigurationFileReference>
    </LaunchAction>
    <ProfileAction
       buildConfiguration = "Release"
@@ -372,7 +411,7 @@ scheme = '''<?xml version="1.0" encoding="UTF-8"?>
       revealArchiveInOrganizer = "YES">
    </ArchiveAction>
 </Scheme>
-''' % {"app": app_target, "tests": test_target}
+''' % {"app": app_target, "tests": test_target, "storekit": STOREKIT_CONFIG}
 with open(os.path.join(scheme_dir, "GhostLane.xcscheme"), "w") as f:
     f.write(scheme)
 print("Generated project with %d app sources, %d test sources" % (len(app_sources), len(test_sources)))

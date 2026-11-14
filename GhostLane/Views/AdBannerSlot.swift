@@ -1,0 +1,126 @@
+import SwiftUI
+import UIKit
+import GoogleMobileAds
+
+extension View {
+    /// Anchored adaptive banner pinned to the bottom of this screen, above the tab bar (a bottom `safeAreaInset`
+    /// inside the tab, so scroll content ends above it and nothing hides behind it). The slot is 0 pt until an ad
+    /// loads, so there is never a blank band, and it disappears during a session or after Remove Ads.
+    func adBanner(_ screen: AdScreen, height: Binding<CGFloat>? = nil) -> some View {
+        safeAreaInset(edge: .bottom, spacing: 0) {
+            AdBannerSlot(screen: screen, reportedHeight: height)
+        }
+    }
+}
+
+struct AdBannerSlot: View {
+    let screen: AdScreen
+    var reportedHeight: Binding<CGFloat>?
+    @Environment(DriveCoordinator.self) private var coordinator
+    @Environment(PurchaseStore.self) private var purchases
+    @State private var loadedAdHeight: Double?
+    @State private var containerWidth: Double = 0
+
+    private var allowed: Bool {
+        AdPlacementPolicy.showsBanner(on: screen,
+                                      sessionActive: coordinator.active != nil,
+                                      adsRemoved: purchases.adsRemoved)
+    }
+
+    private var slotHeight: CGFloat {
+        allowed ? CGFloat(AdPlacementPolicy.reservedHeight(loadedAdHeight: loadedAdHeight)) : 0
+    }
+
+    var body: some View {
+        ZStack {
+            if allowed, let width = AdPlacementPolicy.bannerWidth(containerWidth: containerWidth) {
+                BannerContainer(width: CGFloat(width),
+                                onLoad: { loadedAdHeight = $0 },
+                                onFail: { loadedAdHeight = nil })
+                    .frame(width: CGFloat(width))
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: slotHeight, alignment: .top)
+        .clipped()
+        .background(slotHeight > 0 ? Theme.background : Color.clear)
+        .overlay(alignment: .top) {
+            if slotHeight > 0 {
+                Rectangle().fill(Theme.cardStroke).frame(height: 1)
+            }
+        }
+        .background(
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { containerWidth = Double(proxy.size.width) }
+                    .onChange(of: proxy.size.width) { _, newWidth in containerWidth = Double(newWidth) }
+            }
+        )
+        .onChange(of: allowed) { _, nowAllowed in
+            if !nowAllowed { loadedAdHeight = nil }
+        }
+        .onChange(of: slotHeight) { _, newHeight in
+            if let reportedHeight { reportedHeight.wrappedValue = newHeight }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityHidden(slotHeight == 0)
+    }
+}
+
+/// UIKit `BannerView` in SwiftUI. Loads once per width; reports the loaded ad's height (or a failure).
+private struct BannerContainer: UIViewRepresentable {
+    let width: CGFloat
+    let onLoad: (Double) -> Void
+    let onFail: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onLoad: onLoad, onFail: onFail) }
+
+    func makeUIView(context: Context) -> BannerView {
+        AdsSDK.startIfNeeded()
+        let banner = BannerView(adSize: Self.size(width))
+        banner.adUnitID = AdConfig.bannerUnitID
+        banner.delegate = context.coordinator
+        banner.backgroundColor = .clear
+        context.coordinator.loadedWidth = Double(width)
+        banner.load(AdsSDK.request())
+        return banner
+    }
+
+    func updateUIView(_ banner: BannerView, context: Context) {
+        context.coordinator.onLoad = onLoad
+        context.coordinator.onFail = onFail
+        if banner.rootViewController == nil {
+            banner.rootViewController = banner.window?.rootViewController
+        }
+        if AdPlacementPolicy.needsReload(loadedWidth: context.coordinator.loadedWidth, newWidth: Double(width)) {
+            context.coordinator.loadedWidth = Double(width)
+            banner.adSize = Self.size(width)
+            banner.load(AdsSDK.request())
+        }
+    }
+
+    /// Standard anchored adaptive size (about 50–60 pt on an iPhone). SDK 13 deprecates this in favour of the
+    /// large (up to 150 pt) size, which would not fit the 6.1" summary; the deprecation is a warning only.
+    private static func size(_ width: CGFloat) -> AdSize {
+        currentOrientationAnchoredAdaptiveBanner(width: width)
+    }
+
+    final class Coordinator: NSObject, BannerViewDelegate {
+        var onLoad: (Double) -> Void
+        var onFail: () -> Void
+        var loadedWidth: Double?
+
+        init(onLoad: @escaping (Double) -> Void, onFail: @escaping () -> Void) {
+            self.onLoad = onLoad
+            self.onFail = onFail
+        }
+
+        func bannerViewDidReceiveAd(_ bannerView: BannerView) {
+            onLoad(Double(bannerView.adSize.size.height))
+        }
+
+        func bannerView(_ bannerView: BannerView, didFailToReceiveAdWithError error: Error) {
+            onFail()
+        }
+    }
+}

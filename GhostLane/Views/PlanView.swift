@@ -49,6 +49,7 @@ struct PlanView: View {
                 .padding(16)
             }
             .ghostChrome(title: "Plan")
+            .adBanner(.plan)
             .sheet(isPresented: $showingNewRoute) {
                 RouteEditorView(route: nil)
             }

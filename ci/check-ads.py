@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Guard rails for ads, Remove Ads and privacy. Run from the repo root (or any cwd; the script finds the repo):
+
+    python3 ci/check-ads.py            # normal CI check
+    python3 ci/check-ads.py --release  # also fails while Google's TEST ad IDs are still in use
+
+Invoked by AdsConfigTests during `swift test`, and by the simulator-build workflow in codemagic.yaml.
+
+Fails if:
+  * anything asks for tracking: NSUserTrackingUsageDescription in Info.plist / project.yml, an
+    `import AppTrackingTransparency`, ATTrackingManager, or advertisingIdentifier / ASIdentifierManager in app code;
+  * GoogleMobileAds is imported outside Services/AdsSDK.swift and Views/AdBannerSlot.swift;
+  * a banner (`.adBanner(` / `AdBannerSlot(`) appears outside History, Routes, Plan and the summary
+    (DriveDetailView), e.g. on the live Drive / Track / walk-run screens;
+  * the non-personalized extra (npa=1), personalization-disabled, tagForUnderAgeOfConsent=false or the
+    coarse-location opt-out is missing;
+  * the AdMob app ID differs between AdConfig.swift, Info.plist and project.yml, or SKAdNetworkItems lacks
+    Google's cstr6suwn9 or differs between Info.plist and project.yml;
+  * the Remove Ads product ID differs between RemoveAdsEntitlement.swift and StoreKit/RemoveAds.storekit, the
+    .storekit product is not a $0.99 non-consumable, or the scheme / project.yml do not reference it;
+  * the privacy manifest declares tracking or any location type, or the privacy policy / in-app link is missing.
+Exit 0 on success, 1 on failure.
+"""
+
+from __future__ import annotations
+
+import json
+import plistlib
+import re
+import sys
+from pathlib import Path
+
+PRODUCT_ID = "com.ghostlane.mini.removeads"
+PRIVACY_URL = "https://miniantwuan.github.io/ghostlap-privacy/"
+GOOGLE_TEST_PUBLISHER = "ca-app-pub-3940256099942544"
+GOOGLE_SKAN = "cstr6suwn9.skadnetwork"
+ADS_IMPORT_ALLOWED = {"GhostLane/Services/AdsSDK.swift", "GhostLane/Views/AdBannerSlot.swift"}
+BANNER_ALLOWED = {
+    "GhostLane/Views/HistoryView.swift",
+    "GhostLane/Views/RoutesView.swift",
+    "GhostLane/Views/PlanView.swift",
+    "GhostLane/Views/DriveDetailView.swift",
+    "GhostLane/Views/AdBannerSlot.swift",  # defines the modifier
+}
+NEVER_BANNER = {
+    "GhostLane/Views/DriveView.swift",
+    "GhostLane/Views/TrackLiveView.swift",
+    "GhostLane/Views/MarkersView.swift",
+    "GhostLane/Views/RouteEditorView.swift",
+    "GhostLane/Views/TrackEditorView.swift",
+    "GhostLane/Views/ModeStartButton.swift",
+}
+
+
+def repo_root() -> Path:
+    here = Path(__file__).resolve()
+    for p in [here.parent] + list(here.parents):
+        if (p / ".git").exists() and (p / "GhostLane").is_dir() and (p / "project.yml").is_file():
+            return p
+    sys.exit("check-ads: could not find the repo root")
+
+
+def strip_comments(src: str) -> str:
+    src = re.sub(r"/\*.*?\*/", "", src, flags=re.S)
+    return re.sub(r"//[^\n]*", "", src)
+
+
+def run(repo: Path, release: bool) -> list[str]:
+    errors: list[str] = []
+    rel = lambda p: str(p.relative_to(repo))
+    swift = {rel(p): p.read_text(encoding="utf-8") for p in sorted((repo / "GhostLane").rglob("*.swift"))}
+
+    # --- no tracking
+    plist_path = repo / "GhostLane/Info.plist"
+    info = plistlib.loads(plist_path.read_bytes())
+    project_yml = (repo / "project.yml").read_text(encoding="utf-8")
+    if "NSUserTrackingUsageDescription" in info or "NSUserTrackingUsageDescription" in project_yml:
+        errors.append("NSUserTrackingUsageDescription must not exist (non-personalized ads only, no ATT)")
+    for path, src in swift.items():
+        code = strip_comments(src)
+        if re.search(r"^\s*import\s+AppTrackingTransparency\b", code, re.M) or "ATTrackingManager" in code:
+            errors.append(f"{path}: App Tracking Transparency is not allowed")
+        if "advertisingIdentifier" in code or "ASIdentifierManager" in code:
+            errors.append(f"{path}: the IDFA must never be read")
+        if re.search(r"^\s*import\s+GoogleMobileAds\b", code, re.M) and path not in ADS_IMPORT_ALLOWED:
+            errors.append(f"{path}: import GoogleMobileAds only in {sorted(ADS_IMPORT_ALLOWED)}")
+        uses_banner = re.search(r"\.adBanner\(|AdBannerSlot\(", code)
+        if uses_banner and path not in BANNER_ALLOWED:
+            errors.append(f"{path}: banners are only allowed on History, Routes, Plan and the summary")
+    for path in NEVER_BANNER:
+        if path in swift and re.search(r"\.adBanner\(|AdBannerSlot\(", strip_comments(swift[path])):
+            errors.append(f"{path}: live/idle session screens must never show a banner")
+    for path, screen in [("GhostLane/Views/HistoryView.swift", ".adBanner(.history)"),
+                         ("GhostLane/Views/RoutesView.swift", ".adBanner(.routes)"),
+                         ("GhostLane/Views/PlanView.swift", ".adBanner(.plan)"),
+                         ("GhostLane/Views/DriveDetailView.swift", ".adBanner(AdPlacementPolicy.summaryScreen(for: mode)")]:
+        if screen not in swift.get(path, ""):
+            errors.append(f"{path}: expected {screen}")
+
+    # --- non-personalized request configuration
+    sdk = strip_comments(swift.get("GhostLane/Services/AdsSDK.swift", ""))
+    config = swift.get("GhostLane/Config/AdConfig.swift", "")
+    for needle, why in [("tagForUnderAgeOfConsent = false", "tagForUnderAgeOfConsent false"),
+                        ("publisherPrivacyPersonalizationState = .disabled", "personalization disabled"),
+                        ("coarseLocationCollectionEnabled = false", "SDK coarse location off"),
+                        ("AdConfig.nonPersonalizedExtras", "npa extra on every request")]:
+        if needle not in sdk:
+            errors.append(f"AdsSDK.swift: missing {why} ({needle})")
+    if not re.search(r'nonPersonalizedExtras[^=]*=\s*\["npa":\s*"1"\]', config):
+        errors.append('AdConfig.swift: nonPersonalizedExtras must be ["npa": "1"]')
+
+    # --- IDs agree
+    app_id = re.search(r'static let applicationID = "([^"]+)"', config)
+    unit_id = re.search(r'static let bannerUnitID = "([^"]+)"', config)
+    if not app_id or not unit_id:
+        errors.append("AdConfig.swift: applicationID / bannerUnitID not found")
+    else:
+        if info.get("GADApplicationIdentifier") != app_id.group(1):
+            errors.append("Info.plist GADApplicationIdentifier != AdConfig.applicationID")
+        m = re.search(r"^\s*GADApplicationIdentifier:\s*(\S+)\s*$", project_yml, re.M)
+        if not m or m.group(1) != app_id.group(1):
+            errors.append("project.yml GADApplicationIdentifier != AdConfig.applicationID")
+        if not re.fullmatch(r"ca-app-pub-\d{16}~\d{10}", app_id.group(1)):
+            errors.append(f"AdConfig.applicationID looks malformed: {app_id.group(1)}")
+        if not re.fullmatch(r"ca-app-pub-\d{16}/\d{10}", unit_id.group(1)):
+            errors.append(f"AdConfig.bannerUnitID looks malformed: {unit_id.group(1)}")
+        if release and (app_id.group(1).startswith(GOOGLE_TEST_PUBLISHER) or unit_id.group(1).startswith(GOOGLE_TEST_PUBLISHER)):
+            errors.append("release: Google TEST ad IDs are still in AdConfig.swift / Info.plist / project.yml")
+    plist_skan = [d.get("SKAdNetworkIdentifier") for d in info.get("SKAdNetworkItems", [])]
+    yml_skan = re.findall(r"SKAdNetworkIdentifier:\s*(\S+)", project_yml)
+    if GOOGLE_SKAN not in plist_skan:
+        errors.append(f"Info.plist SKAdNetworkItems must include {GOOGLE_SKAN}")
+    if len(plist_skan) != len(set(plist_skan)):
+        errors.append("Info.plist SKAdNetworkItems has duplicates")
+    if plist_skan != yml_skan:
+        errors.append("SKAdNetworkItems differ between Info.plist and project.yml")
+
+    # --- StoreKit
+    ent = swift.get("GhostLane/Logic/RemoveAdsEntitlement.swift", "")
+    if f'static let productID = "{PRODUCT_ID}"' not in ent:
+        errors.append(f"RemoveAdsEntitlement.productID must be {PRODUCT_ID}")
+    sk_path = repo / "StoreKit/RemoveAds.storekit"
+    try:
+        sk = json.loads(sk_path.read_text(encoding="utf-8"))
+        products = {p.get("productID"): p for p in sk.get("products", [])}
+        p = products.get(PRODUCT_ID)
+        if not p:
+            errors.append(f"StoreKit/RemoveAds.storekit: no product {PRODUCT_ID}")
+        elif p.get("type") != "NonConsumable" or p.get("displayPrice") != "0.99":
+            errors.append("StoreKit/RemoveAds.storekit: Remove Ads must be a NonConsumable at 0.99")
+    except (OSError, ValueError) as e:
+        errors.append(f"StoreKit/RemoveAds.storekit: unreadable ({e})")
+    scheme = repo / "GhostLane.xcodeproj/xcshareddata/xcschemes/GhostLane.xcscheme"
+    if 'identifier = "../../StoreKit/RemoveAds.storekit"' not in (scheme.read_text(encoding="utf-8") if scheme.is_file() else ""):
+        errors.append("shared scheme does not reference StoreKit/RemoveAds.storekit")
+    if "storeKitConfiguration: StoreKit/RemoveAds.storekit" not in project_yml:
+        errors.append("project.yml scheme run: storeKitConfiguration missing")
+    if "swift-package-manager-google-mobile-ads" not in project_yml:
+        errors.append("project.yml: Google Mobile Ads package missing")
+    pbx = (repo / "GhostLane.xcodeproj/project.pbxproj").read_text(encoding="utf-8")
+    if "XCRemoteSwiftPackageReference" not in pbx or "productName = GoogleMobileAds;" not in pbx:
+        errors.append("project.pbxproj lacks the GoogleMobileAds package (run tools/generate_xcodeproj.py)")
+
+    # --- privacy
+    manifest = plistlib.loads((repo / "GhostLane/PrivacyInfo.xcprivacy").read_bytes())
+    if manifest.get("NSPrivacyTracking") is not False or manifest.get("NSPrivacyTrackingDomains"):
+        errors.append("PrivacyInfo.xcprivacy: tracking must be false with no tracking domains")
+    for entry in manifest.get("NSPrivacyCollectedDataTypes", []):
+        t = entry.get("NSPrivacyCollectedDataType", "")
+        if "Location" in t:
+            errors.append(f"PrivacyInfo.xcprivacy: location must not be collected ({t})")
+        if entry.get("NSPrivacyCollectedDataTypeTracking") is not False:
+            errors.append(f"PrivacyInfo.xcprivacy: {t} must not be used for tracking")
+    if PRIVACY_URL not in config:
+        errors.append(f"AdConfig.privacyPolicyURL must be {PRIVACY_URL}")
+    if "AdConfig.privacyPolicyURL" not in swift.get("GhostLane/Views/RemoveAdsSection.swift", ""):
+        errors.append("RemoveAdsSection.swift: in-app Privacy Policy link missing")
+    if "Restore Purchases" not in swift.get("GhostLane/Views/RemoveAdsSection.swift", ""):
+        errors.append("RemoveAdsSection.swift: Restore Purchases row missing (App Review requires it)")
+    policy = repo / "docs/privacy-policy.md"
+    text = policy.read_text(encoding="utf-8") if policy.is_file() else ""
+    for needle in ["[CONTACT EMAIL]", "While", "non-personalized", "policies.google.com", "Apple", "account"]:
+        if needle.lower() not in text.lower():
+            errors.append(f"docs/privacy-policy.md: missing {needle!r}")
+    return errors
+
+
+def main() -> int:
+    release = "--release" in sys.argv[1:]
+    errors = run(repo_root(), release)
+    if errors:
+        print("check-ads: FAILED")
+        for e in errors:
+            print(f"  - {e}")
+        return 1
+    print("check-ads: OK — no ATT/IDFA/NSUserTrackingUsageDescription; GoogleMobileAds only in AdsSDK/AdBannerSlot; "
+          "banners only on History, Routes, Plan and the summary; npa=1, personalization off, TFUA false, "
+          "SDK coarse location off; AdMob IDs and SKAdNetworkItems agree; Remove Ads $0.99 non-consumable in "
+          "StoreKit/RemoveAds.storekit and the scheme; privacy manifest has no tracking or location"
+          + ("; release IDs set." if release else " (test IDs allowed; use --release before shipping)."))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

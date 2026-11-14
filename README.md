@@ -7,7 +7,9 @@ before, on the days and times you reported them.
 
 * Swift 5 mode, SwiftUI, **iOS 17+**
 * SwiftData (storage), CoreLocation (GPS + geofences), MapKit (maps, search), Swift Charts
-* No third-party dependencies, no backend, all data stays on the device
+* One third-party dependency: the Google Mobile Ads SDK (Swift package, non-personalized banners only). No backend;
+  all drive, route and location data stays on the device. Remove Ads is a $0.99 StoreKit 2 purchase.
+  See [docs/ads.md](docs/ads.md) and [docs/privacy-policy.md](docs/privacy-policy.md).
 
 > **Status:** the pure logic (prediction, clustering, patterns, ghost comparison) is covered by 24 unit tests that
 > were run and pass. The SwiftUI / SwiftData / CoreLocation / MapKit code was written without access to Xcode, so the
@@ -33,6 +35,8 @@ before, on the days and times you reported them.
    weekday and tag, shown on the Markers tab, and trigger an on-screen warning and a short spoken cue (the app is always open on screen) for Police and Speed trap when you approach a matching spot on a matching day/time. Unpinned markers fade from the map after 30 days (data is kept); pinned markers stay. The Markers tab says clearly that this is
    based only on your own markers. See [docs/markers.md](docs/markers.md).
 5. **UI** – dark ghost theme, `Info.plist` location string. Location is **While Using only**: Ghost Lap tracks only while it is open on screen.
+6. **Ads** – non-personalized AdMob banners on History, Routes, Plan and the after-session summary only (never on a live
+   screen or during a session), Remove Ads + Restore Purchases + Privacy Policy at the bottom of Routes. See [docs/ads.md](docs/ads.md).
 
 Tuning knobs live in `PredictionConfig` (`Logic/PredictionEngine.swift`) and `SightingAnalyzer`
 (`Logic/SightingAnalyzer.swift`).

@@ -86,6 +86,8 @@ struct RoutesView: View {
                         .accessibilityHint("Opens this segment's best time and ranked list")
                     }
                 }
+
+                RemoveAdsSection(locked: locked)
             }
             .onChange(of: locked) { _, nowLocked in
                 if nowLocked {
@@ -101,6 +103,7 @@ struct RoutesView: View {
             .ghostList()
             .onAppear { SegmentCleanup.run(in: modelContext) }
             .ghostChrome(title: "Routes")
+            .adBanner(.routes)
             .confirmationDialog("Delete this route?",
                                 isPresented: Binding(get: { pendingDelete != nil },
                                                      set: { if !$0 { pendingDelete = nil } }),
