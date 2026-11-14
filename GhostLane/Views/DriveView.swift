@@ -154,8 +154,8 @@ struct DriveView: View {
         return ZStack(alignment: .top) {
             Map(position: $driveCamera, interactionModes: MapInteractionModes()) {
                 UserAnnotation()
-                if state.points.count > 1 {
-                    MapPolyline(coordinates: state.points.coordinates)
+                if state.drawnPath.count > 1 {
+                    MapPolyline(coordinates: state.drawnPath.coordinates)
                         .stroke(Theme.accent, lineWidth: 6)
                 }
                 ForEach(routePins) { pin in
@@ -272,8 +272,8 @@ struct DriveView: View {
                          value: TimeUtils.stopwatchString(elapsed),
                          spoken: "Elapsed, \(TimeUtils.durationString(elapsed))")
                 liveStat(title: "Distance",
-                         value: RouteDistance.milesString(state.distanceMeters),
-                         spoken: "Distance, \(RouteDistance.milesString(state.distanceMeters))")
+                         value: RouteDistance.milesString(state.smoothedDistanceMeters),
+                         spoken: "Distance, \(RouteDistance.milesString(state.smoothedDistanceMeters))")
                 if let delta = coordinator.ghostDelta {
                     liveStat(title: "Ghost",
                              value: TimeUtils.signedDeltaString(delta),

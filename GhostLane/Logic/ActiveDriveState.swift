@@ -21,6 +21,12 @@ struct ActiveDriveState: Codable, Equatable {
     /// Manual Start was tapped outside the start circle: the official clock and track have not begun.
     /// Optional so older snapshots still decode (false). Waiting is not a pause and not away time.
     var waitingForStart: Bool
+    /// Kalman-smoothed positions in lockstep with `points` (same count and `t`), for the drawn path
+    /// and the distance readout. Not persisted: a resumed snapshot starts from a copy of `points`.
+    var smoothed: [BreadcrumbPoint] = []
+    /// Length of `smoothed` (no distance across a pause). `distanceMeters` stays the raw-track length,
+    /// which the live ghost gap uses because ghost profiles are built from raw breadcrumbs.
+    var smoothedDistanceMeters: Double = 0
 
     init(routeID: UUID, routeName: String, startedAt: Date, autoStarted: Bool,
          points: [BreadcrumbPoint] = [], distanceMeters: Double = 0,
@@ -36,10 +42,13 @@ struct ActiveDriveState: Codable, Equatable {
         self.pauses = pauses
         self.backgroundedAt = backgroundedAt
         self.waitingForStart = waitingForStart
+        self.smoothed = points
+        self.smoothedDistanceMeters = distanceMeters
     }
 
     private enum CodingKeys: String, CodingKey {
         case routeID, routeName, startedAt, autoStarted, points, distanceMeters, lastFixAt, pauses, backgroundedAt, waitingForStart
+        case smoothedDistanceMeters
     }
 
     /// Newer keys are optional in stored data (older snapshots omit them).
@@ -55,22 +64,48 @@ struct ActiveDriveState: Codable, Equatable {
         pauses = try c.decodeIfPresent([DrivePause].self, forKey: .pauses) ?? []
         backgroundedAt = try c.decodeIfPresent(Date.self, forKey: .backgroundedAt)
         waitingForStart = try c.decodeIfPresent(Bool.self, forKey: .waitingForStart) ?? false
+        smoothed = points
+        smoothedDistanceMeters = try c.decodeIfPresent(Double.self, forKey: .smoothedDistanceMeters) ?? distanceMeters
+    }
+
+    /// Replace the track (the official start at A): raw and smoothed restart together.
+    mutating func resetTrack(to first: BreadcrumbPoint?) {
+        points = first.map { [$0] } ?? []
+        smoothed = points
+        distanceMeters = 0
+        smoothedDistanceMeters = 0
+    }
+
+    /// The path to draw: smoothed when it is in lockstep with the raw track, else raw.
+    var drawnPath: [BreadcrumbPoint] {
+        smoothed.count == points.count ? smoothed : points
     }
 
     /// Adds one GPS fix to the track. Returns false if it was skipped (closer than `minSpacing` meters to the last point).
+    /// The raw fix is stored as before (plus its accuracy); `smoothed` gets the Kalman estimate at the same index.
     /// The live distance matches the saved distance: no distance is credited across a pause.
     @discardableResult
     mutating func appendFix(latitude: Double, longitude: Double, rawSpeed: Double, at time: Date,
-                            minSpacing: Double = 20) -> Bool {
+                            minSpacing: Double = 20,
+                            accuracy: Double? = nil,
+                            smoothedPoint: GeoPoint? = nil) -> Bool {
         let t = max(0, time.timeIntervalSince(startedAt))
         let geo = GeoPoint(latitude: latitude, longitude: longitude)
+        if smoothed.count != points.count { smoothed = points }
+        let smooth = smoothedPoint ?? geo
         if let last = points.last {
             let moved = last.geo.distance(to: geo)
             guard moved >= minSpacing else { return false }
             let spansPause = pauses.contains { $0.start >= last.t && $0.start < t }
-            if !spansPause { distanceMeters += moved }
+            if !spansPause {
+                distanceMeters += moved
+                if let lastSmooth = smoothed.last { smoothedDistanceMeters += lastSmooth.geo.distance(to: smooth) }
+            }
         }
-        points.append(BreadcrumbPoint(lat: latitude, lon: longitude, t: t, speed: BreadcrumbPoint.validSpeed(rawSpeed)))
+        let speed = BreadcrumbPoint.validSpeed(rawSpeed)
+        let acc = accuracy.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        points.append(BreadcrumbPoint(lat: latitude, lon: longitude, t: t, speed: speed, acc: acc))
+        smoothed.append(BreadcrumbPoint(lat: smooth.latitude, lon: smooth.longitude, t: t, speed: speed, acc: acc))
         return true
     }
 }

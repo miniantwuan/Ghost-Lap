@@ -78,6 +78,16 @@ A short hands-on checklist for a new TestFlight build on Anthony’s iPhone. The
 - If the phone is locked in a way that blocks protected data, you should hear or see “Unlock your phone to drop a marker.” and nothing is written.
 - Siri: “Report police in Ghost Lap” still works and always drops a Police marker. “Drop a marker in Ghost Lap” (or “Drop a pin in Ghost Lap”) drops a marker with the last-used tag, or a chosen preset tag from Shortcuts. The spoken result should confirm or explain a refusal, without a coordinate.
 
+## GPS accuracy (see docs/gps-accuracy.md)
+
+- During a drive, the live path should look smooth, with no zig-zag from GPS jitter, even when stopped at a light. The **Distance** readout should not creep up while parked.
+- Drive through a short tunnel or underpass. The path should continue with no long straight gap, and no wild spike after you come out.
+- Start a manual run outside the start circle and pass through A at speed. The clock should start at A, not at the next fix, so a run that matches your ghost should land within a fraction of a second of it.
+- Finish at speed. The summary **Time** should end at the edge of the end circle. Saved **Distance** should match the readout you saw while driving.
+- Checkpoint splits, segment times and the alternate-route comparison should be steady run to run on the same line, with no ±1 s jumps from fix timing.
+- On a drive under heavy trees or downtown, the summary row above the cards should show **GPS ±N m** at the right (for example “GPS ±14 m”), without clipping or pushing anything off the 6.1" screen. On an open-sky drive it should not appear. Older drives never show it.
+- Location permission is still **When In Use**. Nothing tracks after you leave the app.
+
 ## Markers tab
 
 - The tab label and the screen title are **Markers** (this used to be Reports, and before that Police). The map is tall (about half the screen). You can pan and zoom. The arrow control recenters on you. VoiceOver on the map is “Markers map”.

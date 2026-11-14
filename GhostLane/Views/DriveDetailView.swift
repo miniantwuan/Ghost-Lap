@@ -321,13 +321,27 @@ struct DriveDetailView: View {
     }
 
     /// Reserved-height scope line so switching stretch / whole drive does not jump the layout.
+    /// "Whole drive" / "Stretch N" on the left; "GPS ±N m" on the right of the same row, only when the
+    /// drive's median GPS accuracy was worse than 10 m (`GPSQuality`), so no new band is added.
     private var statsScopeLabel: some View {
-        Text(focusedStretch.map { "Stretch \($0 + 1)" } ?? "Whole drive")
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(Theme.textSecondary)
-            .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
-            .accessibilityLabel(focusedStretch.map { "Showing Stretch \($0 + 1)" } ?? "Showing the whole drive")
+        HStack(spacing: 8) {
+            Text(focusedStretch.map { "Stretch \($0 + 1)" } ?? "Whole drive")
+                .accessibilityLabel(focusedStretch.map { "Showing Stretch \($0 + 1)" } ?? "Showing the whole drive")
+            Spacer(minLength: 8)
+            if let gps = gpsQualityLabel {
+                Text(gps)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize()
+                    .accessibilityLabel(GPSQuality.spokenLabel(points) ?? gps)
+            }
+        }
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(Theme.textSecondary)
+        .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
     }
+
+    private var gpsQualityLabel: String? { GPSQuality.summaryLabel(points) }
 
     private var focusedStats: StretchStats? {
         guard let index = focusedStretch,

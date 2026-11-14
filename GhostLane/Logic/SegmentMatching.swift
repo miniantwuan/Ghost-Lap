@@ -77,7 +77,8 @@ struct SegmentRanking: Equatable {
 }
 
 /// Snap a pin to a track, match a two-pin segment across drives, and compute checkpoint splits.
-/// Pure Foundation. Matching uses a 40 m tolerance and interpolates time at the closest approach.
+/// Pure Foundation. Matching uses a 40 m tolerance; the time at the closest approach comes from
+/// `CrossingInterpolator.closestApproach` (linear time between the two fixes around the pin).
 enum SegmentMatching {
     static let defaultTolerance: Double = 40
     /// Long-press must be this close to the path or it is ignored (meters).
@@ -102,14 +103,12 @@ enum SegmentMatching {
         var best: Snap?
         var along = 0.0
         for (a, b) in zip(points, points.dropFirst()) {
-            let hit = GeoPoint.closestPoint(onSegmentFrom: a.geo, to: b.geo, target: point)
+            let hit = CrossingInterpolator.closestApproach(from: a.geo, at: a.t, to: b.geo, at: b.t, pin: point)
             let step = a.geo.distance(to: b.geo)
             if best == nil || hit.distance < best!.distanceToTrack {
-                let dt = b.t - a.t
-                let elapsed = a.t + hit.fraction * max(0, dt)
                 best = Snap(point: hit.point,
                             distanceAlong: along + hit.fraction * step,
-                            elapsed: elapsed,
+                            elapsed: hit.time,
                             distanceToTrack: hit.distance)
             }
             along += step
@@ -128,12 +127,11 @@ enum SegmentMatching {
         var current: Snap?
         var along = 0.0
         for (a, b) in zip(points, points.dropFirst()) {
-            let hit = GeoPoint.closestPoint(onSegmentFrom: a.geo, to: b.geo, target: pin)
+            let hit = CrossingInterpolator.closestApproach(from: a.geo, at: a.t, to: b.geo, at: b.t, pin: pin)
             let step = a.geo.distance(to: b.geo)
-            let dt = b.t - a.t
             let snap = Snap(point: hit.point,
                             distanceAlong: along + hit.fraction * step,
-                            elapsed: a.t + hit.fraction * max(0, dt),
+                            elapsed: hit.time,
                             distanceToTrack: hit.distance)
             let aDist = a.geo.distance(to: pin)
             let bDist = b.geo.distance(to: pin)

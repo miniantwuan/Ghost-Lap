@@ -100,12 +100,16 @@ struct BreadcrumbPoint: Codable, Hashable {
     var t: Double
     /// Meters per second, or nil when the GPS gave no valid speed (CoreLocation reports -1). Zero (stopped) is valid.
     var speed: Double?
+    /// CoreLocation horizontal accuracy (m) of this fix, or nil (older drives, synthetic points).
+    /// Optional in the JSON blob, so no schema change: older breadcrumbs decode with nil.
+    var acc: Double?
 
-    init(lat: Double, lon: Double, t: Double, speed: Double? = nil) {
+    init(lat: Double, lon: Double, t: Double, speed: Double? = nil, acc: Double? = nil) {
         self.lat = lat
         self.lon = lon
         self.t = t
         self.speed = speed
+        self.acc = acc
     }
 
     var geo: GeoPoint { GeoPoint(latitude: lat, longitude: lon) }

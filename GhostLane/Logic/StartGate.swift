@@ -33,13 +33,11 @@ enum StartGate {
                          route: RouteGeometry) -> Event? {
         if let previous {
             if !isInside(previous.point, route: route),
-               let hit = GeoPoint.firstIntersection(from: previous.point, to: current,
-                                                    center: route.start, radius: route.radius) {
-                let dt = currentTime.timeIntervalSince(previous.time)
-                let time = previous.time.addingTimeInterval(max(0, dt) * hit.fraction)
+               let hit = CrossingInterpolator.circleEntry(from: previous, to: (current, currentTime),
+                                                          center: route.start, radius: route.radius) {
                 let kind: Kind = isInside(current, route: route) ? .entered : .passedThrough
                 let speed = interpolatedSpeed(from: previous, to: (current, currentTime, currentSpeed), fraction: hit.fraction)
-                return Event(kind: kind, time: time, point: hit.point, speed: speed)
+                return Event(kind: kind, time: hit.time, point: hit.point, speed: speed)
             }
             if isInside(current, route: route) {
                 // Already inside on this fix (and no crossing was found — previous was also inside).
