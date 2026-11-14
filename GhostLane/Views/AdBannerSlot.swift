@@ -18,6 +18,7 @@ struct AdBannerSlot: View {
     var reportedHeight: Binding<CGFloat>?
     @Environment(DriveCoordinator.self) private var coordinator
     @Environment(PurchaseStore.self) private var purchases
+    @Environment(AdUnitStore.self) private var adUnits
     @State private var loadedAdHeight: Double?
     @State private var containerWidth: Double = 0
 
@@ -33,8 +34,11 @@ struct AdBannerSlot: View {
 
     var body: some View {
         ZStack {
-            if allowed, let width = AdPlacementPolicy.bannerWidth(containerWidth: containerWidth) {
-                BannerContainer(width: CGFloat(width),
+            // No banner (and no SDK start) until the ad unit is chosen: never the real unit before production is confirmed.
+            if allowed, let unitID = adUnits.bannerID,
+               let width = AdPlacementPolicy.bannerWidth(containerWidth: containerWidth) {
+                BannerContainer(unitID: unitID,
+                                width: CGFloat(width),
                                 onLoad: { loadedAdHeight = $0 },
                                 onFail: { loadedAdHeight = nil })
                     .frame(width: CGFloat(width))
@@ -69,6 +73,7 @@ struct AdBannerSlot: View {
 
 /// UIKit `BannerView` in SwiftUI. Loads once per width; reports the loaded ad's height (or a failure).
 private struct BannerContainer: UIViewRepresentable {
+    let unitID: String
     let width: CGFloat
     let onLoad: (Double) -> Void
     let onFail: () -> Void
@@ -78,7 +83,7 @@ private struct BannerContainer: UIViewRepresentable {
     func makeUIView(context: Context) -> BannerView {
         AdsSDK.startIfNeeded()
         let banner = BannerView(adSize: Self.size(width))
-        banner.adUnitID = AdConfig.bannerUnitID
+        banner.adUnitID = unitID
         banner.delegate = context.coordinator
         banner.backgroundColor = .clear
         context.coordinator.loadedWidth = Double(width)
@@ -92,7 +97,9 @@ private struct BannerContainer: UIViewRepresentable {
         if banner.rootViewController == nil {
             banner.rootViewController = banner.window?.rootViewController
         }
-        if AdPlacementPolicy.needsReload(loadedWidth: context.coordinator.loadedWidth, newWidth: Double(width)) {
+        let unitChanged = banner.adUnitID != unitID
+        if unitChanged { banner.adUnitID = unitID }
+        if unitChanged || AdPlacementPolicy.needsReload(loadedWidth: context.coordinator.loadedWidth, newWidth: Double(width)) {
             context.coordinator.loadedWidth = Double(width)
             banner.adSize = Self.size(width)
             banner.load(AdsSDK.request())

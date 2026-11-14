@@ -8,6 +8,8 @@ struct GhostLaneApp: App {
     @State private var coordinator: DriveCoordinator
     /// Remove Ads (StoreKit 2). Created at launch so the cached entitlement hides ads before StoreKit answers.
     @State private var purchases = PurchaseStore.shared
+    /// Banner ad unit (real only for a production App Store install). Re-resolved from AppTransaction each launch.
+    @State private var adUnits = AdUnitStore.shared
 
     init() {
         // Create the coordinator right away so location events are handled as soon as the app is open.
@@ -30,7 +32,9 @@ struct GhostLaneApp: App {
                 RootView()
                     .environment(coordinator)
                     .environment(purchases)
+                    .environment(adUnits)
                     .task { await purchases.start() }
+                    .task { await adUnits.resolve() }
                     .preferredColorScheme(.dark)
                     .tint(Theme.accent)
                     .optionalTopBanner(storeProblem)

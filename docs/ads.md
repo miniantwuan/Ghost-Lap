@@ -10,14 +10,23 @@
   - `coarseLocationCollectionEnabled = false`, because from 13.12.0 the SDK collects coarse location by default when the app has location permission
   - no ATT, no IDFA, no `NSUserTrackingUsageDescription`
   - the SDK starts lazily the first time a banner may show, never for Remove Ads owners
-- **IDs** (`Config/AdConfig.swift`):
+- **IDs:**
   - AdMob app ID `ca-app-pub-7377182278016021~5835415952`, the same in `AdConfig.applicationID`, `Info.plist` and `project.yml` (`GADApplicationIdentifier`).
-  - Banner unit: `#if DEBUG` uses Google's test banner `ca-app-pub-3940256099942544/2934735716`, so Xcode and simulator runs only ever show "Test Ad". Otherwise (Release: TestFlight and the App Store) it uses the real unit `ca-app-pub-7377182278016021/2226188484`.
-  - `python3 ci/check-ads.py --release` checks all of this and passes.
-- **⚠️ TestFlight shows LIVE ads.** TestFlight builds are Release builds, so they request the real banner unit.
-  - Testers must **never tap** an ad in a TestFlight build. Clicks on your own ads count as invalid traffic, and AdMob can limit or suspend the account.
-  - Register every test iPhone as a **test device** in AdMob (AdMob > Settings > Test devices, using the device's advertising ID). Registered devices get test ads even with the real unit ID.
-  - Until a device is registered, just look at the banners and don't touch them.
+  - The banner unit is chosen **at runtime** by `AdUnitSelector.bannerID(for:isDebug:)` (Logic/AdUnitSelector.swift, pure and tested). `Services/AdUnitStore.swift` feeds it StoreKit 2's `AppTransaction.shared`:
+
+    | Build | Where it was installed (`AppTransaction` environment) | Banner |
+    | --- | --- | --- |
+    | DEBUG (Xcode, simulator) | any | Google test `ca-app-pub-3940256099942544/2934735716` |
+    | Release | TestFlight (`sandbox`), Xcode StoreKit (`xcode`), unknown, unverified or error | Google test |
+    | Release | App Store (`production`, verified) | real `ca-app-pub-7377182278016021/2226188484` |
+
+  - Only `AppTransaction.shared` is read, never `AppTransaction.refresh()`, which can prompt for an Apple Account sign-in. Unverified results and thrown errors count as non-production.
+  - **Cache:** the resolved environment is cached in UserDefaults (`ghostlane.adEnvironment`), so the next launch shows the right banner without waiting. The environment is re-resolved and re-cached on every launch, so a TestFlight-to-App-Store move switches to real ads on the next launch.
+  - **First launch (no cache yet):** no banner is shown and the SDK doesn't start until StoreKit answers. The real unit is never used before production is confirmed. If the app has been cached as production and is then reinstalled from TestFlight over it, that first launch requests the real unit until `AppTransaction` answers (milliseconds); the banner then reloads with the test unit.
+  - `python3 ci/check-ads.py --release` checks that the real unit appears only in `AdUnitSelector`, that it is reachable only through the production path (non-DEBUG and verified production), that everything else uses Google's test unit, and that the app ID matches everywhere.
+- **TestFlight shows TEST ads** ("Test Ad" label), so testers can look at and tap them safely.
+- **⚠️ App Store installs show LIVE ads.** Never tap an ad in an App Store copy of Ghost Lap. Clicks on your own ads count as invalid traffic, and AdMob can limit or suspend the account.
+- **Optional:** registering a phone as an AdMob test device (AdMob > Settings > Test devices) makes it get test ads even in an App Store copy. Without ATT there is no IDFA to register, so this is not required for TestFlight testing.
 - **SKAdNetworkItems**: Google's list from https://developers.google.com/admob/ios/quick-start (50 IDs, including Google's `cstr6suwn9`), fetched Nov 14, 2026. The list is the same in Info.plist and project.yml. Refresh it when updating the SDK.
 
 ## Where banners go (`Logic/AdPlacementPolicy.swift`)
@@ -58,14 +67,15 @@
 
 ## Checks
 
-- `ci/check-ads.py` (Codemagic step and `AdsConfigTests`) checks:
+- `ci/check-ads.py` (Codemagic step and `AdsConfigTests`; `--release` as well) checks:
+  - the real banner unit is reachable only through `AdUnitSelector`'s production path; DEBUG and non-production use Google's test unit; no `AppTransaction.refresh()`
   - no ATT, IDFA or tracking string
   - the SDK import appears only in two files
   - banners appear only on the allowed screens
   - the NPA, TFUA and location settings are present
   - IDs and SKAdNetwork lists agree
   - the StoreKit product, scheme reference and privacy manifest are correct
-- Logic tests: `AdPlacementPolicyTests` and `RemoveAdsEntitlementTests`.
+- Logic tests: `AdPlacementPolicyTests`, `RemoveAdsEntitlementTests` and `AdUnitSelectorTests` (environment x build matrix, cache, errors).
 
 ## App Store Connect (Anthony)
 
@@ -76,5 +86,5 @@
    - Data not linked to you: Identifiers > Device ID; Usage Data > Product Interaction and Advertising Data; Diagnostics > Crash Data, Performance Data, Other Diagnostic Data. Purposes: Third-Party Advertising, Analytics.
    - Location: **not collected**, because it never leaves the device and the SDK's location collection is off.
 4. **Privacy Policy URL:** `https://miniantwuan.github.io/ghostlap-privacy/`
-5. **AdMob:** the app and banner unit exist, and their IDs are in the build (see above). Add `app-ads.txt` to the developer website listed in App Store Connect, and register test devices.
+5. **AdMob:** the app and banner unit exist, and their IDs are in the build (see above). Add `app-ads.txt` to the developer website listed in App Store Connect. Registering test devices is optional; TestFlight already gets test ads.
 6. **US-only launch, so no UMP for now.** Ghost Lap launches in the United States only, so this build has no consent flow (Google's User Messaging Platform). AdMob requires a Google-certified consent message for users in the EEA, the UK and Switzerland, even for non-personalized ads. **Add the UMP consent flow before any EEA, UK or Swiss release.** Until then, keep the App Store availability to the US (and/or block those regions in AdMob).

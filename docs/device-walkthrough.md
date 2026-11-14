@@ -115,7 +115,7 @@ Do this at an outdoor kart track or circuit, phone mounted, screen on, Ghost Lap
 
 ## Ads and Remove Ads (see docs/ads.md)
 
-This build uses Google's **test** ads, which are labelled "Test Ad".
+TestFlight and Xcode builds always use Google's **test** ads, labelled "Test Ad", so tapping them is safe. Only an App Store copy shows real ads; never tap those. On the very first launch the banner can take a moment to appear while StoreKit confirms where the app came from.
 
 - **Where banners show.** A banner shows at the bottom of History, Routes and Plan, just above the tab bar, and on the summary after a drive, walk, run or track session (also when opened from History). Check that the last row of each list scrolls fully above the banner, that nothing is hidden behind it or the tab bar, and that the 6.1" summary still fits with the banner: the map gets shorter, and the tiles and lap table are not clipped.
 - **No ad, no gap.** Turn on Airplane Mode and open History: there is no banner and no empty band.

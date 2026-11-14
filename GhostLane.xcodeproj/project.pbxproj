@@ -37,6 +37,7 @@
 		43BED469DAF6C3259833A8DD /* DriveV1.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB1D07C4FC048DD0E78A7BD7 /* DriveV1.swift */;};
 		44E8F8AD34650AA616444F55 /* BrandingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C918CFA2EFBA1D422A08224B /* BrandingTests.swift */;};
 		460FF835DDF873A1DA312F64 /* DriveV3.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0431485BBD46C8D699873977 /* DriveV3.swift */;};
+		479CE98EBB555784759A1889 /* AdUnitStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DFBAB86AA4A0E0584999953 /* AdUnitStore.swift */;};
 		4880A3EEEC89FD43482E04EB /* ProtectedStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 005C6F46767A693C354A4542 /* ProtectedStorage.swift */;};
 		4A20EF3513F36CB02D6ECA25 /* MapSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8587CE4D450279C17BAAA0A /* MapSupport.swift */;};
 		4A2B8976E272CA10EF2A1D39 /* TrackEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8557A4021DB79B165746C78D /* TrackEditorView.swift */;};
@@ -88,6 +89,7 @@
 		8EA8A85745C5A5D0FB0D1794 /* SavedRouteV2.swift in Sources */ = {isa = PBXBuildFile; fileRef = E21707606000060CAF20AD0A /* SavedRouteV2.swift */;};
 		90264FE723860F15BFFAC7C8 /* GhostEligibility.swift in Sources */ = {isa = PBXBuildFile; fileRef = 578A01F5DDECAAFAA188DCC5 /* GhostEligibility.swift */;};
 		936F35C18EF8E3B42568BBB7 /* LiveGhostGap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 039F8C7CF4F4A4D93725A6FA /* LiveGhostGap.swift */;};
+		975E6671DF1B9431C12A1281 /* AdUnitSelector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E211C93C9141BE40906743C /* AdUnitSelector.swift */;};
 		9872987A85E959D87C6BDB1F /* CrossingInterpolator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32A8687F6D3EC3D817D02296 /* CrossingInterpolator.swift */;};
 		991A3AD2849E3E4C6B680E48 /* UIAuditFixesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0E8F0A3B1E5AC529F2A69B6 /* UIAuditFixesTests.swift */;};
 		9930BDE1B373F1683DBA7F3D /* OnFootProfileTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 306971E21BA0C8F16743D6CD /* OnFootProfileTests.swift */;};
@@ -115,6 +117,7 @@
 		C7DF92094749CCB7DF1AE990 /* UniqueSwiftBasenamesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F722E14D05A2F3E58D8325 /* UniqueSwiftBasenamesTests.swift */;};
 		CB9C6BAD0CF5CDA6470C79A8 /* ColorContrast.swift in Sources */ = {isa = PBXBuildFile; fileRef = D952F8805007C41FF115C3A5 /* ColorContrast.swift */;};
 		CC78ED68E9747C2C33CFD136 /* AppStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D86AE8B658E096083F5BB0C /* AppStore.swift */;};
+		CD47601038E20E75B2310271 /* AdUnitSelectorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F947CAC001EC7CDD4D14F2FB /* AdUnitSelectorTests.swift */;};
 		CED14129AFE9E6EB856F1821 /* DriveTrackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 056A18F661FCAA70CB9BC902 /* DriveTrackTests.swift */;};
 		CF383D8E0B1B2049A3D39B3C /* AdsConfigTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EEC1A85F612CFE16B85508A0 /* AdsConfigTests.swift */;};
 		D032D58A4C1043B1D542C95F /* ProtectedStorageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D0BD9EF3E950B0DC8E0532C /* ProtectedStorageTests.swift */;};
@@ -200,6 +203,7 @@
 		4A4B01B543B5C24523A992DD /* LiveMapPins.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveMapPins.swift; sourceTree = "<group>";};
 		4C1C8C3977A49D23B44994C5 /* ActivityModeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityModeTests.swift; sourceTree = "<group>";};
 		4D86AE8B658E096083F5BB0C /* AppStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStore.swift; sourceTree = "<group>";};
+		4E211C93C9141BE40906743C /* AdUnitSelector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdUnitSelector.swift; sourceTree = "<group>";};
 		53E303CACF8367DCE2F3DF11 /* FixFilter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FixFilter.swift; sourceTree = "<group>";};
 		544C035E94EA7524599E04C3 /* RouteStats.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteStats.swift; sourceTree = "<group>";};
 		55D1FEE10278C8E751F17D38 /* RoutesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoutesView.swift; sourceTree = "<group>";};
@@ -236,6 +240,7 @@
 		89387E13949811DCD347184F /* PoliceSightingV4.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PoliceSightingV4.swift; sourceTree = "<group>";};
 		8946AA15E3F7C314137CA87E /* SwiftUIAttributesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwiftUIAttributesTests.swift; sourceTree = "<group>";};
 		8989FD3E66D334B25189FC2D /* MarkerTag.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkerTag.swift; sourceTree = "<group>";};
+		8DFBAB86AA4A0E0584999953 /* AdUnitStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdUnitStore.swift; sourceTree = "<group>";};
 		912A6A79A979E2A796F00E55 /* MarkerTagTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkerTagTests.swift; sourceTree = "<group>";};
 		968E015B7BC53080C064AFE6 /* TestFlightFixes2Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestFlightFixes2Tests.swift; sourceTree = "<group>";};
 		978F83B6A7FB2B3AD4EC20A7 /* FixFilterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FixFilterTests.swift; sourceTree = "<group>";};
@@ -288,6 +293,7 @@
 		F1F722E14D05A2F3E58D8325 /* UniqueSwiftBasenamesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UniqueSwiftBasenamesTests.swift; sourceTree = "<group>";};
 		F540CD26FC60E3A10924446C /* GhostComparisonTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhostComparisonTests.swift; sourceTree = "<group>";};
 		F579179B8D8F5A3B63467286 /* GroupETests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroupETests.swift; sourceTree = "<group>";};
+		F947CAC001EC7CDD4D14F2FB /* AdUnitSelectorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdUnitSelectorTests.swift; sourceTree = "<group>";};
 		F9EEC45E3717D5FE451BFD2A /* RemoveAdsEntitlement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoveAdsEntitlement.swift; sourceTree = "<group>";};
 		FA443CBAAC7F4823B65D277E /* SegmentMatchingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SegmentMatchingTests.swift; sourceTree = "<group>";};
 		FBE48CAE6B0258990FC158AB /* GhostLaneApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhostLaneApp.swift; sourceTree = "<group>";};
@@ -357,6 +363,7 @@
 		3F644398C47EEBC27642A5C9 /* Services */ = {
 			isa = PBXGroup;
 			children = (
+				8DFBAB86AA4A0E0584999953 /* AdUnitStore.swift */,
 				0915E7414A63EECB701089BB /* AdsSDK.swift */,
 				4D86AE8B658E096083F5BB0C /* AppStore.swift */,
 				C0CF8EEAB66AB9B306B2F592 /* DriveCoordinator.swift */,
@@ -372,6 +379,7 @@
 			children = (
 				4C1C8C3977A49D23B44994C5 /* ActivityModeTests.swift */,
 				98D659F26C4D33136B0983D7 /* AdPlacementPolicyTests.swift */,
+				F947CAC001EC7CDD4D14F2FB /* AdUnitSelectorTests.swift */,
 				EEC1A85F612CFE16B85508A0 /* AdsConfigTests.swift */,
 				57F091C4596A00C126D52473 /* AlternateRoutesTests.swift */,
 				C918CFA2EFBA1D422A08224B /* BrandingTests.swift */,
@@ -468,6 +476,7 @@
 				2A51E775316086B78AC3A653 /* ActiveDriveState.swift */,
 				8228F8D1D01FA9CC6DFBB640 /* ActivityMode.swift */,
 				13C03CEA8D6AFCED26DA030F /* AdPlacementPolicy.swift */,
+				4E211C93C9141BE40906743C /* AdUnitSelector.swift */,
 				5B943F2698B1C0503D6B3976 /* AlternateRoutes.swift */,
 				D952F8805007C41FF115C3A5 /* ColorContrast.swift */,
 				32A8687F6D3EC3D817D02296 /* CrossingInterpolator.swift */,
@@ -682,6 +691,7 @@
 				26784CFBE978FE985A061CB1 /* ActiveDriveState.swift in Sources */,
 				402A42642182BE55DFFA4FBA /* ActivityMode.swift in Sources */,
 				E25EA83E81913A175FE14BE8 /* AdPlacementPolicy.swift in Sources */,
+				975E6671DF1B9431C12A1281 /* AdUnitSelector.swift in Sources */,
 				E3DF33D482416BE0925E8C67 /* AlternateRoutes.swift in Sources */,
 				CB9C6BAD0CF5CDA6470C79A8 /* ColorContrast.swift in Sources */,
 				9872987A85E959D87C6BDB1F /* CrossingInterpolator.swift in Sources */,
@@ -743,6 +753,7 @@
 				D6A39FC1BFA734DD6129D171 /* PoliceSightingV5.swift in Sources */,
 				853DA0FB944986FBC6B6CF89 /* SavedRouteV5.swift in Sources */,
 				99630ED276DE718B9EBB0B45 /* SavedSegmentV5.swift in Sources */,
+				479CE98EBB555784759A1889 /* AdUnitStore.swift in Sources */,
 				2CB0F1D74349FD80B0319F4A /* AdsSDK.swift in Sources */,
 				CC78ED68E9747C2C33CFD136 /* AppStore.swift in Sources */,
 				0AB3271079CDE0BF0F35C02E /* DriveCoordinator.swift in Sources */,
@@ -775,6 +786,7 @@
 			files = (
 				C3AB25220E62A8733671A4E7 /* ActivityModeTests.swift in Sources */,
 				A6795676819B5BB39144E9C1 /* AdPlacementPolicyTests.swift in Sources */,
+				CD47601038E20E75B2310271 /* AdUnitSelectorTests.swift in Sources */,
 				CF383D8E0B1B2049A3D39B3C /* AdsConfigTests.swift in Sources */,
 				E7940E293B11A522A6A0974A /* AlternateRoutesTests.swift in Sources */,
 				44E8F8AD34650AA616444F55 /* BrandingTests.swift in Sources */,

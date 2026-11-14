@@ -2,7 +2,7 @@
 """Guard rails for ads, Remove Ads and privacy. Run from the repo root (or any cwd; the script finds the repo):
 
     python3 ci/check-ads.py            # normal CI check
-    python3 ci/check-ads.py --release  # also requires Ghost Lap's real AdMob IDs in the Release branch
+    python3 ci/check-ads.py --release  # also requires Ghost Lap's real AdMob IDs behind the production path
 
 Invoked by AdsConfigTests during `swift test`, and by the simulator-build workflow in codemagic.yaml.
 
@@ -14,8 +14,9 @@ Fails if:
     (DriveDetailView), e.g. on the live Drive / Track / walk-run screens;
   * the non-personalized extra (npa=1), personalization-disabled, tagForUnderAgeOfConsent=false or the
     coarse-location opt-out is missing;
-  * the AdMob app ID differs between AdConfig.swift, Info.plist and project.yml, the banner is not Google's test
-    unit under #if DEBUG and the real unit otherwise, or SKAdNetworkItems lacks
+  * the AdMob app ID differs between AdConfig.swift, Info.plist and project.yml; the real banner unit is reachable
+    other than through AdUnitSelector's production path (non-DEBUG + verified production AppTransaction), the
+    test unit is not Google's, or AppTransaction.refresh() is called; or SKAdNetworkItems lacks
     Google's cstr6suwn9 or differs between Info.plist and project.yml;
   * the Remove Ads product ID differs between RemoveAdsEntitlement.swift and StoreKit/RemoveAds.storekit, the
     .storekit product is not a $0.99 non-consumable, or the scheme / project.yml do not reference it;
@@ -115,14 +116,17 @@ def run(repo: Path, release: bool) -> list[str]:
     if not re.search(r'nonPersonalizedExtras[^=]*=\s*\["npa":\s*"1"\]', config):
         errors.append('AdConfig.swift: nonPersonalizedExtras must be ["npa": "1"]')
 
-    # --- IDs: one app ID in three files; DEBUG requests the test banner, Release the real one
+    # --- IDs: one app ID in three files; the banner unit is chosen at runtime by AdUnitSelector
     app_id = re.search(r'static let applicationID = "([^"]+)"', config)
-    test_unit = re.search(r'static let testBannerUnitID = "([^"]+)"', config)
-    real_unit = re.search(r'static let releaseBannerUnitID = "([^"]+)"', config)
-    branch = re.search(r"#if DEBUG\s*\n\s*static let bannerUnitID = (\w+)\s*\n\s*#else\s*\n\s*static let bannerUnitID = (\w+)\s*\n\s*#endif",
-                       config)
-    if not app_id or not test_unit or not real_unit:
-        errors.append("AdConfig.swift: applicationID / testBannerUnitID / releaseBannerUnitID not found")
+    selector = swift.get("GhostLane/Logic/AdUnitSelector.swift", "")
+    store = strip_comments(swift.get("GhostLane/Services/AdUnitStore.swift", ""))
+    slot = strip_comments(swift.get("GhostLane/Views/AdBannerSlot.swift", ""))
+    test_unit = re.search(r'static let testBannerID = "([^"]+)"', selector)
+    real_unit = re.search(r'static let productionBannerID = "([^"]+)"', selector)
+    if not app_id:
+        errors.append("AdConfig.swift: applicationID not found")
+    elif not test_unit or not real_unit:
+        errors.append("AdUnitSelector.swift: testBannerID / productionBannerID not found")
     else:
         if info.get("GADApplicationIdentifier") != app_id.group(1):
             errors.append("Info.plist GADApplicationIdentifier != AdConfig.applicationID")
@@ -133,21 +137,45 @@ def run(repo: Path, release: bool) -> list[str]:
             errors.append(f"AdConfig.applicationID looks malformed: {app_id.group(1)}")
         for unit in (test_unit.group(1), real_unit.group(1)):
             if not re.fullmatch(r"ca-app-pub-\d{16}/\d{10}", unit):
-                errors.append(f"AdConfig banner unit looks malformed: {unit}")
+                errors.append(f"banner unit looks malformed: {unit}")
         if test_unit.group(1) != GOOGLE_TEST_BANNER:
-            errors.append(f"AdConfig.testBannerUnitID must be Google's test banner {GOOGLE_TEST_BANNER}")
+            errors.append(f"AdUnitSelector.testBannerID must be Google's test banner {GOOGLE_TEST_BANNER}")
         if real_unit.group(1).startswith(GOOGLE_TEST_PUBLISHER):
-            errors.append("AdConfig.releaseBannerUnitID must not be a Google test ID")
+            errors.append("AdUnitSelector.productionBannerID must not be a Google test ID")
         if real_unit.group(1).split("/")[0] != app_id.group(1).split("~")[0]:
-            errors.append("AdConfig.releaseBannerUnitID and applicationID belong to different AdMob publishers")
-        if not branch or branch.groups() != ("testBannerUnitID", "releaseBannerUnitID"):
-            errors.append("AdConfig.swift: bannerUnitID must be testBannerUnitID under #if DEBUG and releaseBannerUnitID otherwise")
+            errors.append("AdUnitSelector.productionBannerID and AdConfig.applicationID belong to different AdMob publishers")
+        # The real unit is reachable only through the production path of the pure selector.
+        body = re.search(r"static func bannerID\(for environment: AdEnvironment, isDebug: Bool\) -> String \{(.*?)\n    \}",
+                         selector, re.S)
+        expected = ["guard !isDebug, environment == .production else { return testBannerID }", "return productionBannerID"]
+        lines = [l.strip() for l in (body.group(1) if body else "").strip().splitlines() if l.strip()]
+        if lines != expected:
+            errors.append("AdUnitSelector.bannerID must be exactly: guard !isDebug, environment == .production else "
+                          "{ return testBannerID }; return productionBannerID")
+        for path, src in swift.items():
+            code = strip_comments(src)
+            if real_unit.group(1) in code and path != "GhostLane/Logic/AdUnitSelector.swift":
+                errors.append(f"{path}: the real banner unit may only appear in AdUnitSelector.swift")
+            if "productionBannerID" in code and path != "GhostLane/Logic/AdUnitSelector.swift":
+                errors.append(f"{path}: productionBannerID may only be used inside AdUnitSelector (via bannerID(for:isDebug:))")
+            if re.search(r"AppTransaction\.refresh", code):
+                errors.append(f"{path}: never call AppTransaction.refresh() (it can prompt for sign-in)")
+        if "AppTransaction.shared" not in store:
+            errors.append("AdUnitStore.swift: must read AppTransaction.shared")
+        if "case .unverified:\n                return .error" not in store.replace("\r", "") or "return .error" not in store.split("catch")[-1]:
+            errors.append("AdUnitStore.swift: unverified results and thrown errors must map to .error")
+        if "AdUnitSelector.launchBannerID(cached:" not in store or "AdUnitSelector.storeEnvironment(" not in store:
+            errors.append("AdUnitStore.swift: must start from the cache and re-store each launch")
+        if "let unitID = adUnits.bannerID" not in slot or "banner.adUnitID = unitID" not in slot:
+            errors.append("AdBannerSlot.swift: the banner must wait for AdUnitStore.bannerID and use it")
+        if re.search(r"#if DEBUG", config):
+            errors.append("AdConfig.swift: banner selection moved to AdUnitSelector; no #if DEBUG banner here")
         if release:
-            if app_id.group(1) != REAL_APP_ID or app_id.group(1).startswith(GOOGLE_TEST_PUBLISHER):
+            if app_id.group(1) != REAL_APP_ID:
                 errors.append(f"release: AdMob app ID must be the real {REAL_APP_ID}")
             if real_unit.group(1) != REAL_BANNER:
-                errors.append(f"release: the Release banner must be the real {REAL_BANNER}")
-            if "TODO(release)" in config + project_yml + plist_path.read_text(encoding="utf-8"):
+                errors.append(f"release: the production banner must be the real {REAL_BANNER}")
+            if "TODO(release)" in config + selector + project_yml + plist_path.read_text(encoding="utf-8"):
                 errors.append("release: TODO(release) markers remain")
     plist_skan = [d.get("SKAdNetworkIdentifier") for d in info.get("SKAdNetworkItems", [])]
     yml_skan = re.findall(r"SKAdNetworkIdentifier:\s*(\S+)", project_yml)
@@ -222,7 +250,7 @@ def main() -> int:
           "banners only on History, Routes, Plan and the summary; npa=1, personalization off, TFUA false, "
           "SDK coarse location off; AdMob IDs and SKAdNetworkItems agree; Remove Ads $0.99 non-consumable in "
           "StoreKit/RemoveAds.storekit and the scheme; privacy manifest has no tracking or location"
-          + "; one AdMob app ID in AdConfig/Info.plist/project.yml; DEBUG test banner, Release real banner"
+          + "; one AdMob app ID in AdConfig/Info.plist/project.yml; real banner only via the production path, test banner for DEBUG/TestFlight/Xcode/errors"
           + ("; release IDs verified." if release else "."))
     return 0
 
