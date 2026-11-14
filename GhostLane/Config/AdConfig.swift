@@ -2,16 +2,26 @@ import Foundation
 
 /// The one place for ad and store identifiers.
 ///
-/// TODO(release): these are Google's official TEST IDs. Before the App Store release, swap in the real AdMob
-/// IDs: `bannerUnitID` below (one line), and `GADApplicationIdentifier` in GhostLane/Info.plist + project.yml
-/// (must equal `applicationID`). `ci/check-ads.py` fails if the three disagree.
+/// The AdMob app ID must equal `GADApplicationIdentifier` in GhostLane/Info.plist and project.yml
+/// (`ci/check-ads.py` fails if the three disagree). Debug builds (Xcode, simulator) request Google's official TEST
+/// banner, so device testing never shows live ads. Release builds (TestFlight and the App Store) use the real unit.
 enum AdConfig {
-    /// AdMob app ID. TODO(release): real app ID (also Info.plist / project.yml GADApplicationIdentifier).
-    static let applicationID = "ca-app-pub-3940256099942544~1458002511"
-    /// AdMob banner ad unit. TODO(release): real banner unit ID.
-    static let bannerUnitID = "ca-app-pub-3940256099942544/2934735716"
+    /// AdMob app ID (Ghost Lap).
+    static let applicationID = "ca-app-pub-7377182278016021~5835415952"
 
-    /// Google's test publisher; `ci/check-ads.py --release` refuses to pass while it is still in use.
+    /// Google's official test banner unit; it serves "Test Ad" banners for any app ID.
+    static let testBannerUnitID = "ca-app-pub-3940256099942544/2934735716"
+    /// Ghost Lap's real banner unit.
+    static let releaseBannerUnitID = "ca-app-pub-7377182278016021/2226188484"
+
+    /// The banner unit this build requests.
+    #if DEBUG
+    static let bannerUnitID = testBannerUnitID
+    #else
+    static let bannerUnitID = releaseBannerUnitID
+    #endif
+
+    /// Google's test publisher (sample IDs).
     static let googleTestPublisher = "ca-app-pub-3940256099942544"
     static var usesTestIDs: Bool { bannerUnitID.hasPrefix(googleTestPublisher) }
 

@@ -2,7 +2,7 @@
 """Guard rails for ads, Remove Ads and privacy. Run from the repo root (or any cwd; the script finds the repo):
 
     python3 ci/check-ads.py            # normal CI check
-    python3 ci/check-ads.py --release  # also fails while Google's TEST ad IDs are still in use
+    python3 ci/check-ads.py --release  # also requires Ghost Lap's real AdMob IDs in the Release branch
 
 Invoked by AdsConfigTests during `swift test`, and by the simulator-build workflow in codemagic.yaml.
 
@@ -14,7 +14,8 @@ Fails if:
     (DriveDetailView), e.g. on the live Drive / Track / walk-run screens;
   * the non-personalized extra (npa=1), personalization-disabled, tagForUnderAgeOfConsent=false or the
     coarse-location opt-out is missing;
-  * the AdMob app ID differs between AdConfig.swift, Info.plist and project.yml, or SKAdNetworkItems lacks
+  * the AdMob app ID differs between AdConfig.swift, Info.plist and project.yml, the banner is not Google's test
+    unit under #if DEBUG and the real unit otherwise, or SKAdNetworkItems lacks
     Google's cstr6suwn9 or differs between Info.plist and project.yml;
   * the Remove Ads product ID differs between RemoveAdsEntitlement.swift and StoreKit/RemoveAds.storekit, the
     .storekit product is not a $0.99 non-consumable, or the scheme / project.yml do not reference it;
@@ -33,6 +34,11 @@ from pathlib import Path
 PRODUCT_ID = "com.ghostlane.mini.removeads"
 PRIVACY_URL = "https://miniantwuan.github.io/ghostlap-privacy/"
 GOOGLE_TEST_PUBLISHER = "ca-app-pub-3940256099942544"
+GOOGLE_TEST_BANNER = "ca-app-pub-3940256099942544/2934735716"
+# Ghost Lap's real AdMob IDs (Release builds).
+REAL_APP_ID = "ca-app-pub-7377182278016021~5835415952"
+REAL_BANNER = "ca-app-pub-7377182278016021/2226188484"
+CONTACT_EMAIL = "ahoudeshell+ghostlap@mail.grokbot.com"
 GOOGLE_SKAN = "cstr6suwn9.skadnetwork"
 ADS_IMPORT_ALLOWED = {"GhostLane/Services/AdsSDK.swift", "GhostLane/Views/AdBannerSlot.swift"}
 BANNER_ALLOWED = {
@@ -109,11 +115,14 @@ def run(repo: Path, release: bool) -> list[str]:
     if not re.search(r'nonPersonalizedExtras[^=]*=\s*\["npa":\s*"1"\]', config):
         errors.append('AdConfig.swift: nonPersonalizedExtras must be ["npa": "1"]')
 
-    # --- IDs agree
+    # --- IDs: one app ID in three files; DEBUG requests the test banner, Release the real one
     app_id = re.search(r'static let applicationID = "([^"]+)"', config)
-    unit_id = re.search(r'static let bannerUnitID = "([^"]+)"', config)
-    if not app_id or not unit_id:
-        errors.append("AdConfig.swift: applicationID / bannerUnitID not found")
+    test_unit = re.search(r'static let testBannerUnitID = "([^"]+)"', config)
+    real_unit = re.search(r'static let releaseBannerUnitID = "([^"]+)"', config)
+    branch = re.search(r"#if DEBUG\s*\n\s*static let bannerUnitID = (\w+)\s*\n\s*#else\s*\n\s*static let bannerUnitID = (\w+)\s*\n\s*#endif",
+                       config)
+    if not app_id or not test_unit or not real_unit:
+        errors.append("AdConfig.swift: applicationID / testBannerUnitID / releaseBannerUnitID not found")
     else:
         if info.get("GADApplicationIdentifier") != app_id.group(1):
             errors.append("Info.plist GADApplicationIdentifier != AdConfig.applicationID")
@@ -122,10 +131,24 @@ def run(repo: Path, release: bool) -> list[str]:
             errors.append("project.yml GADApplicationIdentifier != AdConfig.applicationID")
         if not re.fullmatch(r"ca-app-pub-\d{16}~\d{10}", app_id.group(1)):
             errors.append(f"AdConfig.applicationID looks malformed: {app_id.group(1)}")
-        if not re.fullmatch(r"ca-app-pub-\d{16}/\d{10}", unit_id.group(1)):
-            errors.append(f"AdConfig.bannerUnitID looks malformed: {unit_id.group(1)}")
-        if release and (app_id.group(1).startswith(GOOGLE_TEST_PUBLISHER) or unit_id.group(1).startswith(GOOGLE_TEST_PUBLISHER)):
-            errors.append("release: Google TEST ad IDs are still in AdConfig.swift / Info.plist / project.yml")
+        for unit in (test_unit.group(1), real_unit.group(1)):
+            if not re.fullmatch(r"ca-app-pub-\d{16}/\d{10}", unit):
+                errors.append(f"AdConfig banner unit looks malformed: {unit}")
+        if test_unit.group(1) != GOOGLE_TEST_BANNER:
+            errors.append(f"AdConfig.testBannerUnitID must be Google's test banner {GOOGLE_TEST_BANNER}")
+        if real_unit.group(1).startswith(GOOGLE_TEST_PUBLISHER):
+            errors.append("AdConfig.releaseBannerUnitID must not be a Google test ID")
+        if real_unit.group(1).split("/")[0] != app_id.group(1).split("~")[0]:
+            errors.append("AdConfig.releaseBannerUnitID and applicationID belong to different AdMob publishers")
+        if not branch or branch.groups() != ("testBannerUnitID", "releaseBannerUnitID"):
+            errors.append("AdConfig.swift: bannerUnitID must be testBannerUnitID under #if DEBUG and releaseBannerUnitID otherwise")
+        if release:
+            if app_id.group(1) != REAL_APP_ID or app_id.group(1).startswith(GOOGLE_TEST_PUBLISHER):
+                errors.append(f"release: AdMob app ID must be the real {REAL_APP_ID}")
+            if real_unit.group(1) != REAL_BANNER:
+                errors.append(f"release: the Release banner must be the real {REAL_BANNER}")
+            if "TODO(release)" in config + project_yml + plist_path.read_text(encoding="utf-8"):
+                errors.append("release: TODO(release) markers remain")
     plist_skan = [d.get("SKAdNetworkIdentifier") for d in info.get("SKAdNetworkItems", [])]
     yml_skan = re.findall(r"SKAdNetworkIdentifier:\s*(\S+)", project_yml)
     if GOOGLE_SKAN not in plist_skan:
@@ -179,7 +202,9 @@ def run(repo: Path, release: bool) -> list[str]:
         errors.append("RemoveAdsSection.swift: Restore Purchases row missing (App Review requires it)")
     policy = repo / "docs/privacy-policy.md"
     text = policy.read_text(encoding="utf-8") if policy.is_file() else ""
-    for needle in ["[CONTACT EMAIL]", "While", "non-personalized", "policies.google.com", "Apple", "account"]:
+    if "[CONTACT EMAIL]" in text or CONTACT_EMAIL not in text:
+        errors.append(f"docs/privacy-policy.md: contact must be {CONTACT_EMAIL}")
+    for needle in ["While", "non-personalized", "policies.google.com", "Apple", "account"]:
         if needle.lower() not in text.lower():
             errors.append(f"docs/privacy-policy.md: missing {needle!r}")
     return errors
@@ -197,7 +222,8 @@ def main() -> int:
           "banners only on History, Routes, Plan and the summary; npa=1, personalization off, TFUA false, "
           "SDK coarse location off; AdMob IDs and SKAdNetworkItems agree; Remove Ads $0.99 non-consumable in "
           "StoreKit/RemoveAds.storekit and the scheme; privacy manifest has no tracking or location"
-          + ("; release IDs set." if release else " (test IDs allowed; use --release before shipping)."))
+          + "; one AdMob app ID in AdConfig/Info.plist/project.yml; DEBUG test banner, Release real banner"
+          + ("; release IDs verified." if release else "."))
     return 0
 
 

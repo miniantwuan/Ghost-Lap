@@ -6,12 +6,25 @@ import XCTest
 /// the Remove Ads StoreKit product and scheme reference, and a privacy manifest with no tracking or location.
 final class AdsConfigTests: XCTestCase {
     func testAdsAndPrivacyGuardRails() throws {
-        let repo = try Self.repoRoot()
+        let (status, output) = try Self.runCheck([])
+        XCTAssertEqual(status, 0, "check-ads.py failed:\n\(output)")
+        XCTAssertTrue(output.contains("check-ads: OK"), output)
+    }
+
+    /// Release builds use Ghost Lap's real AdMob IDs; DEBUG keeps Google's test banner.
+    func testReleaseIDsAreRealAndDebugKeepsTheTestBanner() throws {
+        let (status, output) = try Self.runCheck(["--release"])
+        XCTAssertEqual(status, 0, "check-ads.py --release failed:\n\(output)")
+        XCTAssertTrue(output.contains("release IDs verified"), output)
+    }
+
+    private static func runCheck(_ args: [String]) throws -> (Int32, String) {
+        let repo = try repoRoot()
         let script = repo.appendingPathComponent("ci/check-ads.py")
         XCTAssertTrue(FileManager.default.isReadableFile(atPath: script.path), "missing \(script.path)")
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        proc.arguments = [script.path]
+        proc.arguments = [script.path] + args
         proc.currentDirectoryURL = repo
         let pipe = Pipe()
         proc.standardOutput = pipe
@@ -19,9 +32,7 @@ final class AdsConfigTests: XCTestCase {
         try proc.run()
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         proc.waitUntilExit()
-        let output = String(data: data, encoding: .utf8) ?? ""
-        XCTAssertEqual(proc.terminationStatus, 0, "check-ads.py failed:\n\(output)")
-        XCTAssertTrue(output.contains("check-ads: OK"), output)
+        return (proc.terminationStatus, String(data: data, encoding: .utf8) ?? "")
     }
 
     private static func repoRoot() throws -> URL {

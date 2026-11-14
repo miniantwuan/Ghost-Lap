@@ -77,4 +77,4 @@ If this policy changes, the new version will be posted at the address above with
 
 ## Contact
 
-Questions about this policy or Ghost Lap's privacy: [CONTACT EMAIL]
+Questions about this policy or Ghost Lap's privacy: ahoudeshell+ghostlap@mail.grokbot.com

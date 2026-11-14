@@ -10,7 +10,14 @@
   - `coarseLocationCollectionEnabled = false`, because from 13.12.0 the SDK collects coarse location by default when the app has location permission
   - no ATT, no IDFA, no `NSUserTrackingUsageDescription`
   - the SDK starts lazily the first time a banner may show, never for Remove Ads owners
-- **IDs** (`Config/AdConfig.swift`): Google's TEST app ID `ca-app-pub-3940256099942544~1458002511` and TEST banner unit `ca-app-pub-3940256099942544/2934735716`. To go live, swap `bannerUnitID` (one line) and set the real app ID in `AdConfig.applicationID`, `Info.plist` and `project.yml` (`GADApplicationIdentifier`). `python3 ci/check-ads.py --release` fails while test IDs remain.
+- **IDs** (`Config/AdConfig.swift`):
+  - AdMob app ID `ca-app-pub-7377182278016021~5835415952`, the same in `AdConfig.applicationID`, `Info.plist` and `project.yml` (`GADApplicationIdentifier`).
+  - Banner unit: `#if DEBUG` uses Google's test banner `ca-app-pub-3940256099942544/2934735716`, so Xcode and simulator runs only ever show "Test Ad". Otherwise (Release: TestFlight and the App Store) it uses the real unit `ca-app-pub-7377182278016021/2226188484`.
+  - `python3 ci/check-ads.py --release` checks all of this and passes.
+- **⚠️ TestFlight shows LIVE ads.** TestFlight builds are Release builds, so they request the real banner unit.
+  - Testers must **never tap** an ad in a TestFlight build. Clicks on your own ads count as invalid traffic, and AdMob can limit or suspend the account.
+  - Register every test iPhone as a **test device** in AdMob (AdMob > Settings > Test devices, using the device's advertising ID). Registered devices get test ads even with the real unit ID.
+  - Until a device is registered, just look at the banners and don't touch them.
 - **SKAdNetworkItems**: Google's list from https://developers.google.com/admob/ios/quick-start (50 IDs, including Google's `cstr6suwn9`), fetched Nov 14, 2026. The list is the same in Info.plist and project.yml. Refresh it when updating the SDK.
 
 ## Where banners go (`Logic/AdPlacementPolicy.swift`)
@@ -47,7 +54,7 @@
   - no location type is declared
   - required-reason API: UserDefaults CA92.1 only
   - the Google Mobile Ads SDK and UMP ship their own manifests inside the package
-- **Policy:** `docs/privacy-policy.md` is the text to host at `https://miniantwuan.github.io/ghostlap-privacy/` (`AdConfig.privacyPolicyURL`). Fill in `[CONTACT EMAIL]` first.
+- **Policy:** `docs/privacy-policy.md` is the text to host at `https://miniantwuan.github.io/ghostlap-privacy/` (`AdConfig.privacyPolicyURL`). The contact is ahoudeshell+ghostlap@mail.grokbot.com (same as the live page).
 
 ## Checks
 
@@ -69,5 +76,5 @@
    - Data not linked to you: Identifiers > Device ID; Usage Data > Product Interaction and Advertising Data; Diagnostics > Crash Data, Performance Data, Other Diagnostic Data. Purposes: Third-Party Advertising, Analytics.
    - Location: **not collected**, because it never leaves the device and the SDK's location collection is off.
 4. **Privacy Policy URL:** `https://miniantwuan.github.io/ghostlap-privacy/`
-5. **AdMob:** create the app and banner unit in AdMob, then swap the IDs (see above). Add `app-ads.txt` to the developer website listed in App Store Connect.
-6. **EEA/UK:** AdMob requires a Google-certified consent message (UMP) for users there, even for non-personalized ads. That isn't in this build. Either restrict serving to those regions in AdMob, or add the UMP consent flow before release there.
+5. **AdMob:** the app and banner unit exist, and their IDs are in the build (see above). Add `app-ads.txt` to the developer website listed in App Store Connect, and register test devices.
+6. **US-only launch, so no UMP for now.** Ghost Lap launches in the United States only, so this build has no consent flow (Google's User Messaging Platform). AdMob requires a Google-certified consent message for users in the EEA, the UK and Switzerland, even for non-personalized ads. **Add the UMP consent flow before any EEA, UK or Swiss release.** Until then, keep the App Store availability to the US (and/or block those regions in AdMob).

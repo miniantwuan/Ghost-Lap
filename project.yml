@@ -42,8 +42,8 @@ targets:
       path: GhostLane/Info.plist
       properties:
         CFBundleDisplayName: Ghost Lap
-        # TODO(release): Google TEST app ID. Swap for the real AdMob app ID (must equal AdConfig.applicationID).
-        GADApplicationIdentifier: ca-app-pub-3940256099942544~1458002511
+        # Ghost Lap's AdMob app ID; must equal AdConfig.applicationID and Info.plist (ci/check-ads.py).
+        GADApplicationIdentifier: ca-app-pub-7377182278016021~5835415952
         ITSAppUsesNonExemptEncryption: false
         LSRequiresIPhoneOS: true
         NSLocationWhenInUseUsageDescription: Ghost Lap uses your location only while the app is open, to time your drives, draw them on the map, and place the police reports you log.
