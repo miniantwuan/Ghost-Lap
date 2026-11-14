@@ -6,25 +6,38 @@ import XCTest
 /// the Remove Ads StoreKit product and scheme reference, and a privacy manifest with no tracking or location.
 final class AdsConfigTests: XCTestCase {
     func testAdsAndPrivacyGuardRails() throws {
+#if os(macOS) || os(Linux)
         let (status, output) = try Self.runCheck([])
         XCTAssertEqual(status, 0, "check-ads.py failed:\n\(output)")
         XCTAssertTrue(output.contains("check-ads: OK"), output)
+#else
+        throw XCTSkip("Foundation.Process is not in the iOS SDK; runs as a Codemagic step: python3 ci/check-ads.py (plain, --release and --self-test)")
+#endif
     }
 
     /// Release builds use Ghost Lap's real AdMob IDs; DEBUG keeps Google's test banner.
     func testReleaseIDsAreRealAndDebugKeepsTheTestBanner() throws {
+#if os(macOS) || os(Linux)
         let (status, output) = try Self.runCheck(["--release"])
         XCTAssertEqual(status, 0, "check-ads.py --release failed:\n\(output)")
         XCTAssertTrue(output.contains("release IDs verified"), output)
+#else
+        throw XCTSkip("Foundation.Process is not in the iOS SDK; runs as a Codemagic step: python3 ci/check-ads.py (plain, --release and --self-test)")
+#endif
     }
 
     /// Our SwiftData `AppStore` shadows StoreKit's (503be8e failed on `AppStore.sync()`): the scanner must catch it.
     func testStoreKitNameCollisionScannerSelfTest() throws {
+#if os(macOS) || os(Linux)
         let (status, output) = try Self.runCheck(["--self-test"])
         XCTAssertEqual(status, 0, "check-ads.py --self-test failed:\n\(output)")
         XCTAssertTrue(output.contains("--self-test: OK"), output)
+#else
+        throw XCTSkip("Foundation.Process is not in the iOS SDK; runs as a Codemagic step: python3 ci/check-ads.py (plain, --release and --self-test)")
+#endif
     }
 
+#if os(macOS) || os(Linux)
     private static func runCheck(_ args: [String]) throws -> (Int32, String) {
         let repo = try repoRoot()
         let script = repo.appendingPathComponent("ci/check-ads.py")
@@ -41,7 +54,9 @@ final class AdsConfigTests: XCTestCase {
         proc.waitUntilExit()
         return (proc.terminationStatus, String(data: data, encoding: .utf8) ?? "")
     }
+#endif
 
+#if os(macOS) || os(Linux)
     private static func repoRoot() throws -> URL {
         var url = URL(fileURLWithPath: #filePath)
         for _ in 0..<8 {
@@ -60,4 +75,5 @@ final class AdsConfigTests: XCTestCase {
         struct MissingRepo: Error {}
         throw MissingRepo()
     }
+#endif
 }

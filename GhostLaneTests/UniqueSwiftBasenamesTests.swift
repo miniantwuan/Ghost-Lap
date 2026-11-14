@@ -7,6 +7,7 @@ import XCTest
 /// `ci/check-unique-swift-basenames.py`.
 final class UniqueSwiftBasenamesTests: XCTestCase {
     func testNoDuplicateSwiftBasenamesPerTarget() throws {
+#if os(macOS) || os(Linux)
         let repo = try Self.repoRoot()
         let script = repo.appendingPathComponent("ci/check-unique-swift-basenames.py")
         XCTAssertTrue(FileManager.default.isReadableFile(atPath: script.path),
@@ -27,12 +28,18 @@ final class UniqueSwiftBasenamesTests: XCTestCase {
         XCTAssertEqual(proc.terminationStatus, 0,
                        "check-unique-swift-basenames.py failed (exit \(proc.terminationStatus)):\n\(stdout)\n\(stderr)")
         XCTAssertTrue(stdout.contains("no duplicate Swift basenames"), stdout)
+#else
+        throw XCTSkip("Foundation.Process is not in the iOS SDK; runs as a Codemagic step: python3 ci/check-unique-swift-basenames.py")
+#endif
     }
 
+#if os(macOS) || os(Linux)
     private static func read(_ pipe: Pipe) -> String {
         String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
     }
+#endif
 
+#if os(macOS) || os(Linux)
     private static func repoRoot() throws -> URL {
         var url = URL(fileURLWithPath: #filePath)
         for _ in 0..<8 {
@@ -51,4 +58,5 @@ final class UniqueSwiftBasenamesTests: XCTestCase {
         struct MissingRepo: Error {}
         throw MissingRepo()
     }
+#endif
 }

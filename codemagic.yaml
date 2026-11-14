@@ -41,10 +41,15 @@ workflows:
         script: python3 ci/check-schema-v5.py
       - name: Check SwiftUI result-builder attributes
         script: python3 ci/check-swiftui-attributes.py
+      # These Python checks are the coverage for the Process-based XCTests (AdsConfigTests, BrandingTests,
+      # SchemaFreezeTests, SwiftUIAttributesTests, UniqueSwiftBasenamesTests), which XCTSkip on the iOS
+      # Simulator because Foundation.Process is not in the iOS SDK.
       - name: Check user-facing branding (Ghost Lap)
-        script: python3 ci/check-branding.py
+        script: python3 ci/check-branding.py && python3 ci/check-branding.py --self-test
       - name: Check ads, Remove Ads and privacy guard rails
-        script: python3 ci/check-ads.py && python3 ci/check-ads.py --self-test
+        script: python3 ci/check-ads.py && python3 ci/check-ads.py --release && python3 ci/check-ads.py --self-test
+      - name: Check no macOS-only APIs (Process, NSTask, AppKit) outside #if os(macOS)
+        script: python3 ci/check-ios-apis.py && python3 ci/check-ios-apis.py --self-test
       - name: Build and test on iOS Simulator
         script: ./ci/simulator_build_and_test.sh
     artifacts:

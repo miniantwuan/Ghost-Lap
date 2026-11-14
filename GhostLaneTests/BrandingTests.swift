@@ -8,15 +8,23 @@ import XCTest
 /// spot-checks spoken and on-screen copy that lives in pure logic.
 final class BrandingTests: XCTestCase {
     func testNoOldNameInUserFacingStrings() throws {
+#if os(macOS) || os(Linux)
         let (status, output) = try Self.runCheck([])
         XCTAssertEqual(status, 0, "check-branding.py failed:\n\(output)")
         XCTAssertTrue(output.contains("check-branding: OK"), output)
+#else
+        throw XCTSkip("Foundation.Process is not in the iOS SDK; runs as a Codemagic step: python3 ci/check-branding.py and --self-test")
+#endif
     }
 
     func testBrandingCheckerCatchesTheOldName() throws {
+#if os(macOS) || os(Linux)
         let (status, output) = try Self.runCheck(["--self-test"])
         XCTAssertEqual(status, 0, "check-branding.py --self-test failed:\n\(output)")
         XCTAssertTrue(output.contains("--self-test: OK"), output)
+#else
+        throw XCTSkip("Foundation.Process is not in the iOS SDK; runs as a Codemagic step: python3 ci/check-branding.py and --self-test")
+#endif
     }
 
     func testSpokenAndOnScreenCopyUsesGhostLap() {
@@ -33,6 +41,7 @@ final class BrandingTests: XCTestCase {
         }
     }
 
+#if os(macOS) || os(Linux)
     private static func runCheck(_ args: [String]) throws -> (Int32, String) {
         let repo = try repoRoot()
         let script = repo.appendingPathComponent("ci/check-branding.py")
@@ -50,7 +59,9 @@ final class BrandingTests: XCTestCase {
         proc.waitUntilExit()
         return (proc.terminationStatus, String(data: data, encoding: .utf8) ?? "")
     }
+#endif
 
+#if os(macOS) || os(Linux)
     private static func repoRoot() throws -> URL {
         var url = URL(fileURLWithPath: #filePath)
         for _ in 0..<8 {
@@ -69,4 +80,5 @@ final class BrandingTests: XCTestCase {
         struct MissingRepo: Error {}
         throw MissingRepo()
     }
+#endif
 }

@@ -49,6 +49,11 @@ final class GroupDCopyTests: XCTestCase {
             dir = dir.deletingLastPathComponent()
             url = dir.appendingPathComponent("GhostLane/PrivacyInfo.xcprivacy")
         }
+        // On the iOS Simulator the test process can read the host checkout through #filePath; on a physical
+        // device it can't, so skip there (ci/check-ads.py checks the same manifest as a Codemagic step).
+        guard FileManager.default.isReadableFile(atPath: url.path) else {
+            throw XCTSkip("repo checkout not readable from this device; ci/check-ads.py covers PrivacyInfo.xcprivacy")
+        }
         let data = try Data(contentsOf: url)
         let plist = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
         XCTAssertEqual(plist["NSPrivacyTracking"] as? Bool, false)

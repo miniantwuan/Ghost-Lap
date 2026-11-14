@@ -7,6 +7,7 @@ import XCTest
 /// store-open tests — they run the `ci/check-schema-v*.py` scripts against `git show`.
 final class SchemaFreezeTests: XCTestCase {
     func testV1ModelsMatchShippedFbd2c82() throws {
+#if os(macOS) || os(Linux)
         let repo = try Self.repoRoot()
         let script = repo.appendingPathComponent("ci/check-schema-v1.py")
         XCTAssertTrue(FileManager.default.isReadableFile(atPath: script.path),
@@ -28,9 +29,13 @@ final class SchemaFreezeTests: XCTestCase {
                        "check-schema-v1.py failed (exit \(proc.terminationStatus)):\n\(stdout)\n\(stderr)")
         XCTAssertTrue(stdout.contains("V1 matches fbd2c82"), stdout)
         XCTAssertTrue(stdout.contains("store-open was not exercised"), stdout)
+#else
+        throw XCTSkip("Foundation.Process is not in the iOS SDK; runs as a Codemagic step: python3 ci/check-schema-v1…v5.py")
+#endif
     }
 
     func testV2ModelsMatchShipped63241c6() throws {
+#if os(macOS) || os(Linux)
         let repo = try Self.repoRoot()
         let script = repo.appendingPathComponent("ci/check-schema-v2.py")
         XCTAssertTrue(FileManager.default.isReadableFile(atPath: script.path),
@@ -52,9 +57,13 @@ final class SchemaFreezeTests: XCTestCase {
                        "check-schema-v2.py failed (exit \(proc.terminationStatus)):\n\(stdout)\n\(stderr)")
         XCTAssertTrue(stdout.contains("V2 matches 63241c6"), stdout)
         XCTAssertTrue(stdout.contains("store-open was not exercised"), stdout)
+#else
+        throw XCTSkip("Foundation.Process is not in the iOS SDK; runs as a Codemagic step: python3 ci/check-schema-v1…v5.py")
+#endif
     }
 
     func testV3ModelsMatchShipped88d0ef6() throws {
+#if os(macOS) || os(Linux)
         let repo = try Self.repoRoot()
         let script = repo.appendingPathComponent("ci/check-schema-v3.py")
         XCTAssertTrue(FileManager.default.isReadableFile(atPath: script.path),
@@ -76,9 +85,13 @@ final class SchemaFreezeTests: XCTestCase {
                        "check-schema-v3.py failed (exit \(proc.terminationStatus)):\n\(stdout)\n\(stderr)")
         XCTAssertTrue(stdout.contains("V3 matches 88d0ef6"), stdout)
         XCTAssertTrue(stdout.contains("store-open was not exercised"), stdout)
+#else
+        throw XCTSkip("Foundation.Process is not in the iOS SDK; runs as a Codemagic step: python3 ci/check-schema-v1…v5.py")
+#endif
     }
 
     func testV4ModelsMatchShipped870043b() throws {
+#if os(macOS) || os(Linux)
         let repo = try Self.repoRoot()
         let script = repo.appendingPathComponent("ci/check-schema-v4.py")
         XCTAssertTrue(FileManager.default.isReadableFile(atPath: script.path),
@@ -100,9 +113,13 @@ final class SchemaFreezeTests: XCTestCase {
                        "check-schema-v4.py failed (exit \(proc.terminationStatus)):\n\(stdout)\n\(stderr)")
         XCTAssertTrue(stdout.contains("V4 matches 870043b"), stdout)
         XCTAssertTrue(stdout.contains("store-open was not exercised"), stdout)
+#else
+        throw XCTSkip("Foundation.Process is not in the iOS SDK; runs as a Codemagic step: python3 ci/check-schema-v1…v5.py")
+#endif
     }
 
     func testV5ModelsMatchShippedDc3d407() throws {
+#if os(macOS) || os(Linux)
         let repo = try Self.repoRoot()
         let script = repo.appendingPathComponent("ci/check-schema-v5.py")
         XCTAssertTrue(FileManager.default.isReadableFile(atPath: script.path),
@@ -124,12 +141,18 @@ final class SchemaFreezeTests: XCTestCase {
                        "check-schema-v5.py failed (exit \(proc.terminationStatus)):\n\(stdout)\n\(stderr)")
         XCTAssertTrue(stdout.contains("V5 matches dc3d407"), stdout)
         XCTAssertTrue(stdout.contains("store-open was not exercised"), stdout)
+#else
+        throw XCTSkip("Foundation.Process is not in the iOS SDK; runs as a Codemagic step: python3 ci/check-schema-v1…v5.py")
+#endif
     }
 
+#if os(macOS) || os(Linux)
     private static func read(_ pipe: Pipe) -> String {
         String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
     }
+#endif
 
+#if os(macOS) || os(Linux)
     private static func repoRoot() throws -> URL {
         var url = URL(fileURLWithPath: #filePath)
         for _ in 0..<8 {
@@ -150,4 +173,5 @@ final class SchemaFreezeTests: XCTestCase {
         struct MissingRepo: Error {}
         throw MissingRepo()
     }
+#endif
 }
