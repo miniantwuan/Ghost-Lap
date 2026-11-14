@@ -43,13 +43,14 @@ final class ActivityModeTests: XCTestCase {
         XCTAssertFalse(ActivityMode.matches(nil, .walk))
     }
 
-    func testSelectedModeIsNeverTrackOrUnknown() {
+    func testSelectedModeAcceptsTrackButNotUnknown() {
         XCTAssertEqual(ActivityMode.selected(raw: nil), .drive)
-        XCTAssertEqual(ActivityMode.selected(raw: "track"), .drive)
+        XCTAssertEqual(ActivityMode.selected(raw: "track"), .track, "Track is a valid stored value since 6.0")
         XCTAssertEqual(ActivityMode.selected(raw: "bogus"), .drive)
         XCTAssertEqual(ActivityMode.selected(raw: "run"), .run)
-        XCTAssertFalse(ActivityMode.track.isSelectable)
-        XCTAssertEqual(ActivityMode.allCases.filter(\.isSelectable), [.drive, .walk, .run])
+        XCTAssertTrue(ActivityMode.track.isSelectable)
+        XCTAssertEqual(ActivityMode.allCases.filter(\.isSelectable), [.drive, .walk, .run, .track])
+        XCTAssertEqual(ActivityMode.track.storedRaw, "track")
     }
 
     func testIconsAndOnFoot() {
@@ -177,7 +178,7 @@ final class ActivityModeTests: XCTestCase {
         XCTAssertFalse(HistoryModeFilter.run.includes(nil))
         XCTAssertEqual(HistoryModeFilter.all.statsMode(selected: .run), .run)
         XCTAssertEqual(HistoryModeFilter.walk.statsMode(selected: .run), .walk)
-        XCTAssertEqual(HistoryModeFilter.allCases.map(\.title), ["All", "Drive", "Walk", "Run"])
+        XCTAssertEqual(HistoryModeFilter.allCases.map(\.title), ["All", "Drive", "Walk", "Run", "Track"])
     }
 
     func testPickerHitTest() {
@@ -190,7 +191,7 @@ final class ActivityModeTests: XCTestCase {
         XCTAssertEqual(ModePickerHitTest.mode(at: CGPoint(x: 30, y: -40), frames: frames), .drive)
         XCTAssertEqual(ModePickerHitTest.mode(at: CGPoint(x: 100, y: -40), frames: frames), .walk)
         XCTAssertEqual(ModePickerHitTest.mode(at: CGPoint(x: 190, y: -15), frames: frames), .run, "within the slop")
-        XCTAssertNil(ModePickerHitTest.mode(at: CGPoint(x: 250, y: -40), frames: frames), "Track is not selectable")
+        XCTAssertEqual(ModePickerHitTest.mode(at: CGPoint(x: 250, y: -40), frames: frames), .track)
         XCTAssertNil(ModePickerHitTest.mode(at: CGPoint(x: 100, y: 30), frames: frames), "on the button: cancel")
         XCTAssertNil(ModePickerHitTest.mode(at: CGPoint(x: 100, y: -40), frames: [:]), "no frames yet: cancel")
     }

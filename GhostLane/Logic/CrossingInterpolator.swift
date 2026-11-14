@@ -104,3 +104,46 @@ enum CrossingInterpolator {
         return nil
     }
 }
+
+// MARK: - Line crossings (track mode)
+
+extension CrossingInterpolator {
+    /// Where the segment a→b crosses the finite line `line` in its FORWARD direction, with a time linear
+    /// along a→b. Segment–segment intersection in a local metric plane around `line.a`; the direction is the
+    /// sign of the cross product of the line vector with the movement, compared with the line's stored forward
+    /// direction. A reverse crossing, a miss past either end of the line, or a segment that only touches the line
+    /// from the forward side returns nil. A fix exactly on the line counts once: for the segment arriving on it.
+    static func lineCrossing(from a: GeoPoint, at t0: Double,
+                             to b: GeoPoint, at t1: Double,
+                             line: TrackLine) -> Crossing? {
+        let origin = line.a
+        let l = TrackLine.project(line.b, origin: origin)
+        let p = TrackLine.project(a, origin: origin)
+        let q = TrackLine.project(b, origin: origin)
+        let f = line.forwardVector
+        func cross(_ u: (east: Double, north: Double), _ v: (east: Double, north: Double)) -> Double {
+            u.east * v.north - u.north * v.east
+        }
+        let forwardSide = cross(l, f)
+        let lengthSquared = l.east * l.east + l.north * l.north
+        guard abs(forwardSide) > 1e-9, lengthSquared > 1e-6 else { return nil }
+        let sign: Double = forwardSide > 0 ? 1 : -1
+        // Signed side, positive on the forward side.
+        let sp = cross(l, p) * sign
+        let sq = cross(l, q) * sign
+        guard sp < 0, sq >= 0 else { return nil }
+        let fraction = sp / (sp - sq)
+        let x = (east: p.east + fraction * (q.east - p.east), north: p.north + fraction * (q.north - p.north))
+        let along = (x.east * l.east + x.north * l.north) / lengthSquared
+        guard along >= 0, along <= 1 else { return nil }
+        let point = TrackLine.unproject(x, origin: origin)
+        return Crossing(point: point, fraction: fraction, time: time(at: fraction, from: t0, to: t1), distance: 0)
+    }
+
+    static func lineCrossing(from a: (point: GeoPoint, time: Date), to b: (point: GeoPoint, time: Date),
+                             line: TrackLine) -> TimedCrossing? {
+        lineCrossing(from: a.point, at: 0, to: b.point, at: b.time.timeIntervalSince(a.time), line: line).map {
+            TimedCrossing(point: $0.point, fraction: $0.fraction, time: a.time.addingTimeInterval($0.time))
+        }
+    }
+}

@@ -34,8 +34,10 @@ enum ActivityMode: String, CaseIterable, Identifiable, Codable {
 
     var isOnFoot: Bool { self == .walk || self == .run }
 
-    /// Track is listed but not selectable yet.
-    var isSelectable: Bool { self != .track }
+    /// Every mode is selectable (Track since 6.0: phone-only track mode).
+    var isSelectable: Bool { true }
+
+    var isTrack: Bool { self == .track }
 
     var title: String {
         switch self {
@@ -86,17 +88,36 @@ enum ActivityMode: String, CaseIterable, Identifiable, Codable {
     // MARK: Tuning (docs/modes.md)
 
     /// Fix-filter motion limits: on foot 12 m/s teleport and 2 m/s² acceleration.
-    var fixProfile: FixFilter.MotionProfile { isOnFoot ? .onFoot : .drive }
+    var fixProfile: FixFilter.MotionProfile {
+        switch self {
+        case .walk, .run: return .onFoot
+        case .track: return .track
+        case .drive: return .drive
+        }
+    }
 
     /// Kalman process noise: on foot 0.5 m/s² instead of 2.
-    var kalmanProfile: KalmanTrack.Profile { isOnFoot ? .onFoot : .drive }
+    var kalmanProfile: KalmanTrack.Profile {
+        switch self {
+        case .walk, .run: return .onFoot
+        case .track: return .track
+        case .drive: return .drive
+        }
+    }
 
     /// Minimum movement (m) between stored breadcrumbs. 20 m for a car (unchanged); 5 m on foot, where 20 m is
     /// 15 s of walking and would starve crossings, splits and auto-pause of points.
-    var breadcrumbSpacing: Double { isOnFoot ? 5 : 20 }
+    /// Track: 2 m, so every 1 Hz fix at speed is kept for line crossings (only standing still in the pits is thinned).
+    var breadcrumbSpacing: Double {
+        switch self {
+        case .walk, .run: return 5
+        case .track: return 2
+        case .drive: return 20
+        }
+    }
 
-    /// Drop-a-marker button and spoken police/marker warnings: drive only.
-    var allowsMarkers: Bool { !isOnFoot }
+    /// Drop-a-marker button and spoken police/marker warnings: drive only (off on foot and on a track).
+    var allowsMarkers: Bool { self == .drive }
 
     /// Speeds shown as pace (min/mi) instead of mph.
     var showsPace: Bool { isOnFoot }
@@ -326,7 +347,7 @@ struct OnFootLive: Equatable {
 /// History's mode filter. "All" lists every run; its stats, chart and paths use the selected mode, because stats
 /// never mix modes. Pure, unit tested.
 enum HistoryModeFilter: String, CaseIterable, Identifiable {
-    case all, drive, walk, run
+    case all, drive, walk, run, track
 
     var id: String { rawValue }
 
@@ -336,6 +357,7 @@ enum HistoryModeFilter: String, CaseIterable, Identifiable {
         case .drive: return "Drive"
         case .walk: return "Walk"
         case .run: return "Run"
+        case .track: return "Track"
         }
     }
 
@@ -346,6 +368,7 @@ enum HistoryModeFilter: String, CaseIterable, Identifiable {
         case .drive: return .drive
         case .walk: return .walk
         case .run: return .run
+        case .track: return .track
         }
     }
 
@@ -370,6 +393,12 @@ protocol ModeRun {
     var alternateGroupId: UUID? { get }
     var activityRaw: String? { get }
     var record: DriveRecord { get }
+    /// Track mode: the session's laps (JSON `[Lap]`), nil for every other run.
+    var lapData: Data? { get }
+}
+
+extension ModeRun {
+    var lapData: Data? { nil }
 }
 
 /// The ghost / best / stats / prediction inputs of a route for ONE mode. `SavedRoute` delegates here.
@@ -385,20 +414,26 @@ enum ModeFiltering {
     }
 
     /// The quickest run that counts toward `mode`'s ghost (`ActivityMode.countsTowardGhost`).
+    /// Track: the session holding the best lap on this track (laps compare only within track mode).
     static func ghost<T: ModeRun>(_ runs: [T], mode: ActivityMode) -> T? {
-        runs.filter {
+        if mode == .track { return bestTrackLap(runs)?.run }
+        return runs.filter {
             ActivityMode.countsTowardGhost(eligible: $0.ghostEligible, groupId: $0.alternateGroupId,
                                            activityRaw: $0.activityRaw, mode: mode)
         }.min(by: { $0.duration < $1.duration })
     }
 
     /// Clean usual-path runs of `mode`: predictions, typical time.
+    /// Track: one record per counted lap (id = its session).
     static func records<T: ModeRun>(_ runs: [T], mode: ActivityMode) -> [DriveRecord] {
-        DriveRecord.countable(usualPath(runs, mode: mode).map(\.record))
+        if mode == .track { return lapRecords(runs) }
+        return DriveRecord.countable(usualPath(runs, mode: mode).map(\.record))
     }
 
     /// Best / average / worst of `mode`'s usual-path runs.
+    /// Track: best / average / worst LAP, `bestID` = the session with the best lap.
     static func stats<T: ModeRun>(_ runs: [T], mode: ActivityMode) -> RouteStats? {
-        RouteStats(drives: usualPath(runs, mode: mode).map(\.record))
+        if mode == .track { return RouteStats(drives: lapRecords(runs)) }
+        return RouteStats(drives: usualPath(runs, mode: mode).map(\.record))
     }
 }

@@ -10,6 +10,7 @@ struct RoutesView: View {
     @Query(sort: \Drive.departure, order: .reverse) private var drives: [Drive]
     @State private var editing: SavedRoute?
     @State private var showingNew = false
+    @State private var showingNewTrack = false
     /// A drive started while an editor was open: the editor was closed and its unsaved edits were not kept.
     @State private var editorClosedByDrive = false
     @State private var pendingDelete: SavedRoute?
@@ -56,10 +57,12 @@ struct RoutesView: View {
                     .contextMenu {
                         Button { editing = route } label: { Label("Edit", systemImage: "pencil") }
                             .disabled(locked)
-                        Button { createReturn(of: route) } label: {
-                            Label("Add return trip", systemImage: "arrow.uturn.backward")
+                        if !route.isTrack {
+                            Button { createReturn(of: route) } label: {
+                                Label("Add return trip", systemImage: "arrow.uturn.backward")
+                            }
+                            .disabled(locked)
                         }
-                        .disabled(locked)
                         Button(role: .destructive) { pendingDelete = route } label: {
                             Label("Delete", systemImage: "trash")
                         }
@@ -86,8 +89,9 @@ struct RoutesView: View {
             }
             .onChange(of: locked) { _, nowLocked in
                 if nowLocked {
-                    if showingNew || editing != nil { editorClosedByDrive = true }
+                    if showingNew || showingNewTrack || editing != nil { editorClosedByDrive = true }
                     showingNew = false
+                    showingNewTrack = false
                     editing = nil
                     pendingDelete = nil
                 } else {
@@ -109,23 +113,39 @@ struct RoutesView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showingNew = true
+                    Menu {
+                        Button {
+                            showingNew = true
+                        } label: {
+                            Label("New route", systemImage: "point.3.connected.trianglepath.dotted")
+                        }
+                        Button {
+                            showingNewTrack = true
+                        } label: {
+                            Label("New track", systemImage: ActivityMode.track.systemImage)
+                        }
                     } label: {
                         Image(systemName: "plus")
                     }
                     .disabled(locked)
-                    .accessibilityLabel("Add route")
+                    .accessibilityLabel("Add route or track")
                 }
             }
             .sheet(isPresented: $showingNew) {
                 RouteEditorView(route: nil)
             }
+            .sheet(isPresented: $showingNewTrack) {
+                TrackEditorView(route: nil)
+            }
             .sheet(isPresented: Binding(
                 get: { editing != nil },
                 set: { if !$0 { editing = nil } }
             )) {
-                RouteEditorView(route: editing)
+                if let editing, editing.isTrack {
+                    TrackEditorView(route: editing)
+                } else {
+                    RouteEditorView(route: editing)
+                }
             }
             .optionalTopInset(enabled: locked) {
                 Text(editorClosedByDrive
@@ -146,7 +166,7 @@ struct RoutesView: View {
                 Text(route.name)
                     .font(.headline)
                     .foregroundStyle(Theme.textPrimary)
-                Text("\(route.startLabel.isEmpty ? "Start" : route.startLabel) → \(route.endLabel.isEmpty ? "Destination" : route.endLabel)")
+                Text(routeSubtitle(route))
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
                 ViewThatFits(in: .horizontal) {
@@ -180,6 +200,33 @@ struct RoutesView: View {
 
     @ViewBuilder
     private func routeMeta(_ route: SavedRoute) -> some View {
+        if route.isTrack {
+            trackMeta(route)
+        } else {
+            commuteMeta(route)
+        }
+    }
+
+    private func routeSubtitle(_ route: SavedRoute) -> String {
+        if let layout = route.trackLayout {
+            let sectors = layout.sectors.count
+            return "Track · start/finish line" + (sectors == 0 ? "" : " + \(sectors) sector line\(sectors == 1 ? "" : "s")")
+        }
+        return "\(route.startLabel.isEmpty ? "Start" : route.startLabel) → \(route.endLabel.isEmpty ? "Destination" : route.endLabel)"
+    }
+
+    /// Track rows always show track sessions and laps, whatever mode is selected (laps compare only within track mode).
+    @ViewBuilder
+    private func trackMeta(_ route: SavedRoute) -> some View {
+        let sessions = route.drives(for: .track).count
+        Text("\(sessions) \(ActivityMode.track.noun(count: sessions))")
+        if let best = ModeFiltering.bestTrackLap(route.drives(for: .track))?.lap.duration {
+            Text("Best lap \(LapFormat.time(best))")
+        }
+    }
+
+    @ViewBuilder
+    private func commuteMeta(_ route: SavedRoute) -> some View {
         let count = route.drives(for: mode).count
         Text("\(count) \(mode.noun(count: count))")
         if let best = route.stats(for: mode)?.best {

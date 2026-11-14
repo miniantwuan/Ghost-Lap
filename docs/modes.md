@@ -1,32 +1,34 @@
-# Walk and run modes
+# Walk, run and track modes
 
 Ghost Lap times drives, walks and runs on the same saved routes. The route (start, destination, radius, checkpoints)
-is shared. Everything that compares runs only compares runs of the **same mode**. Track mode is listed but not
-available yet.
+is shared. Everything that compares runs only compares runs of the **same mode**. **Track** mode (6.0) times laps of a
+closed loop on its own kind of route, a *track*; see `docs/track-mode.md`.
 
 ## Choosing a mode
 
 - **Tap** the start button on the Drive tab to start the selected mode, exactly like the old **Start drive** button.
   The label and icon show the mode: **Start drive** (`car.fill`), **Start walk** (`figure.walk`), **Start run**
-  (`figure.run`).
+  (`figure.run`), **Start track** (`flag.checkered`).
 - **Long-press** the start button (0.35 s). Chips fan out in a row just above it, inside the Ready card (never under
-  the tab bar, never clipped): Drive, Walk, Run, and a greyed-out Track chip that reads **Soon**. Without lifting,
-  slide onto a chip. Each newly highlighted chip plays a light selection haptic. Lift on a chip to pick it. Lifting
-  anywhere else (on the button, between chips, on Track) cancels and keeps the current mode. A long press never starts
-  a run.
+  the tab bar, never clipped): Drive, Walk, Run and Track. Without lifting, slide onto a chip. Each newly highlighted
+  chip plays a light selection haptic. Lift on a chip to pick it. Lifting anywhere else (on the button, between chips)
+  cancels and keeps the current mode. A long press never starts a run.
 - Implementation: `LongPressGesture(minimumDuration: 0.35).sequenced(before: DragGesture(minimumDistance: 0,
   coordinateSpace: .named(...)))`, combined with a `TapGesture` through `exclusively(before:)`, so a quick tap still
   starts and a long press only picks. Chip frames come from a `GeometryReader` in each chip's background, reported
   with a `PreferenceKey` in the same named coordinate space (`onGeometryChange` is iOS 18). The chips are always laid
   out (invisible and not hit-testable until the long press fires), so their frames are known before the finger moves.
-  The frame hit test is `ModePickerHitTest` (6 pt slop; Track and empty frames never match), unit tested. The haptic is
+  The frame hit test is `ModePickerHitTest` (6 pt slop; empty frames never match), unit tested. The haptic is
   `.sensoryFeedback(.selection, trigger:condition:)`, firing only when a chip becomes highlighted.
-- **Accessible alternative:** the small mode chip to the right of the start button opens a Menu (Drive, Walk, Run, and
-  a disabled "Track (Soon)"). VoiceOver users also get named actions on the start button: "Drive mode", "Walk mode",
-  "Run mode". The button's default action starts the selected mode.
-- The mode is stored in `@AppStorage("activityMode")` (`ActivityMode.storageKey`). Unknown or non-selectable values
-  read as Drive. Plan, History, Routes and Segments use the same stored mode.
-- Auto-start (leaving the start circle with auto-detect on) starts the selected mode.
+- **Accessible alternative:** the small mode chip to the right of the start button opens a Menu (Drive, Walk, Run,
+  Track). VoiceOver users also get named actions on the start button: "Drive mode", "Walk mode", "Run mode",
+  "Track mode". The button's default action starts the selected mode.
+- The mode is stored in `@AppStorage("activityMode")` (`ActivityMode.storageKey`). `"track"` is a valid stored value
+  since 6.0; unknown values read as Drive. Plan, History, Routes and Segments use the same stored mode.
+- In Track mode the Drive tab offers only tracks (and a **Set up a track** card when there are none); the other modes
+  offer only commute routes. Starting Track mode always needs a track; a track route is always timed as a track session.
+- Auto-start (leaving the start circle with auto-detect on) starts the selected mode. Tracks never auto-start, and an
+  auto-start on a commute while Track is selected is timed as a drive.
 - Siri intents are unchanged (none start a run).
 
 ## Stored data: schema V5
@@ -38,6 +40,8 @@ available yet.
   `SchemaFreezeTests.testV4ModelsMatchShipped870043b` and the Codemagic step "Check frozen schema V4").
   `ci/check-schema-v3.py` now compares V3 against the V4 snapshot instead of the live files.
 - The drive in progress (`ActiveDriveState`) stores `activityRaw` too; older snapshots without it decode as drives.
+- Schema V6 (track mode) adds `SavedRoute.trackData` and `Drive.lapData`, both optional; V5 is frozen at `dc3d407`
+  (`ci/check-schema-v5.py`). See `docs/track-mode.md`.
 
 ## Same-mode comparisons
 
@@ -64,7 +68,12 @@ Applied in:
 | `DriveSegmentsSheet` | checkpoint splits vs ghost, segment rankings | the run's mode |
 | `SegmentDetailView` | rankings, best | selected mode |
 
-History has a segmented **All / Drive / Walk / Run** filter, and every row shows the mode icon.
+History has a segmented **All / Drive / Walk / Run / Track** filter, and every row shows the mode icon.
+
+**Track** compares laps, not whole sessions: `ModeFiltering` returns, for `.track`, one record per counted lap
+(`lapRecords`), lap-based best / average / worst (`stats`), and as the "ghost" the session holding the best lap
+(`bestTrackLap`). Runs of other modes never contribute laps, and a route's drives are its own, so laps are only ever
+compared within track mode on the same track.
 
 ## Walk and run tuning
 
@@ -108,7 +117,13 @@ so there is no division by zero and no 4-hour mile.
   change: the left (slow) end shows the slowest pace, the right (fast) end the quickest. A slow end at a standstill
   reads **Stopped**.
 
-## Off on foot
+## Track tuning
+
+See `docs/track-mode.md`: `.automotiveNavigation`, best-for-navigation accuracy with no distance filter, the
+`FixFilter.MotionProfile.track` (100 m/s, 20 m/s²) and `KalmanTrack.Profile.track` (5 m/s²) profiles, and 2 m
+breadcrumb spacing.
+
+## Off on foot and on a track
 
 - **Drop a marker** is hidden during a walk or run, and when Walk or Run is selected on the Drive tab. The bottom inset
   then only appears while a notice is showing (no blank band).
@@ -117,3 +132,5 @@ so there is no division by zero and no 4-hour mile.
   during a walk or run." Outside a run they work as before, even with Walk selected. Markers placed by hand on the
   Markers map are unaffected.
 - The ghost gap is still spoken by VoiceOver on foot.
+- **Track mode** is the same: no Drop a marker button, no spoken warnings or warning cards, and Siri marker intents refuse
+  during a track session ("Markers are off during a track session."). `ActivityMode.allowsMarkers` is true for Drive only.

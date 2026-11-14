@@ -1,7 +1,7 @@
 import Foundation
 import SwiftData
 
-extension GhostLaneSchemaV5 {
+extension GhostLaneSchemaV6 {
     /// A route the user drives repeatedly (e.g. home -> work).
     @Model
     final class SavedRoute {
@@ -20,6 +20,9 @@ extension GhostLaneSchemaV5 {
         var createdAt: Date = Date()
         /// Route-editor checkpoints (JSON `[CheckpointPin]`). Default empty, so older stores migrate.
         var checkpointData: Data = Data()
+        /// Track mode (V6): JSON `TrackLayout` (start/finish line, up to 3 sector lines). `nil` = not a track,
+        /// which is what every route from before V6 migrates to.
+        var trackData: Data? = nil
 
         @Relationship(deleteRule: .cascade, inverse: \Drive.route)
         var drives: [Drive] = []
@@ -66,6 +69,14 @@ extension GhostLaneSchemaV5 {
 
         /// Runs of one mode (walks never mix with drives). The route itself is shared by every mode.
         /// All of these go through `ModeFiltering` (Logic/ActivityMode.swift), which is unit tested.
+        /// The track layout, or nil when this route is not a track.
+        var trackLayout: TrackLayout? {
+            get { TrackLayout.decode(trackData) }
+            set { trackData = newValue?.encoded() }
+        }
+
+        var isTrack: Bool { trackLayout != nil }
+
         func drives(for mode: ActivityMode) -> [Drive] {
             ModeFiltering.runs(drives, mode: mode)
         }

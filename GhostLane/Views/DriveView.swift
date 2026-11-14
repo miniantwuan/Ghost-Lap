@@ -13,6 +13,8 @@ struct DriveView: View {
     @AppStorage("selectedRouteID") private var selectedRouteID: String = ""
     @State private var confirmDiscard = false
     @State private var showingNewRoute = false
+    @State private var showingTrackEditor = false
+    @AppStorage(TrackPreferences.speakLapsKey) private var speakLaps = true
     @State private var now = Date()
     @State private var driveCamera: MapCameraPosition = .userLocation(followsHeading: false, fallback: .automatic)
     /// Usual-path points for "along the route" report filtering, filled when a drive starts — not on the GPS tick.
@@ -34,7 +36,12 @@ struct DriveView: View {
                           customLabel: lastCustomLabel.isEmpty ? nil : lastCustomLabel)
     }
 
-    private var route: SavedRoute? { routes.selected(selectedRouteID) }
+    /// Commute routes (not tracks) for drive / walk / run; tracks for track mode. Each mode only offers its own kind.
+    private var commuteRoutes: [SavedRoute] { routes.filter { !$0.isTrack } }
+    private var tracks: [SavedRoute] { routes.filter(\.isTrack) }
+    private var route: SavedRoute? {
+        selectedMode == .track ? tracks.selected(selectedRouteID) : commuteRoutes.selected(selectedRouteID)
+    }
 
     private var selectedMode: ActivityMode { ActivityMode.selected(raw: modeRaw) }
 
@@ -48,7 +55,11 @@ struct DriveView: View {
         NavigationStack {
             Group {
                 if let active = coordinator.active {
-                    drivingScreen(active)
+                    if active.mode.isTrack {
+                        TrackLiveView(state: active, trackName: active.routeName)
+                    } else {
+                        drivingScreen(active)
+                    }
                 } else {
                     idleScroll
                 }
@@ -56,6 +67,11 @@ struct DriveView: View {
             .ghostChrome(title: "Drive")
             .sheet(isPresented: $showingNewRoute) {
                 RouteEditorView(route: nil)
+            }
+            .sheet(isPresented: $showingTrackEditor) {
+                TrackEditorView(route: nil) { saved in
+                    selectedRouteID = saved.id.uuidString
+                }
             }
             .sheet(item: resultSheet) { result in
                 DriveSummarySheet(result: result)
@@ -152,7 +168,9 @@ struct DriveView: View {
                 ForEach(coordinator.issues, id: \.self) { issue in
                     issueCard(issue)
                 }
-                if routes.isEmpty {
+                if selectedMode == .track {
+                    trackIdleSection
+                } else if commuteRoutes.isEmpty {
                     EmptyStateView(
                         systemImage: "map",
                         title: "No route yet",
@@ -161,8 +179,10 @@ struct DriveView: View {
                             showingNewRoute = true
                         }
                         .ghostCard()
+                    // The mode picker stays reachable with no route, so Track can still be chosen.
+                    ModeStartButton(modeRaw: $modeRaw) { _ in showingNewRoute = true }
                 } else {
-                    RoutePickerBar(routes: routes, selectedID: $selectedRouteID)
+                    RoutePickerBar(routes: commuteRoutes, selectedID: $selectedRouteID)
                     if let route {
                         idleCard(route)
                     }
@@ -438,6 +458,81 @@ struct DriveView: View {
             .foregroundStyle(Theme.textPrimary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .ghostCard(tint: Theme.warning.opacity(0.5))
+    }
+
+    // MARK: Track mode idle
+
+    /// Track mode with no session running: pick a track (or set one up), see its best lap, start.
+    @ViewBuilder
+    private var trackIdleSection: some View {
+        if tracks.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionTitle("Track mode")
+                Text("Set up a track first: tap its start/finish line on a map, add up to 3 sector lines, and name it.")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    showingTrackEditor = true
+                } label: {
+                    Label("Set up a track", systemImage: ActivityMode.track.systemImage)
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                }
+                .buttonStyle(.bordered)
+                ModeStartButton(modeRaw: $modeRaw) { _ in showingTrackEditor = true }
+            }
+            .ghostCard()
+        } else {
+            RoutePickerBar(routes: tracks, selectedID: $selectedRouteID)
+            if let track = route {
+                trackIdleCard(track)
+            }
+        }
+    }
+
+    private func trackIdleCard(_ track: SavedRoute) -> some View {
+        let sessions = track.drives(for: .track)
+        let best = ModeFiltering.bestTrackLap(sessions)?.lap.duration
+        let sectorCount = track.trackLayout?.sectorCount ?? 1
+        let allLaps = ModeFiltering.trackLaps(sessions).map(\.lap)
+        let theoretical = sectorCount > 1 ? LapStats.theoreticalBest(allLaps, sectorCount: sectorCount) : nil
+        return VStack(alignment: .leading, spacing: 12) {
+            SectionTitle("Ready")
+            if let best {
+                Text("Best lap \(LapFormat.time(best))")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(Theme.good)
+                if let theoretical {
+                    Text("Theoretical best \(LapFormat.time(theoretical)) (best sectors)")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+            } else {
+                Text("No laps yet. Laps start at the start/finish line; your fastest is the one to beat.")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ModeStartButton(modeRaw: $modeRaw) { chosen in
+                coordinator.requestPermissions()
+                coordinator.startDrive(route: track, auto: false, mode: chosen)
+            }
+            Toggle("Speak each lap and the gap to best", isOn: $speakLaps)
+                .font(.subheadline)
+                .tint(Theme.accent)
+            HStack(spacing: 12) {
+                Button("New track") { showingTrackEditor = true }
+                Spacer()
+            }
+            .font(.subheadline.weight(.semibold))
+            .buttonStyle(.borderless)
+            Text("Markers and police warnings are off in track mode. Keep Ghost Lap open on screen.")
+                .font(.caption)
+                .foregroundStyle(Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .ghostCard()
     }
 
     private func idleCard(_ route: SavedRoute) -> some View {

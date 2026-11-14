@@ -13,7 +13,11 @@ struct DriveDetailView: View {
     @State private var movingSeconds: Double?
     @State private var comparison = GhostComparison.empty
     @State private var selectedStretch = 0
+    /// The focused stretch, or on a track session the focused lap (index into `laps`).
     @State private var focusedStretch: Int? = nil
+    /// Track mode: this session's counted laps, and each lap's distance range along the track (for the heat map).
+    @State private var laps: [Lap] = []
+    @State private var lapRanges: [ClosedRange<Double>] = []
     @State private var cameraRequest = HeatmapCameraRequest.none
     @State private var mapPins: [HeatmapMapPin] = []
     @State private var highlightVertices: [HeatmapVertex] = []
@@ -85,9 +89,9 @@ struct DriveDetailView: View {
             statsScopeLabel
 
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: Theme.Spacing.sm) {
-                StatTile(title: "Time", value: TimeUtils.durationString(displayedDuration),
-                         color: (focusedStretch == nil && isBest) ? Theme.good : Theme.textPrimary, compact: true)
-                    .accessibilityLabel(statAccessibility("Time", TimeUtils.durationString(displayedDuration)))
+                StatTile(title: "Time", value: displayedTimeString,
+                         color: timeTileColor, compact: true)
+                    .accessibilityLabel(statAccessibility("Time", displayedTimeString))
                 StatTile(title: "Distance", value: RouteDistance.milesString(displayedDistance),
                          compact: true)
                     .accessibilityLabel(statAccessibility("Distance", RouteDistance.milesString(displayedDistance)))
@@ -102,13 +106,17 @@ struct DriveDetailView: View {
             }
             .animation(.easeInOut(duration: 0.25), value: focusedStretch)
 
-            standingCard
+            if mode.isTrack {
+                trackLapSection
+            } else {
+                standingCard
 
-            splitComparisonRow
+                splitComparisonRow
 
-            stretchComparison
+                stretchComparison
 
-            segmentsRow
+                segmentsRow
+            }
 
             if let reason = drive.notCountedReason {
                 Text(reason.label + ". " + reason.detail)
@@ -175,7 +183,7 @@ struct DriveDetailView: View {
         }
         var label = "Route map, path colored by speed from \(displayedLegend.lowLabel) to \(displayedLegend.highLabel)"
         if let focused = focusedStretch {
-            label += ". Showing stretch \(focused + 1)"
+            label += ". Showing \(focusName(focused).lowercased())"
         } else if let worst = comparison.worstLosingStretch {
             label += ". Stretch \(worst.index + 1) lost the most time versus your ghost"
         }
@@ -330,10 +338,10 @@ struct DriveDetailView: View {
     /// drive's median GPS accuracy was worse than 10 m (`GPSQuality`), so no new band is added.
     private var statsScopeLabel: some View {
         HStack(spacing: 8) {
-            Text(focusedStretch.map { "Stretch \($0 + 1)" } ?? scopeTitle)
+            Text(focusedStretch.map { focusName($0) } ?? scopeTitle)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-                .accessibilityLabel(focusedStretch.map { "Showing Stretch \($0 + 1)" } ?? scopeSpoken)
+                .accessibilityLabel(focusedStretch.map { "Showing \(focusName($0))" } ?? scopeSpoken)
             Spacer(minLength: 8)
             if let gps = gpsQualityLabel {
                 Text(gps)
@@ -351,6 +359,16 @@ struct DriveDetailView: View {
     private var gpsQualityLabel: String? { GPSQuality.summaryLabel(points) }
 
     private var focusedStats: StretchStats? {
+        if mode.isTrack {
+            guard let index = focusedStretch, lapRanges.indices.contains(index) else { return nil }
+            let range = lapRanges[index]
+            let verts = heatmap.vertices(from: range.lowerBound, to: range.upperBound)
+            return StretchSummary.stats(points: points,
+                                        startMeters: range.lowerBound,
+                                        endMeters: range.upperBound,
+                                        ghostSeconds: nil,
+                                        mphValues: verts.map(\.mph))
+        }
         guard let index = focusedStretch,
               let stretch = comparison.stretches.first(where: { $0.index == index }) else { return nil }
         let verts = heatmap.vertices(from: stretch.startMeters, to: stretch.endMeters)
@@ -361,7 +379,18 @@ struct DriveDetailView: View {
                                     mphValues: verts.map(\.mph))
     }
 
-    private var displayedDuration: TimeInterval { focusedStats?.duration ?? drive.duration }
+    private var displayedDuration: TimeInterval { focusedLap?.duration ?? focusedStats?.duration ?? drive.duration }
+
+    /// A lap shows tenths ("1:02.4"); anything else the usual "12m 5s".
+    private var displayedTimeString: String {
+        if let lap = focusedLap { return LapFormat.time(lap.duration) }
+        return TimeUtils.durationString(displayedDuration)
+    }
+
+    private var timeTileColor: Color {
+        if let lap = focusedLap { return lap.number == sessionBestLap?.number ? Theme.good : Theme.textPrimary }
+        return (focusedStretch == nil && isBest) ? Theme.good : Theme.textPrimary
+    }
     private var displayedDistance: Double { focusedStats?.distanceMeters ?? drive.distanceMeters }
     /// Whole-run average: over moving time on foot (auto-pauses excluded), start-to-finish for a drive (as before).
     private var displayedAverage: Double? {
@@ -443,7 +472,7 @@ struct DriveDetailView: View {
 
     private func statAccessibility(_ title: String, _ value: String) -> String {
         if let index = focusedStretch {
-            return "\(title), \(value), Stretch \(index + 1)"
+            return "\(title), \(value), \(focusName(index))"
         }
         return "\(title), \(value)"
     }
@@ -451,7 +480,7 @@ struct DriveDetailView: View {
     private func legendAccessibility(_ legend: HeatmapLegend) -> String {
         var label = "Speed colors, \(legend.lowLabel) to \(legend.highLabel)"
         if let index = focusedStretch {
-            label += ", Stretch \(index + 1)"
+            label += ", \(focusName(index))"
         }
         return label
     }
@@ -706,11 +735,13 @@ struct DriveDetailView: View {
         movingSeconds = mode.isOnFoot
             ? AutoPause.movingTime(total: drive.duration, pauses: AutoPause.intervals(points: points))
             : nil
-        let ghostPoints = drive.route?.drives
+        // Track sessions compare laps (the lap table), not whole sessions against a ghost.
+        let ghostPoints = mode.isTrack ? [] : drive.route?.drives
             .filter { $0.countsTowardGhost(in: mode) && $0.id != drive.id }
             .min(by: { $0.duration < $1.duration })?
             .breadcrumbs ?? []
         comparison = GhostComparison.compare(drive: points, ghost: ghostPoints)
+        loadLaps()
         selectedStretch = comparison.worstLosingIndex ?? selectedStretch
         if comparison.stretches.contains(where: { $0.index == selectedStretch }) == false {
             selectedStretch = comparison.worstLosingIndex ?? 0
@@ -745,6 +776,10 @@ struct DriveDetailView: View {
 
     private func applyFocus(_ index: Int?, bumpCamera: Bool) {
         focusedStretch = index
+        if mode.isTrack {
+            applyLapFocus(index, bumpCamera: bumpCamera)
+            return
+        }
         if let index, let stretch = comparison.stretches.first(where: { $0.index == index }) {
             highlightVertices = heatmap.vertices(from: stretch.startMeters, to: stretch.endMeters)
             if bumpCamera {
@@ -754,6 +789,227 @@ struct DriveDetailView: View {
                                                              minSpanMeters: 700)
             }
         } else {
+            highlightVertices = []
+            if bumpCamera {
+                cameraRequest = HeatmapCameraRequest.fitting(points: points.map(\.geo),
+                                                             id: cameraRequest.id + 1)
+            }
+        }
+    }
+
+    // MARK: Track sessions (docs/track-mode.md)
+
+    private static let lapRowHeight: CGFloat = 40
+    private static let lapRowSpacing: CGFloat = 4
+    /// Up to 3 rows show without scrolling; more laps scroll inside the table only (rule 6.17), so the screen
+    /// itself still fits a 6.1" phone with the map at its minimum height.
+    private static let lapRowsVisible = 3
+
+    private var focusedLap: Lap? {
+        guard mode.isTrack, let index = focusedStretch, laps.indices.contains(index) else { return nil }
+        return laps[index]
+    }
+
+    /// "Lap 3" on a track session, "Stretch 2" otherwise.
+    private func focusName(_ index: Int) -> String {
+        if mode.isTrack, laps.indices.contains(index) { return "Lap \(laps[index].number)" }
+        return "Stretch \(index + 1)"
+    }
+
+    private var sessionBestLap: Lap? { LapStats.best(laps) }
+
+    private var lapSectorCount: Int {
+        drive.route?.trackLayout?.sectorCount ?? laps.map(\.sectors.count).max() ?? 1
+    }
+
+    /// Sum of this session's best sectors. Shown only when the track has sector lines (otherwise it is the best lap).
+    private var theoreticalBest: Double? {
+        lapSectorCount > 1 ? LapStats.theoreticalBest(laps, sectorCount: lapSectorCount) : nil
+    }
+
+    /// The best lap on this track over every session (laps compare only within track mode on the same track).
+    private var trackRecordLap: Double? {
+        ModeFiltering.bestTrackLap(drive.route?.drives(for: .track) ?? [])?.lap.duration
+    }
+
+    private var lapTableHeight: CGFloat {
+        let rows = CGFloat(min(laps.count, Self.lapRowsVisible))
+        return max(0, rows * Self.lapRowHeight + (rows - 1) * Self.lapRowSpacing)
+    }
+
+    private var trackLapSection: some View {
+        let best = sessionBestLap
+        let bestSectors = LapStats.bestSectors(laps, sectorCount: lapSectorCount)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                lapFigure("Best lap", LapFormat.time(best?.duration), color: Theme.good)
+                if let theoreticalBest {
+                    lapFigure("Theoretical", LapFormat.time(theoreticalBest), color: Theme.textPrimary)
+                }
+                lapFigure("Laps", "\(laps.count)", color: Theme.textPrimary)
+                if let record = trackRecordLap, let best, record < best.duration - 0.05 {
+                    lapFigure("Track best", LapFormat.time(record), color: Theme.ghost)
+                }
+            }
+            if laps.isEmpty {
+                Text("No complete laps in this session. Out-laps and in-laps are not counted.")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                ScrollView(.vertical) {
+                    VStack(spacing: Self.lapRowSpacing) {
+                        ForEach(laps.indices, id: \.self) { i in
+                            lapRow(i, best: best, bestSectors: bestSectors)
+                        }
+                    }
+                }
+                .frame(height: lapTableHeight)
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicators(laps.count > Self.lapRowsVisible ? .visible : .hidden)
+                .accessibilityLabel("Laps")
+            }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+    }
+
+    private func lapFigure(_ title: String, _ value: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title.uppercased())
+                .font(.caption2.weight(.semibold))
+                .tracking(0.8)
+                .foregroundStyle(Theme.textSecondary)
+                .lineLimit(1)
+            Text(value)
+                .font(.headline.monospacedDigit())
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// One lap: number, time (best lap green), delta to the session's best, top speed, sector times (best sector green).
+    private func lapRow(_ index: Int, best: Lap?, bestSectors: [Double?]) -> some View {
+        let lap = laps[index]
+        let isBestLap = lap.number == best?.number
+        let delta = best.map { lap.duration - $0.duration }
+        let focused = focusedStretch == index
+        return Button {
+            toggleLap(index)
+        } label: {
+            HStack(spacing: 8) {
+                Text("L\(lap.number)")
+                    .foregroundStyle(Theme.textSecondary)
+                    .frame(width: 32, alignment: .leading)
+                Text(LapFormat.time(lap.duration))
+                    .fontWeight(.bold)
+                    .foregroundStyle(isBestLap ? Theme.good : Theme.textPrimary)
+                    .frame(minWidth: 56, alignment: .leading)
+                Text(isBestLap ? "Best" : LapFormat.delta(delta))
+                    .foregroundStyle(isBestLap ? Theme.good : Theme.behind)
+                    .frame(minWidth: 40, alignment: .leading)
+                Text(SpeedDisplay.string(metersPerSecond: lap.topSpeed, mode: mode))
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if lapSectorCount > 1 {
+                    sectorTimes(lap, bestSectors: bestSectors)
+                }
+            }
+            .font(.footnote.monospacedDigit())
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: Self.lapRowHeight, maxHeight: Self.lapRowHeight)
+            .contentShape(Rectangle())
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(focused ? Theme.accent : (isBestLap ? Theme.good.opacity(0.7) : Theme.cardStroke),
+                            lineWidth: focused ? 2 : 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(lapAccessibility(lap, isBest: isBestLap, delta: delta))
+        .accessibilityHint(focused ? "Shows the whole session again" : "Shows this lap on the map with its own speeds")
+        .accessibilityAddTraits(focused ? .isSelected : [])
+    }
+
+    private func sectorTimes(_ lap: Lap, bestSectors: [Double?]) -> some View {
+        HStack(spacing: 4) {
+            if lap.sectors.count == lapSectorCount {
+                ForEach(lap.sectors.indices, id: \.self) { i in
+                    Text(LapFormat.time(lap.sectors[i]))
+                        .foregroundStyle(isBestSector(lap.sectors[i], i, bestSectors) ? Theme.good : Theme.textSecondary)
+                }
+            } else {
+                Text("sector missed")
+                    .foregroundStyle(Theme.textSecondary)
+            }
+        }
+        .font(.caption2.monospacedDigit())
+    }
+
+    private func isBestSector(_ value: Double, _ index: Int, _ bestSectors: [Double?]) -> Bool {
+        guard bestSectors.indices.contains(index), let best = bestSectors[index] else { return false }
+        return abs(value - best) < 0.0005
+    }
+
+    private func lapAccessibility(_ lap: Lap, isBest: Bool, delta: Double?) -> String {
+        var parts = ["Lap \(lap.number)", LapFormat.spokenTime(lap.duration)]
+        if isBest {
+            parts.append("best lap")
+        } else if let delta {
+            parts.append(LapFormat.spokenDelta(delta))
+        }
+        if lap.topSpeed != nil { parts.append("top speed \(speedSpoken(lap.topSpeed))") }
+        if lapSectorCount > 1, lap.sectors.count == lapSectorCount {
+            parts.append(lap.sectors.enumerated().map { "sector \($0.offset + 1) \(LapFormat.time($0.element))" }
+                .joined(separator: ", "))
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    private func loadLaps() {
+        guard mode.isTrack else {
+            laps = []
+            lapRanges = []
+            return
+        }
+        laps = drive.laps
+        guard let profile = TrackDistanceProfile.build(points) else {
+            lapRanges = laps.map { _ in 0...0 }
+            return
+        }
+        lapRanges = laps.map { lap in
+            let lo = LapGeometry.distance(atTime: lap.start, profile: profile)
+            let hi = LapGeometry.distance(atTime: lap.end, profile: profile)
+            return min(lo, hi)...max(lo, hi)
+        }
+    }
+
+    private func toggleLap(_ index: Int) {
+        withAnimation(.easeInOut(duration: 0.25)) {
+            applyFocus(focusedStretch == index ? nil : index, bumpCamera: true)
+        }
+    }
+
+    /// Same behavior as a stretch chip: highlight the lap on the heat map, zoom to it, and switch the tiles and the
+    /// legend to the lap's own numbers.
+    private func applyLapFocus(_ index: Int?, bumpCamera: Bool) {
+        if let index, lapRanges.indices.contains(index), laps.indices.contains(index) {
+            let range = lapRanges[index]
+            highlightVertices = heatmap.vertices(from: range.lowerBound, to: range.upperBound)
+            if bumpCamera {
+                let lap = laps[index]
+                cameraRequest = HeatmapCameraRequest.fitting(points: LapGeometry.slice(points, from: lap.start, to: lap.end).map(\.geo),
+                                                             id: cameraRequest.id + 1,
+                                                             paddingFraction: 0.20,
+                                                             minSpanMeters: 300)
+            }
+        } else {
+            focusedStretch = nil
             highlightVertices = []
             if bumpCamera {
                 cameraRequest = HeatmapCameraRequest.fitting(points: points.map(\.geo),

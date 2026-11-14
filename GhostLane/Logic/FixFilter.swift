@@ -78,6 +78,10 @@ struct FixFilter: Equatable {
         /// scaled by the same ratio, 12 × 12/75 = 1.92, rounded to 2 m/s². A hard sprint start can exceed it for
         /// a second; those fixes are dropped and the 3-rejection re-anchor picks the runner up again.
         static let onFoot = MotionProfile(maxImpliedSpeed: 12, maxAcceleration: 2)
+        /// Track (karts and cars on a closed circuit): the drive profile with relaxed teleport limits. 100 m/s
+        /// (about 224 mph, above any car on a club circuit) and 20 m/s² (about 2 g: hard braking plus cornering in a
+        /// kart or a track car, with 1 Hz GPS noise on top). Drive's 12 m/s² would drop real fixes in braking zones.
+        static let track = MotionProfile(maxImpliedSpeed: 100, maxAcceleration: 20)
     }
 
     static let maxGoodAccuracy: Double = 25

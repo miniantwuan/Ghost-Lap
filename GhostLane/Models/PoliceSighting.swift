@@ -1,7 +1,7 @@
 import Foundation
 import SwiftData
 
-extension GhostLaneSchemaV5 {
+extension GhostLaneSchemaV6 {
     /// A user-placed map marker. The entity name stays `PoliceSighting` so the V3→V4
     /// migration can be lightweight (a rename is not). Police is one tag; `tagRaw == nil`
     /// (the default, so older stores migrate) means the Police tag, and timestamps are untouched.

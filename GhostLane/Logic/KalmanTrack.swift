@@ -28,6 +28,9 @@ struct KalmanTrack: Equatable {
         /// motion model more, so the few meters of GPS wander at 1–4 m/s are smoothed out), 3 m/s unseeded
         /// (nobody on foot is much faster), 1 m/s seeded.
         static let onFoot = Profile(accelerationNoise: 0.5, initialVelocitySigma: 3, seededVelocitySigma: 1)
+        /// Track: the drive profile, with 5 m/s² instead of 2 so a kart's corners are not smoothed into the infield
+        /// (a 2 m/s² model lags hard braking and turn-in by meters at 1 Hz). 15 m/s unseeded, 3 m/s seeded.
+        static let track = Profile(accelerationNoise: 5, initialVelocitySigma: 15, seededVelocitySigma: 3)
     }
 
     /// Standard deviation of the unmodelled acceleration (m/s²) of the drive profile. Cars rarely exceed this for long.

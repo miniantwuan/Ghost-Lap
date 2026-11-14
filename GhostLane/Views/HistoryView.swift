@@ -10,7 +10,7 @@ struct HistoryView: View {
     @State private var chartMode: ChartMode = .timeOfDay
     @State private var showingNewRoute = false
     @State private var pendingDelete: Drive?
-    /// All / Drive / Walk / Run. Stats never mix modes (see `HistoryModeFilter.statsMode`).
+    /// All / Drive / Walk / Run / Track. Stats never mix modes (see `HistoryModeFilter.statsMode`).
     @State private var modeFilter: HistoryModeFilter = .all
     @AppStorage(ActivityMode.storageKey) private var modeRaw: String = ActivityMode.drive.rawValue
 
@@ -51,7 +51,8 @@ struct HistoryView: View {
     private func historyContent(_ route: SavedRoute) -> some View {
         let allDrives = route.drives.sorted { $0.departure > $1.departure }
         let drives = allDrives.filter { modeFilter.includes($0.activityRaw) }
-        let statsMode = modeFilter.statsMode(selected: ActivityMode.selected(raw: modeRaw))
+        // A track's stats are always its laps (laps compare only within track mode on the same track).
+        let statsMode: ActivityMode = route.isTrack ? ActivityMode.track : modeFilter.statsMode(selected: ActivityMode.selected(raw: modeRaw))
         let modeDrives = allDrives.filter { ActivityMode.matches($0.activityRaw, statsMode) }
         let stats = route.stats(for: statsMode)
         let bestIDs = Self.bestIDs(route)
@@ -81,17 +82,17 @@ struct HistoryView: View {
                 Section {
                     ViewThatFits(in: .horizontal) {
                         HStack(alignment: .top, spacing: 10) {
-                            historyTiles(stats)
+                            historyTiles(stats, mode: statsMode)
                         }
                         VStack(spacing: 8) {
-                            historyTiles(stats)
+                            historyTiles(stats, mode: statsMode)
                         }
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                     .listRowSeparator(.hidden)
-                    Text("\(stats.count) \(statsMode.noun(count: stats.count)) counted"
+                    Text(countedLine(stats, mode: statsMode)
                          + (NotCountedReason.summary(stoppedEarly: modeDrives.filter { $0.savedAnyway }.count,
                                                      paused: modeDrives.filter { !$0.ghostEligible && !$0.savedAnyway }.count)
                             .map { " " + $0 } ?? ""))
@@ -100,22 +101,25 @@ struct HistoryView: View {
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 8, trailing: 16))
-                    Picker("Chart", selection: $chartMode) {
-                        ForEach(ChartMode.allCases) { mode in
-                            Text(mode.rawValue).tag(mode)
+                    // The chart plots whole runs; track stats are per lap, so a track has no chart (no blank band).
+                    if !statsMode.isTrack {
+                        Picker("Chart", selection: $chartMode) {
+                            ForEach(ChartMode.allCases) { mode in
+                                Text(mode.rawValue).tag(mode)
+                            }
                         }
-                    }
-                    .pickerStyle(.segmented)
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 8, trailing: 16))
-
-                    DurationChart(drives: modeDrives.filter { $0.countsTowardGhost(in: statsMode) },
-                                  mode: chartMode, bestID: stats.bestID)
+                        .pickerStyle(.segmented)
                         .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 8, trailing: 16))
+
+                        DurationChart(drives: modeDrives.filter { $0.countsTowardGhost(in: statsMode) },
+                                      mode: chartMode, bestID: stats.bestID)
+                            .listRowBackground(Color.clear)
+                    }
                 }
             }
-            if pathSummaries.contains(where: { $0.groupId != nil }) {
+            if !statsMode.isTrack, pathSummaries.contains(where: { $0.groupId != nil }) {
                 Section {
                     ForEach(pathSummaries) { summary in
                         SegmentListRow(name: summary.title,
@@ -180,11 +184,25 @@ struct HistoryView: View {
         return result
     }
 
+    /// Track stats are per lap (best / average / worst lap, tenths); every other mode is per run.
     @ViewBuilder
-    private func historyTiles(_ stats: RouteStats) -> some View {
-        StatTile(title: "Ghost", value: TimeUtils.durationString(stats.best), color: Theme.good)
-        StatTile(title: "Average", value: TimeUtils.durationString(stats.average))
-        StatTile(title: "Worst", value: TimeUtils.durationString(stats.worst), color: Theme.behind)
+    private func historyTiles(_ stats: RouteStats, mode: ActivityMode) -> some View {
+        if mode.isTrack {
+            StatTile(title: "Best lap", value: LapFormat.time(stats.best), color: Theme.good)
+            StatTile(title: "Average lap", value: LapFormat.time(stats.average))
+            StatTile(title: "Worst lap", value: LapFormat.time(stats.worst), color: Theme.behind)
+        } else {
+            StatTile(title: "Ghost", value: TimeUtils.durationString(stats.best), color: Theme.good)
+            StatTile(title: "Average", value: TimeUtils.durationString(stats.average))
+            StatTile(title: "Worst", value: TimeUtils.durationString(stats.worst), color: Theme.behind)
+        }
+    }
+
+    private func countedLine(_ stats: RouteStats, mode: ActivityMode) -> String {
+        if mode.isTrack {
+            return "\(stats.count) lap\(stats.count == 1 ? "" : "s") counted (out-laps and in-laps are never counted)"
+        }
+        return "\(stats.count) \(mode.noun(count: stats.count)) counted"
     }
 }
 
@@ -213,19 +231,41 @@ struct DriveRow: View {
                 }
             }
             Spacer()
-            VStack(alignment: .trailing, spacing: 3) {
-                Text(TimeUtils.durationString(drive.duration))
-                    .font(.system(.body, design: .rounded).weight(.bold))
-                    .foregroundStyle(isBest ? Theme.good : Theme.textPrimary)
-                if isBest {
-                    Text("GHOST")
-                        .font(.caption2.weight(.heavy))
-                        .foregroundStyle(Theme.good)
-                } else if drive.alternateGroupId != nil {
-                    Text("ALTERNATE")
-                        .font(.caption2.weight(.heavy))
-                        .foregroundStyle(Theme.textSecondary)
-                }
+            if drive.activity.isTrack {
+                trackTrailing
+            } else {
+                runTrailing
+            }
+        }
+    }
+
+    /// Track session: its best lap and lap count; "BEST LAP" when it holds the track's best lap.
+    private var trackTrailing: some View {
+        let laps = drive.laps
+        return VStack(alignment: .trailing, spacing: 3) {
+            Text(LapFormat.time(LapStats.best(laps)?.duration))
+                .font(.system(.body, design: .rounded).weight(.bold))
+                .monospacedDigit()
+                .foregroundStyle(isBest ? Theme.good : Theme.textPrimary)
+            Text(isBest ? "BEST LAP" : "\(laps.count) LAP\(laps.count == 1 ? "" : "S")")
+                .font(.caption2.weight(.heavy))
+                .foregroundStyle(isBest ? Theme.good : Theme.textSecondary)
+        }
+    }
+
+    private var runTrailing: some View {
+        VStack(alignment: .trailing, spacing: 3) {
+            Text(TimeUtils.durationString(drive.duration))
+                .font(.system(.body, design: .rounded).weight(.bold))
+                .foregroundStyle(isBest ? Theme.good : Theme.textPrimary)
+            if isBest {
+                Text("GHOST")
+                    .font(.caption2.weight(.heavy))
+                    .foregroundStyle(Theme.good)
+            } else if drive.alternateGroupId != nil {
+                Text("ALTERNATE")
+                    .font(.caption2.weight(.heavy))
+                    .foregroundStyle(Theme.textSecondary)
             }
         }
     }

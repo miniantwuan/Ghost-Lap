@@ -14,7 +14,9 @@ struct PlanView: View {
     @ScaledMetric(relativeTo: .body) private var chartHeight: CGFloat = 220
     private let clock = Timer.publish(every: 20, on: .main, in: .common).autoconnect()
 
-    private var route: SavedRoute? { routes.selected(selectedRouteID) }
+    /// Leave-time predictions are for commutes: tracks are not offered here.
+    private var commuteRoutes: [SavedRoute] { routes.filter { !$0.isTrack } }
+    private var route: SavedRoute? { commuteRoutes.selected(selectedRouteID) }
     private var mode: ActivityMode { ActivityMode.selected(raw: modeRaw) }
     private let calendar = Calendar.current
 
@@ -22,8 +24,17 @@ struct PlanView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: Theme.Spacing.lg) {
-                    RoutePickerBar(routes: routes, selectedID: $selectedRouteID)
-                    if let route {
+                    if mode == .track {
+                        EmptyStateView(systemImage: ActivityMode.track.systemImage,
+                                       title: "No leave times on a track",
+                                       message: "Track sessions are timed by lap. See them in History, or switch the start button back to Drive, Walk or Run for leave-time predictions.")
+                            .ghostCard()
+                    } else {
+                        RoutePickerBar(routes: commuteRoutes, selectedID: $selectedRouteID)
+                    }
+                    if mode == .track {
+                        EmptyView()
+                    } else if let route {
                         content(for: route)
                     } else {
                         EmptyStateView(systemImage: "clock.arrow.circlepath",

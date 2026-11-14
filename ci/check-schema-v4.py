@@ -224,13 +224,15 @@ def main() -> int:
         if leaked:
             fail(f"{v4_name}: V4 must not contain {sorted(leaked)} (those belong on V5)", errors)
 
-        live_path = repo / "GhostLane" / "Models" / shipped_name
+        # V5 is frozen in Models/V5/ since V6 (CurrentSchema may be V6 or later): V4 → V5 is checked
+        # against the V5 snapshot, which check-schema-v5.py pins to dc3d407.
+        live_path = repo / "GhostLane" / "Models" / "V5" / v4_name.replace("V4.swift", "V5.swift")
         if not live_path.is_file():
-            fail(f"missing live model {live_path}", errors)
+            fail(f"missing V5 snapshot {live_path}", errors)
             continue
         live = live_path.read_text()
         if "extension GhostLaneSchemaV5" not in live:
-            fail(f"{shipped_name}: live model must be an extension of GhostLaneSchemaV5", errors)
+            fail(f"{live_path.name}: V5 snapshot must be an extension of GhostLaneSchemaV5", errors)
         try:
             live_props = stored_properties(live)
         except ValueError as e:

@@ -1,7 +1,7 @@
 import Foundation
 import SwiftData
 
-extension GhostLaneSchemaV5 {
+extension GhostLaneSchemaV6 {
     /// One timed run of a route.
     @Model
     final class Drive {
@@ -37,6 +37,9 @@ extension GhostLaneSchemaV5 {
         /// How this run was done: `ActivityMode` raw value. `nil` (default, so V4 stores migrate untouched)
         /// and any unknown value mean `.drive`. Ghosts, bests and every aggregate compare only runs of the same mode.
         var activityRaw: String? = nil
+        /// Track mode (V6): this session's laps, JSON `[Lap]`, computed when it was saved so later edits to the
+        /// track never rewrite history. `nil` for every other run and for every run from before V6.
+        var lapData: Data? = nil
 
         init(departure: Date,
              arrival: Date,
@@ -86,6 +89,11 @@ extension GhostLaneSchemaV5 {
         }
 
         /// The shared ghost/best/aggregate predicate (`ActivityMode.countsTowardGhost`) for this run against `mode`.
+        /// Track mode: the counted laps (no out-lap or in-lap). Empty for other modes.
+        var laps: [Lap] {
+            Lap.decode(lapData)
+        }
+
         func countsTowardGhost(in mode: ActivityMode) -> Bool {
             ActivityMode.countsTowardGhost(eligible: ghostEligible, groupId: alternateGroupId,
                                            activityRaw: activityRaw, mode: mode)
@@ -97,4 +105,4 @@ extension GhostLaneSchemaV5 {
 typealias Drive = GhostLaneCurrentSchema.Drive
 
 /// Lets `ModeFiltering` pick ghosts, bests and stats per mode (all members already exist on `Drive`).
-extension GhostLaneSchemaV5.Drive: ModeRun {}
+extension GhostLaneSchemaV6.Drive: ModeRun {}

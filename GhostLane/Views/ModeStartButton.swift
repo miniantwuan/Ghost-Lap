@@ -11,8 +11,8 @@ struct ModeChipFramesKey: PreferenceKey {
 
 /// The Drive tab's start button with its mode picker (docs/modes.md).
 /// - Tap: starts the selected mode, as before.
-/// - Long-press (0.35 s): Drive / Walk / Run chips fan out above the button (Track greyed out, "Soon"). Slide onto a
-///   chip (light selection haptic on each new chip) and lift to pick it. Lifting anywhere else cancels.
+/// - Long-press (0.35 s): Drive / Walk / Run / Track chips fan out above the button. Slide onto a chip (light
+///   selection haptic on each new chip) and lift to pick it. Lifting anywhere else cancels.
 /// - The small chip to the right opens the same choice as a Menu (no gesture needed), and VoiceOver gets one named
 ///   action per mode.
 struct ModeStartButton: View {
@@ -62,12 +62,13 @@ struct ModeStartButton: View {
             .animation(.easeOut(duration: 0.18), value: pick.active)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Start \(mode.title.lowercased())")
-            .accessibilityHint("Long press and slide to choose Drive, Walk or Run, or use the mode button.")
+            .accessibilityHint("Long press and slide to choose Drive, Walk, Run or Track, or use the mode button.")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { onStart(mode) }
             .accessibilityAction(named: Text("Drive mode")) { select(.drive) }
             .accessibilityAction(named: Text("Walk mode")) { select(.walk) }
             .accessibilityAction(named: Text("Run mode")) { select(.run) }
+            .accessibilityAction(named: Text("Track mode")) { select(.track) }
     }
 
     private var pickGesture: some Gesture {
@@ -120,7 +121,7 @@ struct ModeStartButton: View {
         return VStack(spacing: 3) {
             Image(systemName: chipMode.systemImage)
                 .font(.system(size: 18, weight: .semibold))
-            Text(chipMode.isSelectable ? chipMode.title : "Soon")
+            Text(chipMode.title)
                 .font(.caption2.weight(.semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
@@ -153,10 +154,6 @@ struct ModeStartButton: View {
                     Label(option.title, systemImage: option.systemImage).tag(option)
                 }
             }
-            Button {} label: {
-                Label("Track (Soon)", systemImage: ActivityMode.track.systemImage)
-            }
-            .disabled(true)
         } label: {
             HStack(spacing: 3) {
                 Image(systemName: mode.systemImage)
@@ -173,7 +170,7 @@ struct ModeStartButton: View {
             )
         }
         .accessibilityLabel("Mode, \(mode.title)")
-        .accessibilityHint("Choose Drive, Walk or Run.")
+        .accessibilityHint("Choose Drive, Walk, Run or Track.")
     }
 
     private var menuSelection: Binding<ActivityMode> {
