@@ -18,6 +18,13 @@ final class AdsConfigTests: XCTestCase {
         XCTAssertTrue(output.contains("release IDs verified"), output)
     }
 
+    /// Our SwiftData `AppStore` shadows StoreKit's (503be8e failed on `AppStore.sync()`): the scanner must catch it.
+    func testStoreKitNameCollisionScannerSelfTest() throws {
+        let (status, output) = try Self.runCheck(["--self-test"])
+        XCTAssertEqual(status, 0, "check-ads.py --self-test failed:\n\(output)")
+        XCTAssertTrue(output.contains("--self-test: OK"), output)
+    }
+
     private static func runCheck(_ args: [String]) throws -> (Int32, String) {
         let repo = try repoRoot()
         let script = repo.appendingPathComponent("ci/check-ads.py")

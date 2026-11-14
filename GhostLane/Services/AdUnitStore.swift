@@ -41,12 +41,13 @@ final class AdUnitStore {
 
     private static func currentEnvironment() async -> AdEnvironment {
         do {
-            switch try await AppTransaction.shared {
+            switch try await StoreKit.AppTransaction.shared {
             case .verified(let transaction):
-                let env = transaction.environment
-                if env == .production { return .production }
-                if env == .sandbox { return .sandbox }
-                if env == .xcode { return .xcode }
+                // Module-qualified: our SwiftData `AppStore` class (Services/AppStore.swift) shadows StoreKit's.
+                let env: StoreKit.AppStore.Environment = transaction.environment
+                if env == StoreKit.AppStore.Environment.production { return .production }
+                if env == StoreKit.AppStore.Environment.sandbox { return .sandbox }
+                if env == StoreKit.AppStore.Environment.xcode { return .xcode }
                 return .unknown
             case .unverified:
                 return .error

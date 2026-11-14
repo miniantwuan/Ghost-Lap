@@ -2,6 +2,7 @@
 """Guard rails for ads, Remove Ads and privacy. Run from the repo root (or any cwd; the script finds the repo):
 
     python3 ci/check-ads.py            # normal CI check
+    python3 ci/check-ads.py --self-test  # checks the StoreKit name-collision scanner on samples
     python3 ci/check-ads.py --release  # also requires Ghost Lap's real AdMob IDs behind the production path
 
 Invoked by AdsConfigTests during `swift test`, and by the simulator-build workflow in codemagic.yaml.
@@ -20,6 +21,8 @@ Fails if:
     Google's cstr6suwn9 or differs between Info.plist and project.yml;
   * the Remove Ads product ID differs between RemoveAdsEntitlement.swift and StoreKit/RemoveAds.storekit, the
     .storekit product is not a $0.99 non-consumable, or the scheme / project.yml do not reference it;
+  * StoreKit's AppStore members are used bare (our SwiftData `AppStore` class shadows StoreKit's; write
+    `StoreKit.AppStore.sync()` etc.), or StoreKit's Transaction streams are used bare in a file importing SwiftUI;
   * the privacy manifest declares tracking or any location type, or the privacy policy / in-app link is missing.
 Exit 0 on success, 1 on failure.
 """
@@ -72,6 +75,75 @@ def strip_comments(src: str) -> str:
     return re.sub(r"//[^\n]*", "", src)
 
 
+# Our SwiftData `final class AppStore` (Services/AppStore.swift) shadows StoreKit's `AppStore`, so StoreKit's
+# members must be written `StoreKit.AppStore.…` (503be8e failed: "type 'AppStore' has no member 'sync'").
+# SwiftUI also has a `Transaction` type, so StoreKit's transaction streams need `StoreKit.Transaction.…` in any
+# file that imports SwiftUI.
+BARE_APPSTORE = re.compile(r"(?<![\w.])AppStore\.(sync|Environment|showManageSubscriptions|requestReview)\b")
+BARE_TRANSACTION = re.compile(r"(?<![\w.])Transaction\.(currentEntitlements|updates|latest|all|unfinished)\b")
+
+
+def storekit_name_errors(path: str, src: str) -> list[str]:
+    """Bare StoreKit names that collide with our types (AppStore) or SwiftUI's (Transaction)."""
+    out = []
+    code = strip_comments(src)
+    for m in BARE_APPSTORE.finditer(code):
+        line = code.count("\n", 0, m.start()) + 1
+        out.append(f"{path}:{line}: write StoreKit.AppStore.{m.group(1)} (our AppStore class shadows StoreKit's)")
+    if re.search(r"^\s*import\s+SwiftUI\b", code, re.M):
+        for m in BARE_TRANSACTION.finditer(code):
+            line = code.count("\n", 0, m.start()) + 1
+            out.append(f"{path}:{line}: write StoreKit.Transaction.{m.group(1)} (SwiftUI.Transaction is in scope)")
+    return out
+
+
+def self_test() -> int:
+    failures = []
+    sample_bad = """import SwiftUI
+import StoreKit
+func f() async throws {
+    try await AppStore.sync()
+    let e: AppStore.Environment = .production
+    AppStore.requestReview(in: scene)
+    await AppStore.showManageSubscriptions(in: scene)
+    for await _ in Transaction.updates {}
+    for await _ in Transaction.currentEntitlements {}
+    _ = await Transaction.latest(for: "x")
+}
+"""
+    sample_good = """import SwiftUI
+import StoreKit
+// AppStore.sync() in a comment is fine
+func f() async throws {
+    try await StoreKit.AppStore.sync()
+    let e: StoreKit.AppStore.Environment = .production
+    for await _ in StoreKit.Transaction.updates {}
+    let store = AppStore()          // our SwiftData class
+    withTransaction(Transaction(animation: nil)) {}
+}
+"""
+    sample_no_swiftui = """import Foundation
+import StoreKit
+func f() async { for await _ in Transaction.updates {} }
+"""
+    bad = storekit_name_errors("Bad.swift", sample_bad)
+    if len(bad) != 7:
+        failures.append(f"expected 7 findings in the bad sample, got {len(bad)}: {bad}")
+    good = storekit_name_errors("Good.swift", sample_good)
+    if good:
+        failures.append(f"good sample flagged: {good}")
+    if storekit_name_errors("NoSwiftUI.swift", sample_no_swiftui):
+        failures.append("bare Transaction without SwiftUI must be allowed")
+    if failures:
+        print("check-ads --self-test: FAILED")
+        for f in failures:
+            print(f"  - {f}")
+        return 1
+    print("check-ads --self-test: OK — flags bare AppStore.sync/Environment/showManageSubscriptions/requestReview "
+          "and bare Transaction streams in SwiftUI files; allows StoreKit.-qualified names, our AppStore() and comments.")
+    return 0
+
+
 def run(repo: Path, release: bool) -> list[str]:
     errors: list[str] = []
     rel = lambda p: str(p.relative_to(repo))
@@ -83,6 +155,8 @@ def run(repo: Path, release: bool) -> list[str]:
     project_yml = (repo / "project.yml").read_text(encoding="utf-8")
     if "NSUserTrackingUsageDescription" in info or "NSUserTrackingUsageDescription" in project_yml:
         errors.append("NSUserTrackingUsageDescription must not exist (non-personalized ads only, no ATT)")
+    for path, src in swift.items():
+        errors.extend(storekit_name_errors(path, src))
     for path, src in swift.items():
         code = strip_comments(src)
         if re.search(r"^\s*import\s+AppTrackingTransparency\b", code, re.M) or "ATTrackingManager" in code:
@@ -239,6 +313,8 @@ def run(repo: Path, release: bool) -> list[str]:
 
 
 def main() -> int:
+    if "--self-test" in sys.argv[1:]:
+        return self_test()
     release = "--release" in sys.argv[1:]
     errors = run(repo_root(), release)
     if errors:
@@ -250,7 +326,7 @@ def main() -> int:
           "banners only on History, Routes, Plan and the summary; npa=1, personalization off, TFUA false, "
           "SDK coarse location off; AdMob IDs and SKAdNetworkItems agree; Remove Ads $0.99 non-consumable in "
           "StoreKit/RemoveAds.storekit and the scheme; privacy manifest has no tracking or location"
-          + "; one AdMob app ID in AdConfig/Info.plist/project.yml; real banner only via the production path, test banner for DEBUG/TestFlight/Xcode/errors"
+          + "; StoreKit names qualified; one AdMob app ID in AdConfig/Info.plist/project.yml; real banner only via the production path, test banner for DEBUG/TestFlight/Xcode/errors"
           + ("; release IDs verified." if release else "."))
     return 0
 

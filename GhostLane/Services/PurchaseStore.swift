@@ -15,7 +15,7 @@ final class PurchaseStore {
 
     /// True when Remove Ads is owned. Banners read this, so a purchase hides them at once.
     private(set) var adsRemoved: Bool
-    private(set) var product: Product?
+    private(set) var product: StoreKit.Product?
     private(set) var isBusy = false
     private(set) var message: String?
 
@@ -34,7 +34,7 @@ final class PurchaseStore {
         guard !started else { return }
         started = true
         updatesTask = Task { [weak self] in
-            for await update in Transaction.updates {
+            for await update in StoreKit.Transaction.updates {
                 await self?.handle(update)
             }
         }
@@ -44,7 +44,7 @@ final class PurchaseStore {
 
     func loadProduct() async {
         do {
-            product = try await Product.products(for: [RemoveAdsEntitlement.productID]).first
+            product = try await StoreKit.Product.products(for: [RemoveAdsEntitlement.productID]).first
         } catch {
             product = nil
         }
@@ -52,7 +52,7 @@ final class PurchaseStore {
 
     func refreshEntitlements() async {
         var records: [EntitlementRecord] = []
-        for await result in Transaction.currentEntitlements {
+        for await result in StoreKit.Transaction.currentEntitlements {
             records.append(Self.record(result))
         }
         setEntitled(RemoveAdsEntitlement.resolve(cached: adsRemoved,
@@ -100,7 +100,8 @@ final class PurchaseStore {
         defer { isBusy = false }
         var failed = false
         do {
-            try await AppStore.sync()
+            // Module-qualified: our SwiftData `AppStore` class (Services/AppStore.swift) shadows StoreKit's.
+            try await StoreKit.AppStore.sync()
         } catch {
             failed = true
         }
@@ -108,7 +109,7 @@ final class PurchaseStore {
         message = RemoveAdsEntitlement.restoreMessage(entitled: adsRemoved, failed: failed && !adsRemoved)
     }
 
-    private func handle(_ result: VerificationResult<Transaction>) async {
+    private func handle(_ result: StoreKit.VerificationResult<StoreKit.Transaction>) async {
         if case .verified(let transaction) = result {
             await transaction.finish()
         }
@@ -122,7 +123,7 @@ final class PurchaseStore {
         defaults.set(value, forKey: RemoveAdsEntitlement.cacheKey)
     }
 
-    private static func record(_ result: VerificationResult<Transaction>) -> EntitlementRecord {
+    private static func record(_ result: StoreKit.VerificationResult<StoreKit.Transaction>) -> EntitlementRecord {
         switch result {
         case .verified(let t):
             return record(t, verified: true)
@@ -131,7 +132,7 @@ final class PurchaseStore {
         }
     }
 
-    private static func record(_ t: Transaction, verified: Bool) -> EntitlementRecord {
+    private static func record(_ t: StoreKit.Transaction, verified: Bool) -> EntitlementRecord {
         EntitlementRecord(productID: t.productID,
                           isVerified: verified,
                           revocationDate: t.revocationDate,
