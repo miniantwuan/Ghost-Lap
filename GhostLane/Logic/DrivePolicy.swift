@@ -3,9 +3,10 @@ import Foundation
 // Rules for when a drive in progress should be cancelled, and when a finished drive may be saved.
 // Pure Foundation so they are unit tested (GhostLaneTests/DrivePolicyTests.swift).
 //
-// Design: Ghost Lap tracks only while the app is open (When In Use location, no background mode).
-// So a drive can only be trusted if tracking never stopped for long, and it only counts if it
-// really went from the start area to the destination.
+// Design: When In Use location only. Idle, the app uses location only while it is open; a session the user started
+// keeps tracking in the background (`UIBackgroundModes` `location`, on only for the session). A drive can only be
+// trusted if its fixes never stopped for long (`AwayFixTracker`, `GhostEligibility`), and it only counts if it really
+// went from the start area to the destination.
 
 /// Start, end and circle size of a route, as plain numbers.
 struct RouteGeometry: Equatable {
@@ -22,7 +23,7 @@ enum DriveCancelReason: Equatable {
     case returnedToStart
     case noProgress
     case tooLong
-    /// The app was away (locked, another app in front, or closed) for more than `DrivePolicy.pauseLimitSeconds`.
+    /// No GPS fix for more than `DrivePolicy.pauseLimitSeconds` (the app was closed, or location stopped while away).
     case trackingGap
 
     var message: String {
@@ -34,7 +35,7 @@ enum DriveCancelReason: Equatable {
         case .tooLong:
             return "Drive cancelled: it ran far longer than this route normally takes. Nothing was saved."
         case .trackingGap:
-            return "Drive ended: Ghost Lap was away for more than 5 minutes, so the run has a hole in it. Nothing was saved. Keep Ghost Lap open on screen while you drive."
+            return "Drive ended: Ghost Lap got no GPS for more than 5 minutes, so the run has a hole in it. Nothing was saved."
         }
     }
 }
@@ -121,10 +122,11 @@ struct DrivePolicy {
     var maxPlausibleSpeed: Double = 70
 
     // MARK: Watching a drive in progress
-    /// App away for less than this is ignored, as if it never left (seconds).
+    /// A GPS silence shorter than this is ignored (seconds). Background time alone never pauses a run: a session keeps
+    /// location running in the background, and only missing fixes count (`AwayFixTracker`).
     var pauseMinSeconds: Double = 15
-    /// App away longer than this ends the drive, and nothing is saved (seconds). In between, the drive is paused
-    /// and resumes on return, but it can never become the ghost.
+    /// No fixes for longer than this ends the drive, and nothing is saved (seconds); on relaunch, an older last fix
+    /// means the app was closed. Shorter holes the track cannot bridge pause it (never the ghost).
     var pauseLimitSeconds: Double = 300
     /// "Back at the start" only counts after this much time, so GPS jitter right after leaving is ignored.
     var returnMinSeconds: Double = 90
@@ -198,7 +200,7 @@ struct DrivePolicy {
         return total
     }
 
-    /// What to do when the app comes back after being away for `away` seconds.
+    /// What a GPS silence of `away` seconds means (relaunch check; live background stretches use `AwayFixTracker`).
     func pauseVerdict(away: TimeInterval) -> PauseVerdict {
         if away > pauseLimitSeconds { return .end }
         if away >= pauseMinSeconds { return .pause }

@@ -6,24 +6,14 @@ final class GhostEligibilityTests: XCTestCase {
     // MARK: Scene presence
 
     func testInactiveBlipsStayCounted() {
-        for duration in [1.0, 15.0, 45.0, 120.0, 400.0] {
-            XCTAssertEqual(GhostEligibility.sceneVerdict(presence: .inactive, duration: duration), .ignore,
-                           "inactive for \(duration)s must not pause the run")
-        }
-        XCTAssertEqual(GhostEligibility.sceneVerdict(presence: .active, duration: 60), .ignore)
+        // `.inactive` never starts an away stretch (only `.background` does), so nothing to judge: the run counts.
         XCTAssertTrue(
             GhostEligibility.isAutomaticallyEligible(scenePauses: [], points: shortTrack(), arrivalOffset: 60)
         )
     }
 
-    func testRealBackgroundTimeIsNotCounted() {
-        XCTAssertEqual(GhostEligibility.sceneVerdict(presence: .background, duration: 5), .ignore)
-        XCTAssertEqual(GhostEligibility.sceneVerdict(presence: .background, duration: 14.9), .ignore)
-        XCTAssertEqual(GhostEligibility.sceneVerdict(presence: .background, duration: 15), .pause)
-        XCTAssertEqual(GhostEligibility.sceneVerdict(presence: .background, duration: 60), .pause)
-        XCTAssertEqual(GhostEligibility.sceneVerdict(presence: .background, duration: 300), .pause)
-        XCTAssertEqual(GhostEligibility.sceneVerdict(presence: .background, duration: 301), .end)
-
+    /// Replaces the old "15 s in the background pauses the run" rule: background time alone never excludes.
+    func testHolesInTheTrackStillExcludeAndLateHolesDoNot() {
         let pause = DrivePause(start: 100, end: 160)
         XCTAssertFalse(
             GhostEligibility.isAutomaticallyEligible(scenePauses: [pause], points: shortTrack(), arrivalOffset: 900)

@@ -46,7 +46,10 @@ targets:
         GADApplicationIdentifier: ca-app-pub-7377182278016021~5835415952
         ITSAppUsesNonExemptEncryption: false
         LSRequiresIPhoneOS: true
-        NSLocationWhenInUseUsageDescription: Ghost Lap uses your location only while the app is open, to time your drives, draw them on the map, and place the police reports you log.
+        NSLocationWhenInUseUsageDescription: Ghost Lap uses your location while the app is open, to time your drives, draw them on the map, and place the police reports you log. During a drive you started it keeps the drive timed if you switch apps.
+        # Only "location", used only while a user-started session runs; When In Use, never Always (ci/check-location.py).
+        UIBackgroundModes:
+          - location
         # Google's SKAdNetwork list (developers.google.com/admob/ios/quick-start), cstr6suwn9 is Google.
         SKAdNetworkItems:
           - SKAdNetworkIdentifier: cstr6suwn9.skadnetwork

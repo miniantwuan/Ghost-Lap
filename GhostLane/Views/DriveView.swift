@@ -14,9 +14,14 @@ struct DriveView: View {
     @State private var confirmDiscard = false
     @State private var showingNewRoute = false
     @State private var showingTrackEditor = false
+    @State private var confirmFreeDrive = false
     @AppStorage(TrackPreferences.speakLapsKey) private var speakLaps = true
     @State private var now = Date()
     @State private var driveCamera: MapCameraPosition = .userLocation(followsHeading: false, fallback: .automatic)
+    /// North-up (default) or heading-up for the live map (`MapOrientation`, persisted).
+    @AppStorage(MapOrientation.storageKey) private var mapHeadingUp = false
+    /// The course camera's last heading (no compass), kept while stopped so the map does not spin.
+    @State private var lastCourseHeading: Double?
     /// Usual-path points for "along the route" report filtering, filled when a drive starts — not on the GPS tick.
     @State private var usualPathCache: [GeoPoint] = []
     @State private var usualPathRouteID: UUID?
@@ -76,6 +81,15 @@ struct DriveView: View {
             .sheet(item: resultSheet) { result in
                 DriveSummarySheet(result: result)
             }
+            .sheet(item: newRouteSheet) { offer in
+                NewRouteSheet(suggestedName: offer.suggestedName,
+                              noun: newRouteNoun(offer),
+                              declineTitle: offer.currentRouteName.map { "Keep on \($0)" } ?? "Discard \(newRouteNoun(offer))",
+                              onSave: { name in
+                                  if let id = coordinator.saveNewRoute(offer, name: name) { selectedRouteID = id.uuidString }
+                              },
+                              onDecline: { coordinator.declineNewRoute(offer) })
+            }
             .onReceive(clock) { now = $0 }
             // The moving flag is only for a drive in progress: no timer work otherwise (R4-L6), and it is reset when the drive
             // ends. It starts from the real state when the tab appears, not from false (R4-M2).
@@ -85,7 +99,8 @@ struct DriveView: View {
                 if ended {
                     refreshMoving()
                 } else {
-                    driveCamera = .userLocation(followsHeading: false, fallback: .automatic)
+                    lastCourseHeading = nil
+                    updateLiveCamera()
                 }
             }
             // The car started moving: close an open Discard or "Save anyway?" dialog right away. (The coordinator also
@@ -154,6 +169,46 @@ struct DriveView: View {
         )
     }
 
+    /// Only the coordinator closes the new-route sheet (Save or Discard / Keep); a swipe is disabled in the sheet.
+    private var newRouteSheet: Binding<NewRouteOffer?> {
+        Binding(get: { coordinator.pendingNewRoute }, set: { _ in })
+    }
+
+    private func newRouteNoun(_ offer: NewRouteOffer) -> String { offer.noun }
+
+    /// "Free drive" / "Free walk" / "Free run": timing with no route. Stop files it (see `RouteFiling`).
+    private var freeDriveTitle: String { "Free \(selectedMode.noun(count: 1))" }
+
+    private var freeDriveChip: some View {
+        Button {
+            confirmFreeDrive = true
+        } label: {
+            Label(freeDriveTitle, systemImage: "scribble.variable")
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .fixedSize()
+                .foregroundStyle(Theme.textPrimary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(minHeight: 44)
+                .background(Theme.card, in: Capsule())
+                .overlay(Capsule().stroke(Theme.cardStroke, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(freeDriveTitle), no route")
+        .accessibilityHint("Starts timing now without a route. When you stop, it is saved under a matching route or as a new one.")
+        .confirmationDialog("Start a \(freeDriveTitle.lowercased())?", isPresented: $confirmFreeDrive, titleVisibility: .visible) {
+            Button("Start \(freeDriveTitle.lowercased())") {
+                coordinator.requestPermissions()
+                coordinator.startFreeDrive(mode: selectedMode)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Timing starts now, with no route. When you stop, it is saved under the route it started and ended on, or you can save it as a new route.")
+        }
+    }
+
     private var idleScroll: some View {
         ScrollView {
             VStack(spacing: Theme.Spacing.lg) {
@@ -181,8 +236,20 @@ struct DriveView: View {
                         .ghostCard()
                     // The mode picker stays reachable with no route, so Track can still be chosen.
                     ModeStartButton(modeRaw: $modeRaw) { _ in showingNewRoute = true }
+                    HStack {
+                        Text("Or just go: a free run becomes a route when you stop.")
+                            .font(.footnote)
+                            .foregroundStyle(Theme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        freeDriveChip
+                    }
                 } else {
-                    RoutePickerBar(routes: commuteRoutes, selectedID: $selectedRouteID)
+                    // The route tabs scroll; "Free drive" stays pinned beside them.
+                    HStack(spacing: 8) {
+                        RoutePickerBar(routes: commuteRoutes, selectedID: $selectedRouteID)
+                        freeDriveChip
+                    }
                     if let route {
                         idleCard(route)
                     }
@@ -208,7 +275,8 @@ struct DriveView: View {
     }
 
     private func drivingScreen(_ state: ActiveDriveState) -> some View {
-        let route = routes.first { $0.id == state.routeID } ?? self.route
+        // A free drive has no route: no start/destination pins, checkpoints or usual path.
+        let route = state.isFreeDrive ? nil : (routes.first { $0.id == state.routeID } ?? self.route)
         // Built from @Query + the saved route, not from the GPS callback. A newly saved
         // a marker is in `sightings` as soon as `dropMarker` inserts it, so its pin appears
         // on the next view turn — the Map content is this list, not a one-shot snapshot.
@@ -259,6 +327,7 @@ struct DriveView: View {
                                 .accessibilityLabel("Started automatically")
                         }
                         discardMenu
+                        orientationButton
                     }
                 }
                 ForEach(coordinator.issues, id: \.self) { issue in
@@ -273,12 +342,16 @@ struct DriveView: View {
             .padding(16)
         }
         .onAppear {
-            driveCamera = .userLocation(followsHeading: false, fallback: .automatic)
+            updateLiveCamera()
             // Decode the ghost path once, when the drive screen appears, not on every location tick.
             if let route {
                 usualPathCache = route.ghostDrive(for: state.mode)?.breadcrumbs.map(\.geo) ?? []
                 usualPathRouteID = route.id
             }
+        }
+        .onChange(of: coordinator.lastLocation?.timestamp) {
+            // Only the no-compass heading-up camera needs moving by hand; `.userLocation` follows on its own.
+            if mapHeadingUp, !CLLocationManager.headingAvailable() { updateLiveCamera() }
         }
         .onChange(of: coordinator.ghostVoiceOver?.sequence) {
             if let text = coordinator.ghostVoiceOver?.text {
@@ -298,11 +371,24 @@ struct DriveView: View {
             titleVisibility: .visible,
             presenting: coordinator.stopOffer
         ) { offer in
-            Button("Save anyway (not a ghost)") { coordinator.saveStopOfferAnyway(offer) }
+            if let other = offer.moveTo {
+                Button("Save under \(other.name)") { coordinator.saveStopOfferMoving(offer) }
+            }
+            if offer.offersNewRoute {
+                Button("Save as new route") { coordinator.saveStopOfferAsNewRoute(offer) }
+            }
+            Button(offer.moveTo != nil || offer.offersNewRoute
+                   ? "Keep as alternate (not counted)" : "Save anyway (not a ghost)") {
+                coordinator.saveStopOfferAnyway(offer)
+            }
             Button("Discard drive", role: .destructive) { coordinator.cancelDrive(byUser: true) }
             Button("Keep driving", role: .cancel) {}
-        } message: { _ in
-            Text("A run saved anyway is kept in History but never counts toward your ghost, average or predictions.")
+        } message: { offer in
+            if let other = offer.moveTo {
+                Text("It started and ended at \(other.name)'s start and destination, so it can be saved there as a normal run. Kept on this route, it is in History but never counts toward your ghost.")
+            } else {
+                Text("A run saved anyway is kept in History but never counts toward your ghost, average or predictions.")
+            }
         }
     }
 
@@ -351,6 +437,12 @@ struct DriveView: View {
                              color: deltaColor(delta),
                              spoken: ghostSpoken(delta),
                              trend: coordinator.ghostTrend)
+                } else if state.isFreeDrive {
+                    liveStat(title: "Ghost",
+                             value: "—",
+                             subtitle: "Free run, no route yet",
+                             color: Theme.textSecondary,
+                             spoken: "Ghost, free run, no route yet")
                 } else {
                     liveStat(title: "Ghost",
                              value: "—",
@@ -527,7 +619,7 @@ struct DriveView: View {
             }
             .font(.subheadline.weight(.semibold))
             .buttonStyle(.borderless)
-            Text("Markers and police warnings are off in track mode. Keep Ghost Lap open on screen.")
+            Text("Markers and police warnings are off in track mode.")
                 .font(.caption)
                 .foregroundStyle(Theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -610,6 +702,48 @@ struct DriveView: View {
 
     /// Discard lives in a small menu away from Stop, needs a confirmation, and is disabled while the car is moving.
     /// `moving` is refreshed every 2 s by a timer outside the menu (a `Menu` rebuilt by a TimelineView could close while open).
+    private var mapOrientation: MapOrientation { MapOrientation(headingUp: mapHeadingUp) }
+
+    /// North-up / heading-up toggle for the live map (persisted). 44 pt target, same look as the More button.
+    private var orientationButton: some View {
+        Button {
+            mapHeadingUp.toggle()
+            lastCourseHeading = nil
+            updateLiveCamera()
+        } label: {
+            Image(systemName: mapOrientation.systemImage)
+                .font(.title3)
+                .foregroundStyle(mapOrientation.isHeadingUp ? Theme.accent : Theme.textPrimary)
+                .frame(minWidth: 44, minHeight: 44)
+                .background(Theme.card.opacity(0.94), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(mapOrientation.accessibilityLabel)
+        .accessibilityHint(mapOrientation.accessibilityHint)
+    }
+
+    /// Points the live map camera per `LiveMapCamera.choose`: north-up follows the user, heading-up turns with the
+    /// compass, or (no compass) with the GPS course of the newest fix.
+    private func updateLiveCamera() {
+        let loc = coordinator.lastLocation
+        let choice = LiveMapCamera.choose(mapOrientation,
+                                          headingAvailable: CLLocationManager.headingAvailable(),
+                                          location: loc.map { GeoPoint($0.coordinate) },
+                                          course: loc?.course, courseAccuracy: loc?.courseAccuracy, speed: loc?.speed,
+                                          previousHeading: lastCourseHeading,
+                                          onFoot: sessionMode.isOnFoot)
+        switch choice {
+        case .followUser(let followsHeading):
+            driveCamera = .userLocation(followsHeading: followsHeading, fallback: .automatic)
+        case .course(let center, let heading, let distance):
+            lastCourseHeading = heading
+            driveCamera = .camera(MapCamera(centerCoordinate: CLLocationCoordinate2D(latitude: center.latitude,
+                                                                                     longitude: center.longitude),
+                                            distance: distance, heading: heading, pitch: 0))
+        }
+    }
+
     private var discardMenu: some View {
         Menu {
             Button("Discard drive...", role: .destructive) { confirmDiscard = true }

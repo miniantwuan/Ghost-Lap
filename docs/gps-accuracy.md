@@ -1,6 +1,6 @@
 # GPS accuracy
 
-Ghost Lap times drives with the iPhone's own GPS. It uses **When In Use** location only, and only while the app is open. There is no background mode and no Always permission. This page covers what the app does to get the most accurate timing and path the phone can give, and what the phone can't do.
+Ghost Lap times drives with the iPhone's own GPS. It uses **When In Use** location only, never Always. Idle, it uses location only while the app is open. During a session the user started, `UIBackgroundModes` `location` with `allowsBackgroundLocationUpdates` (and the blue indicator, `showsBackgroundLocationIndicator`) keeps fixes coming when another app is in front; both are switched on at the start and off at every end (stop, discard, auto-end, false start, error). Eligibility then comes from the track (`AwayFixTracker`): fixes kept flowing, or a background silence up to 60 s whose straight-line jump is within the mode's teleport limit, still counts; a longer silence pauses the run; over 5 minutes with no fixes ends it. This page covers what the app does to get the most accurate timing and path the phone can give, and what the phone can't do.
 
 ## What the phone can do
 

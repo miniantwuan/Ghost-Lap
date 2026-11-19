@@ -2,8 +2,8 @@
 
 Track mode times laps of a closed loop (a kart track, a club circuit, an autocross loop) with the phone's own GPS.
 A **track** is a saved route with a start/finish **line** and up to three sector lines. Every forward crossing of
-the start/finish line ends a lap and starts the next. Everything stays on the phone, When In Use location only, no
-background modes, dark only, and red stays reserved for Police.
+the start/finish line ends a lap and starts the next. Everything stays on the phone, When In Use location only
+(background location only while the session runs, see docs/gps-accuracy.md), dark only, and red stays reserved for Police.
 
 ## Accuracy, honestly
 

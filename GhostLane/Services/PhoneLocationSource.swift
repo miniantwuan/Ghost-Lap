@@ -21,7 +21,8 @@ final class PhoneLocationSource: LocationSource {
         self.manager = manager
     }
 
-    /// Foreground only: the app has no background location mode, so updates stop when it is suspended.
+    /// Idle: foreground only. During a session the coordinator turns `allowsBackgroundLocationUpdates` on, so updates
+    /// continue in the background until the session ends.
     func start() {
         manager.startUpdatingLocation()
         isRunning = true

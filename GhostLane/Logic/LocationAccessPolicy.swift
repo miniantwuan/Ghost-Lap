@@ -1,7 +1,8 @@
 import Foundation
 
 // Location permission and geofence rules, kept free of CoreLocation so they can be unit tested.
-// Ghost Lap uses "When In Use" location only and tracks only while the app is open.
+// Ghost Lap uses "When In Use" location only (never Always). Idle, it uses location only while the app is open; a
+// session the user started keeps tracking in the background until it ends (`backgroundUpdates`).
 
 enum LocationAuthState: Equatable {
     case notDetermined, restricted, denied, whenInUse, always
@@ -15,7 +16,13 @@ enum PermissionAction: Equatable {
 
 enum LocationAccessPolicy {
     /// Shown on the Drive tab at all times.
-    static let openAppNote = "Ghost Lap tracks your drive only while it is open on screen. If you switch apps or lock the phone, timing stops."
+    static let openAppNote = "Ghost Lap keeps timing a drive, walk, run or track session you started if you switch apps or lock the phone (the blue location pill shows it). It never tracks you when nothing is running."
+
+    /// Background location updates (and the blue indicator) are on exactly while a user-started session runs, and off
+    /// at every end (stop, discard, auto-end, false start, error). Authorization stays When In Use.
+    static func backgroundUpdates(sessionActive: Bool) -> Bool {
+        sessionActive
+    }
 
     static func canTrack(_ state: LocationAuthState) -> Bool {
         state == .whenInUse || state == .always

@@ -10,9 +10,10 @@ struct ActiveDriveState: Codable, Equatable {
     var points: [BreadcrumbPoint]
     var distanceMeters: Double
     /// Time of the last GPS fix when this snapshot was saved. A relaunch only resumes a drive if this is recent
-    /// (the app cannot track in the background, so an old snapshot means the run has a hole in it).
+    /// (the session tracks in the background, so an old last fix means the app was closed and the run has a hole).
     var lastFixAt: Date?
-    /// Stretches where the app was away (locked or another app in front). A run with any pause cannot become the ghost.
+    /// Stretches where the track has a hole (no fixes while the app was away, see `AwayFixTracker`). A run with any
+    /// pause cannot become the ghost, and no distance is credited across one.
     var pauses: [DrivePause]
     /// When the scene last went to true `.background` during this drive. Nil if the app was on
     /// screen (active or inactive). Optional so older snapshots still decode. Used on relaunch so a
@@ -21,6 +22,12 @@ struct ActiveDriveState: Codable, Equatable {
     /// Manual Start was tapped outside the start circle: the official clock and track have not begun.
     /// Optional so older snapshots still decode (false). Waiting is not a pause and not away time.
     var waitingForStart: Bool
+    /// The background stretch in progress (or one whose short no-fix silence waits for the next fix). Optional so
+    /// older snapshots still decode (nil).
+    var away: AwayFixTracker?
+    /// Started with no route ("Free drive"): `routeID` is a placeholder that matches no saved route. There is no
+    /// destination, ghost or runaway guard; Stop files it (`RouteFiling`). Optional in stored data (false).
+    var isFreeDrive: Bool = false
     /// Kalman-smoothed positions in lockstep with `points` (same count and `t`), for the drawn path
     /// and the distance readout. Not persisted: a resumed snapshot starts from a copy of `points`.
     var smoothed: [BreadcrumbPoint] = []
@@ -36,7 +43,7 @@ struct ActiveDriveState: Codable, Equatable {
     init(routeID: UUID, routeName: String, startedAt: Date, autoStarted: Bool,
          points: [BreadcrumbPoint] = [], distanceMeters: Double = 0,
          lastFixAt: Date? = nil, pauses: [DrivePause] = [], backgroundedAt: Date? = nil,
-         waitingForStart: Bool = false, activityRaw: String? = nil) {
+         waitingForStart: Bool = false, activityRaw: String? = nil, isFreeDrive: Bool = false) {
         self.routeID = routeID
         self.routeName = routeName
         self.startedAt = startedAt
@@ -50,6 +57,7 @@ struct ActiveDriveState: Codable, Equatable {
         self.smoothed = points
         self.smoothedDistanceMeters = distanceMeters
         self.activityRaw = activityRaw
+        self.isFreeDrive = isFreeDrive
     }
 
     /// This run's mode (`nil` or unknown = drive).
@@ -59,6 +67,8 @@ struct ActiveDriveState: Codable, Equatable {
         case routeID, routeName, startedAt, autoStarted, points, distanceMeters, lastFixAt, pauses, backgroundedAt, waitingForStart
         case smoothedDistanceMeters
         case activityRaw
+        case away
+        case isFreeDrive
     }
 
     /// Newer keys are optional in stored data (older snapshots omit them).
@@ -77,6 +87,8 @@ struct ActiveDriveState: Codable, Equatable {
         smoothed = points
         smoothedDistanceMeters = try c.decodeIfPresent(Double.self, forKey: .smoothedDistanceMeters) ?? distanceMeters
         activityRaw = try c.decodeIfPresent(String.self, forKey: .activityRaw)
+        away = try c.decodeIfPresent(AwayFixTracker.self, forKey: .away)
+        isFreeDrive = try c.decodeIfPresent(Bool.self, forKey: .isFreeDrive) ?? false
     }
 
     /// Replace the track (the official start at A): raw and smoothed restart together.

@@ -22,7 +22,9 @@ before, on the days and times you reported them.
 1. **Routes** – save a route (name, start, destination; pick by search, map tap or current location). The app
    auto-detects the start of a drive when you leave the start geofence and the end when you arrive at the
    destination geofence, plus a manual Start/Stop button. Each drive stores a GPS breadcrumb, departure time,
-   arrival time, duration and weekday.
+   arrival time, duration and weekday. A **Free drive** needs no route: on Stop it is filed under the route whose
+   start and destination it matched, or saved as a new route (docs/free-drives.md). Any saved run can be moved to
+   another route, turned into a new route, or marked as an alternate from its summary.
 2. **History** – ghost / average / worst per route, Swift Charts of duration vs. departure time of day (and vs.
    date), a list of all drives, and a map of each drive with the ghost drawn as a line.
 3. **Leave-time prediction** – kernel-weighted average over departure time of day (Gaussian, 25 min bandwidth),
@@ -54,8 +56,8 @@ Tuning knobs live in `PredictionConfig` (`Logic/PredictionEngine.swift`) and `Si
 5. Plug in your iPhone, pick it as the run destination, press **Run** (Cmd+R). On the phone, trust the developer
    profile under *Settings > General > VPN & Device Management* if asked, and turn on Developer Mode
    (*Settings > Privacy & Security*) the first time.
-6. When iOS asks for location, choose **While Using the App**. Ghost Lap asks for nothing beyond that and has no
-   background tracking: keep it open on screen while you drive (it keeps the screen awake for you).
+6. When iOS asks for location, choose **While Using the App**. Ghost Lap asks for nothing beyond that. A drive you
+   started keeps timing if you switch apps or lock the phone (blue location indicator); nothing tracks when idle.
 7. Run tests with Cmd+U.
 
 If you ever prefer to regenerate the project from the folders on disk instead of using the checked-in
@@ -113,7 +115,7 @@ A simulator build cannot run on a phone. For a real iPhone without a Mac you nee
    (checked 28 Oct 2026). Enroll at developer.apple.com/programs/enroll.
 2. **Register the bundle ID.** Pick your own, e.g. `com.yourname.ghostlane`, and register it as an explicit App ID at
    developer.apple.com > Certificates, Identifiers & Profiles > Identifiers. No special capabilities are needed
-   (no capabilities, no background modes).
+   (no capabilities; the Location background mode in Info.plist needs no portal setting).
 3. **Create the app record** in App Store Connect (My Apps > + > New App) using that bundle ID. Codemagic needs
    it to exist before it can upload. Then copy the app's numeric **Apple ID** (App Information).
 4. **Create an App Store Connect API key**: App Store Connect > Users and Access > Integrations > App Store
@@ -205,9 +207,10 @@ GhostLane/
   open. As a backup, the app also watches GPS and starts a drive when you leave the start circle.
 * While a drive is running the app records GPS (best accuracy, screen kept awake) and ends the drive as
   soon as a fix is inside the destination circle (the geofence event is the fallback).
-* **Only while the app is open.** If you lock the phone or switch apps, timing stops. Back within 15 seconds:
-  nothing happens. Away up to 5 minutes: the drive carries on but is marked as paused and can never be the ghost.
-  Away longer (or the app closed): the drive is ended and not saved.
+* **Switching apps is fine.** During a session you started, location keeps running in the background (When In Use,
+  blue indicator), so switching to Music and back does not exclude the run. Only a hole in the track excludes it:
+  no fixes for over 60 s (or a short silence with an impossible jump), or a long GPS hole. No fixes for over
+  5 minutes (or the app closed that long): the drive is ended and not saved.
 * A drive is saved only if it reached the destination, covered most of the route and took a believable time.
   A false start (back at the start, never got far, or far longer than normal) is cancelled and not saved.
 * The auto-detected departure time is when the app sees you leave the start circle, a little after you actually

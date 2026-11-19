@@ -142,6 +142,7 @@ struct DriveDetailView: View {
         .sheet(isPresented: $showingSegments) {
             DriveSegmentsSheet(drive: drive, points: points)
         }
+        .modifier(DriveEditing(drive: drive) { loadTrack(resetCamera: false) })
         .alert("Name this segment", isPresented: $showingNameAlert) {
             TextField("Name", text: $draftName)
             Button("Save") { saveDraft() }

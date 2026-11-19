@@ -94,7 +94,7 @@ enum NotCountedReason: Equatable {
     var detail: String {
         switch self {
         case .stoppedEarly: return "You stopped before the destination, so this run can't be your ghost and is not in your averages."
-        case .paused: return "Ghost Lap was away during this run, so it can't be your ghost."
+        case .paused: return "Ghost Lap lost GPS for part of this run, so it can't be your ghost."
         case .declined: return "You chose not to count this run toward your ghost."
         }
     }

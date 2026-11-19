@@ -13,7 +13,7 @@ struct GhostLaneApp: App {
 
     init() {
         // Create the coordinator right away so location events are handled as soon as the app is open.
-        // Ghost Lap has no background tracking. `AppStore` configures it once the store is open.
+        // Background location runs only during a user-started session. `AppStore` configures it once the store is open.
         _coordinator = State(initialValue: DriveCoordinator.shared)
     }
 

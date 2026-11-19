@@ -80,7 +80,8 @@ compared within track mode on the same track.
 Drive mode keeps every previous value. On foot (`ActivityMode.isOnFoot`):
 
 - **Location:** `activityType = .fitness` (drive keeps `.automotiveNavigation`). Accuracy and distance filter are
-  unchanged. Still When In Use only, no background modes.
+  unchanged. Still When In Use only; like a drive, a walk or run keeps location running in the background only
+  while it is being timed.
 - **Fix filter** (`FixFilter.MotionProfile.onFoot`): teleport limit 12 m/s (about 27 mph, a sprinter's top speed)
   instead of 75 m/s. The acceleration limit is scaled by the same ratio: 12 m/s² × 12/75 = 1.92, rounded to
   **2 m/s²**. Accuracy, staleness and fallback rules and the 3-rejection / 10 s re-anchor are shared. A very hard sprint

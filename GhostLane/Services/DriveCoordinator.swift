@@ -36,12 +36,33 @@ struct StopOffer: Equatable {
     /// The moment Stop was tapped (the drive's end time if saved).
     let arrival: Date
     let reason: DriveRejectReason
+    /// Did not reach this route's destination, but started and ended at another route's start and destination
+    /// (`RouteFiling.endMismatch`): offer to save it there.
+    var moveTo: RouteFiling.Candidate? = nil
+    /// Did not reach the destination and no other route matches: offer "Save as new route".
+    var offersNewRoute = false
+}
+
+/// "Save as a new route" for a saved run (a free drive that matched no route, or a run saved from the stop offer).
+/// Shown as a bottom sheet on the Drive tab (`NewRouteSheet`).
+struct NewRouteOffer: Identifiable, Equatable {
+    let driveID: UUID
+    let suggestedName: String
+    /// The route the run is on now; nil for a free drive (then the other choice is Discard, not Keep).
+    let currentRouteName: String?
+    /// "drive", "walk" or "run", for the sheet's copy.
+    var noun: String = "drive"
+    var id: UUID { driveID }
 }
 
 /// Owns location updates, geofences, the drive in progress and police-pattern warnings.
 ///
-/// Created once at launch (see `GhostLaneApp`). Ghost Lap uses "When In Use" location only: it tracks and
-/// reacts to geofences only while the app is open. Nothing runs in the background.
+/// Created once at launch (see `GhostLaneApp`). Ghost Lap uses "When In Use" location only (never Always). Idle, it
+/// tracks and reacts to geofences only while the app is open. During a session the user started (drive, walk, run or
+/// track; `active != nil`) location updates keep running in the background with the blue indicator
+/// (`allowsBackgroundLocationUpdates`, `UIBackgroundModes` `location`), so switching apps does not punch a hole in the
+/// run; both flags go back to false the moment the session ends (`endActiveDriveState`, every end path). No
+/// significant-change, visit or background geofence work exists.
 @MainActor
 @Observable
 final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynthesizerDelegate {
@@ -67,6 +88,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     private(set) var reportNotice: ReportNotice?
     /// Set after a manual Stop that did not reach the destination.
     private(set) var stopOffer: StopOffer?
+    /// A saved run waiting for "Save as new route" (or Discard / Keep). Re-offered on launch for a free drive that
+    /// was never filed (a run with no route).
+    private(set) var pendingNewRoute: NewRouteOffer?
     /// True when the saved data could not be opened and this session uses a temporary store. New drives are blocked.
     private(set) var storeIsTemporary = false
     var statusMessage: String?
@@ -218,6 +242,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         self.storage = storage
         // (The old UserDefaults GPS copy is deleted once at launch by `AppStore.init`, whichever store opens.)
         restoreActiveDrive()
+        offerUnfiledFreeDrive()
         syncGeofences()
         refreshPatterns()
         if active != nil {
@@ -231,7 +256,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         if manager.authorizationStatus == .notDetermined {
             manager.requestWhenInUseAuthorization()
         }
-        // No notification permission is requested: with foreground-only tracking nothing is delivered as a notification.
+        // No notification permission is requested: nothing is delivered as a notification.
     }
 
     /// The "Allow location" button: asks the first time, opens the Settings app after a denial
@@ -249,12 +274,11 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         }
     }
 
-    /// Scene presence changed. Only true `.background` is "away". `.inactive` (Control Center,
-    /// Notification Center, banners, auto-lock dim, Siri, an incoming-call UI) stays on screen:
-    /// GPS keeps running and the run stays eligible. What happens when the app comes back from a
-    /// real background (`GhostEligibility.sceneVerdict`): under 15 s ignored; up to 5 min paused
-    /// (gap marked, no distance credited across it, never the ghost); over 5 min, the drive ends
-    /// and nothing is saved.
+    /// Scene presence changed. `.inactive` (Control Center, Notification Center, banners, auto-lock dim, Siri, an
+    /// incoming-call UI) is never away. True `.background` during a session starts an `AwayFixTracker`: GPS keeps
+    /// running in the background, so the run is judged by its fixes, not by the time away. Fixes kept flowing (or a
+    /// silence up to 60 s with a plausible jump): it still counts. A longer silence: paused (no distance across it,
+    /// never the ghost). More than 5 min with no fixes: the drive ends and nothing is saved.
     func setPresence(_ presence: AppPresence, now: Date = Date()) {
         let foreground = presence != .background
         isForeground = foreground
@@ -283,14 +307,18 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
                     backgroundedAt = backgroundedAt ?? now
                     if var state = active {
                         state.backgroundedAt = backgroundedAt
+                        if state.away == nil || state.away?.returnedAt != nil {
+                            // A short silence still open from the last return carries over (same last fix).
+                            state.away = AwayFixTracker(start: max(0, (backgroundedAt ?? now).timeIntervalSince(state.startedAt)),
+                                                        lastFix: state.away?.lastFix ?? newestFixPoint(state))
+                        }
                         active = state
                     }
                 }
                 persistActiveDrive()
             }
-            // During a drive, leave location updates running. A false or brief `.background` hop
-            // must not punch a hole in the track; iOS will suspend us if we are really off-screen.
-            // With no active drive, stop to save battery.
+            // During a session, leave location updates running: `allowsBackgroundLocationUpdates` is on for exactly
+            // the session, so the track continues while another app is in front. With no session, stop.
             if active == nil {
                 if let locationSource {
                     locationSource.stop()
@@ -303,23 +331,85 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     }
 
     /// The app is back after a true background stretch that began at `away` (returned to the screen, or relaunched).
+    /// Judged by the fixes that arrived meanwhile (`AwayFixTracker`), not by the time away.
     private func applyReturn(from away: Date, now: Date = Date()) {
         guard var state = active, pendingFinish == nil else { return }
         guard StartGate.shouldApplyAwayRules(waitingForStart: state.waitingForStart) else { return }
-        let gap = now.timeIntervalSince(away)
-        switch GhostEligibility.sceneVerdict(presence: .background, duration: gap) {
-        case .ignore:
-            break
+        let nowOffset = now.timeIntervalSince(state.startedAt)
+        // An older snapshot (relaunch) has no tracker: rebuild one from the last stored point.
+        var tracker = state.away ?? AwayFixTracker(start: max(0, away.timeIntervalSince(state.startedAt)),
+                                                   lastFix: state.points.last)
+        switch tracker.verdict(at: nowOffset, maxImpliedSpeed: state.mode.fixProfile.maxImpliedSpeed) {
         case .end:
             cancelDrive(reason: .trackingGap)
-        case .pause:
-            let start = max(0, away.timeIntervalSince(state.startedAt))
-            state.pauses.append(DrivePause(start: start, end: start + gap))
-            state.backgroundedAt = nil
-            active = state
-            statusMessage = "Ghost Lap was away for \(TimeUtils.durationString(gap)). Timing carried on, but this run can no longer become your ghost."
-            persistActiveDrive()
+            return
+        case .pause(let hole):
+            if !state.pauses.contains(hole) { state.pauses.append(hole) }
+            state.away = nil
+            statusMessage = Self.awayHoleMessage(hole)
+        case .pending:
+            tracker.returnedAt = nowOffset
+            state.away = tracker
+        case .counts:
+            state.away = nil
         }
+        state.backgroundedAt = nil
+        active = state
+        persistActiveDrive()
+    }
+
+    static func awayHoleMessage(_ hole: DrivePause) -> String {
+        "Ghost Lap got no GPS for \(TimeUtils.durationString(hole.end - hole.start)) while it was in the background. Timing carried on, but this run can no longer become your ghost."
+    }
+
+    /// The newest accepted fix of this run as a breadcrumb-time point (stationary fixes add no breadcrumb).
+    private func newestFixPoint(_ state: ActiveDriveState) -> BreadcrumbPoint? {
+        if let loc = lastTrackFix, loc.timestamp > state.startedAt {
+            let t = loc.timestamp.timeIntervalSince(state.startedAt)
+            if t >= (state.points.last?.t ?? -1) {
+                return BreadcrumbPoint(lat: loc.coordinate.latitude, lon: loc.coordinate.longitude, t: t)
+            }
+        }
+        return state.points.last
+    }
+
+    /// Feeds one accepted fix to the background tracker (before it is appended, so a hole found here is already a
+    /// pause when the fix's distance is credited). After a return with a short silence open, this fix settles it.
+    private func noteAwayFix(_ loc: CLLocation, in state: inout ActiveDriveState) {
+        guard var tracker = state.away else { return }
+        let point = BreadcrumbPoint(lat: loc.coordinate.latitude, lon: loc.coordinate.longitude,
+                                    t: loc.timestamp.timeIntervalSince(state.startedAt))
+        let limit = state.mode.fixProfile.maxImpliedSpeed
+        if tracker.returnedAt != nil {
+            if let last = tracker.lastFix,
+               let hole = GhostEligibility.backgroundGapBreak(from: last, to: point, maxImpliedSpeed: limit),
+               !state.pauses.contains(hole) {
+                state.pauses.append(hole)
+                statusMessage = Self.awayHoleMessage(hole)
+            }
+            state.away = nil
+            return
+        }
+        let hadHole = tracker.broken != nil
+        tracker.noteFix(point, maxImpliedSpeed: limit)
+        if !hadHole, let hole = tracker.broken, !state.pauses.contains(hole) {
+            state.pauses.append(hole)
+        }
+        state.away = tracker
+    }
+
+    /// The pauses of a run that finished `duration` seconds in: scene holes so far plus a background stretch still
+    /// open at the finish (settled by the final point), only those that began before the arrival.
+    private func sessionPauses(_ state: ActiveDriveState, duration: TimeInterval,
+                               points: [BreadcrumbPoint]) -> [DrivePause] {
+        var all = state.pauses
+        if let tracker = state.away,
+           let hole = tracker.closingPause(arrival: duration, lastPoint: points.last,
+                                           maxImpliedSpeed: state.mode.fixProfile.maxImpliedSpeed),
+           !all.contains(hole) {
+            all.append(hole)
+        }
+        return DrivePolicy.pausesBefore(arrivalOffset: duration, all)
     }
 
     /// Keep the screen awake while a drive is running, and while the app is open and waiting to auto-start
@@ -349,7 +439,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     private func startTracking() {
         guard isAuthorized else { return }
         applyLocationSettings()
-        // Foreground only: the app has no background location mode, so updates stop when it is suspended.
+        // Idle: foreground only. During a session `applyLocationSettings` turned background updates on.
         if let locationSource {
             locationSource.start()
         } else {
@@ -384,6 +474,11 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         if manager.distanceFilter != filter { manager.distanceFilter = filter }
         if manager.activityType != activity { manager.activityType = activity }
         if manager.pausesLocationUpdatesAutomatically { manager.pausesLocationUpdatesAutomatically = false }
+        // Background location only for exactly the session the user started (When In Use; the blue indicator shows).
+        // Called again from `endActiveDriveState`, so stop, discard, auto-end, false start and errors all turn it off.
+        let background = LocationAccessPolicy.backgroundUpdates(sessionActive: driving)
+        if manager.allowsBackgroundLocationUpdates != background { manager.allowsBackgroundLocationUpdates = background }
+        if manager.showsBackgroundLocationIndicator != background { manager.showsBackgroundLocationIndicator = background }
         applyModeTuning()
     }
 
@@ -552,6 +647,84 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         updateIdleTimer()
     }
 
+    /// "Free drive": timing with no route (drive, walk or run; never a track). It starts at the tap, has no
+    /// destination, ghost or runaway guard, and runs until Stop, which saves it under the route whose start and
+    /// destination it matches or offers to save it as a new route (`saveFreeDrive`).
+    func startFreeDrive(at date: Date = Date(), mode: ActivityMode? = nil) {
+        guard active == nil else { return }
+        var runMode = mode.map { $0.isSelectable ? $0 : .drive } ?? selectedMode
+        if runMode == .track { runMode = .drive }
+        guard StoreRecoveryPolicy.canStartDrive(storeIsTemporary: storeIsTemporary) else {
+            statusMessage = StoreRecoveryPolicy.cannotStartMessage
+            return
+        }
+        statusMessage = nil
+        var state = ActiveDriveState(routeID: UUID(), routeName: "Free \(runMode.noun(count: 1))", startedAt: date,
+                                     autoStarted: false, points: [], distanceMeters: 0, waitingForStart: false,
+                                     activityRaw: runMode.storedRaw, isFreeDrive: true)
+        if let loc = lastLocation, abs(loc.timestamp.timeIntervalSince(date)) < 30 {
+            state.resetTrack(to: BreadcrumbPoint(lat: loc.coordinate.latitude, lon: loc.coordinate.longitude,
+                                                 t: 0, speed: BreadcrumbPoint.validSpeed(loc.speed),
+                                                 acc: loc.horizontalAccuracy >= 0 ? loc.horizontalAccuracy : nil))
+        }
+        kalman.reset(profile: runMode.kalmanProfile)
+        active = state
+        applyModeTuning()
+        lastResult = nil
+        liveGap.reset()
+        ghostDelta = nil
+        ghostTrend = .steady
+        ghostVoiceOver = nil
+        ghostTotalDuration = nil
+        lastWarned = [:]
+        lapTimer = nil
+        trackStatus = nil
+        trackBestProfile = nil
+        trackBestLap = nil
+        refreshPatterns()
+        persistActiveDrive()
+        startTracking()
+        startGuardLoop()
+        updateIdleTimer()
+    }
+
+    /// Saves a free drive: under the matching route as a normal run (recomputed there like any run), or, when no
+    /// route matches, as a run with no route while the new-route sheet asks for a name (Save) or Discard.
+    private func saveFreeDrive(state: ActiveDriveState, arrival: Date, duration: TimeInterval,
+                               points: [BreadcrumbPoint], arrivalFix: CLLocation?, container: ModelContainer) {
+        let mode = state.mode
+        if let why = RouteFiling.freeDriveReject(duration: duration, points: points, onFoot: mode.isOnFoot, policy: policy) {
+            statusMessage = why.message
+            return
+        }
+        let pauses = sessionPauses(state, duration: duration, points: points)
+        let smoothedPoints = state.smoothed.count == state.points.count
+            ? trackWithLastFix(state, duration: duration, fix: arrivalFix, base: state.smoothed)
+            : points
+        let distance = Breadcrumbs.length(of: smoothedPoints, excluding: pauses)
+        let eligible = GhostEligibility.isEligible(scenePauses: pauses, points: points, arrivalOffset: duration)
+        let routes = allRoutes()
+        let outcome = RouteFiling.freeDriveOutcome(points: points, routes: DriveFiling.candidates(routes), policy: policy)
+        let drive = Drive(departure: state.startedAt, arrival: arrival, breadcrumbs: points,
+                          distanceMeters: distance, wasAutoStarted: false, route: nil,
+                          ghostEligible: eligible, savedAnyway: false, activityRaw: state.activityRaw)
+        container.mainContext.insert(drive)
+        if case .fileUnder(let match)? = outcome, let route = routes.first(where: { $0.id == match.id }) {
+            let prior = route.stats(for: mode)
+            DriveFiling.file(drive, under: route, context: container.mainContext)
+            let wasBest = drive.countsTowardGhost(in: mode) && (prior == nil || duration < (prior?.best ?? .infinity))
+            lastResult = DriveResult(routeName: route.name, duration: duration, wasBest: wasBest,
+                                     previousBest: prior?.best, average: prior?.average, autoStarted: false,
+                                     note: drive.savedAnyway ? DrivePolicy.saveAnywayNote : nil, driveID: drive.id)
+            statusMessage = "Saved under \u{201C}\(route.name)\u{201D}: it started and ended at that route's start and destination."
+        } else {
+            try? container.mainContext.save()
+            pendingNewRoute = NewRouteOffer(driveID: drive.id,
+                                            suggestedName: RouteFiling.suggestedName(mode: mode, date: state.startedAt),
+                                            currentRouteName: nil, noun: mode.noun(count: 1))
+        }
+    }
+
     /// Stop timing. The drive is saved only if `DrivePolicy.completion` says it really reached the
     /// destination and looks like a real run; anything else is thrown away with a message.
     /// - Parameter forceSave: the driver chose "Save anyway" after stopping away from the destination. Such a run is saved
@@ -588,6 +761,15 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             stopTrackingIfIdle()
         }
 
+        if state.isFreeDrive, let container {
+            let duration = arrival.timeIntervalSince(state.startedAt)
+            saveFreeDrive(state: state, arrival: arrival, duration: duration,
+                          points: trackWithLastFix(state, duration: duration, fix: arrivalFix),
+                          arrivalFix: arrivalFix, container: container)
+            if let reason { statusMessage = reason }
+            return
+        }
+
         guard let container, let route = fetchRoute(id: state.routeID) else {
             statusMessage = "Route was deleted, so this drive wasn't saved."
             return
@@ -612,7 +794,6 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             guard forceSave, DrivePolicy.canSaveAnyway(why) else {
                 statusMessage = why.message
                 // Also shown in the snackbar by the report button, so it is seen without scrolling.
-                reportNotice = ReportNotice(kind: .refused, message: why.message)
                 return
             }
             savedAnyway = true
@@ -620,8 +801,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
 
         // No distance is credited across a pause, and a paused run can never become the ghost. Pauses that began after the
         // arrival (the app was away while the finish waited for the unlock) are not part of the drive (R4-M1).
-        // Eligibility is `GhostEligibility`: only true background time or a path-breaking GPS hole excludes the run.
-        let pauses = DrivePolicy.pausesBefore(arrivalOffset: duration, state.pauses)
+        // Eligibility is `GhostEligibility`: only a hole in the track (no fixes in the background that the track cannot
+        // bridge, or a path-breaking GPS gap) excludes the run; background time with fixes flowing does not.
+        let pauses = sessionPauses(state, duration: duration, points: points)
         // Saved distance = the smoothed track (same as the live readout); timing and policy use the raw `points`.
         let smoothedPoints = state.smoothed.count == state.points.count
             ? trackWithLastFix(state, duration: duration, fix: arrivalFix, base: state.smoothed)
@@ -694,6 +876,11 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             _ = cancelDrive(byUser: false)
             return
         }
+        // A free drive has no destination: Stop saves it and files it (`saveFreeDrive`).
+        if active?.isFreeDrive == true {
+            finishDrive(arrival: Date())
+            return
+        }
         guard let state = active, let route = fetchRoute(id: state.routeID) else {
             finishDrive()
             return
@@ -712,7 +899,21 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         case .finishNow:
             finishDrive(arrival: now)
         case .showOffer:
-            if case .offerSaveAnyway(let why) = decision { stopOffer = StopOffer(arrival: now, reason: why) }
+            if case .offerSaveAnyway(let why) = decision {
+                var offer = StopOffer(arrival: now, reason: why)
+                if why == .didNotReachDestination {
+                    let track = trackWithLastFix(state, duration: duration, fix: lastLocation)
+                    if let first = track.first?.geo, let last = track.last?.geo {
+                        switch RouteFiling.endMismatch(start: first, end: last, currentRouteID: route.id,
+                                                       routes: DriveFiling.candidates(allRoutes()),
+                                                       policy: policy) {
+                        case .offerMove(let other): offer.moveTo = other
+                        case .offerNewRouteOrKeep: offer.offersNewRoute = true
+                        }
+                    }
+                }
+                stopOffer = offer
+            }
         case .blockedMoving:
             // The "Save anyway?" dialog has a Discard button, so it waits until the car has stopped.
             reportNotice = ReportNotice(kind: .refused, message: DriveSafety.pullOverToStopMessage)
@@ -728,6 +929,77 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
 
     /// "Keep driving": drop the offer, the drive carries on.
     func dismissStopOffer() { stopOffer = nil }
+
+    /// "Save under <other route>": saved like "Save anyway", then filed under the route whose start and destination
+    /// it matched (eligibility, alternate group and bests recomputed there).
+    func saveStopOfferMoving(_ offer: StopOffer) {
+        guard active != nil, let target = offer.moveTo else { return }
+        stopOffer = nil
+        finishDrive(arrival: offer.arrival, forceSave: true)
+        guard let container, let id = lastResult?.driveID, let drive = fetchDrive(id: id),
+              let route = fetchRoute(id: target.id) else { return }
+        DriveFiling.file(drive, under: route, context: container.mainContext)
+        lastResult = DriveResult(routeName: route.name, duration: drive.duration, wasBest: route.stats(for: drive.activity)?.bestID == drive.id,
+                                 previousBest: nil, average: nil, autoStarted: drive.wasAutoStarted,
+                                 note: drive.savedAnyway ? DrivePolicy.saveAnywayNote : nil, driveID: drive.id)
+    }
+
+    /// "Save as new route": saved like "Save anyway", then the new-route sheet opens for it (Keep leaves it here).
+    func saveStopOfferAsNewRoute(_ offer: StopOffer) {
+        guard let state = active else { return }
+        stopOffer = nil
+        finishDrive(arrival: offer.arrival, forceSave: true)
+        guard let id = lastResult?.driveID else { return }
+        lastResult = nil   // the new-route sheet comes first (two sheets cannot show at once)
+        pendingNewRoute = NewRouteOffer(driveID: id,
+                                        suggestedName: RouteFiling.suggestedName(mode: state.mode, date: state.startedAt),
+                                        currentRouteName: state.routeName, noun: state.mode.noun(count: 1))
+    }
+
+    /// The new-route sheet's Save: makes the route from the run and files the run as its first run.
+    /// - Returns: the new route's id (the Drive tab selects it).
+    @discardableResult
+    func saveNewRoute(_ offer: NewRouteOffer, name: String) -> UUID? {
+        pendingNewRoute = nil
+        guard let container, let drive = fetchDrive(id: offer.driveID) else { return nil }
+        let clean = RouteFiling.cleanName(name, fallback: offer.suggestedName)
+        guard let route = DriveFiling.makeRoute(from: drive, name: clean, context: container.mainContext) else { return nil }
+        syncGeofences()
+        statusMessage = "Saved \u{201C}\(route.name)\u{201D} with this \(drive.activity.noun(count: 1)) as its first run."
+        return route.id
+    }
+
+    /// The new-route sheet's other choice: Keep (a run already on a route stays there) or Discard (a free drive).
+    func declineNewRoute(_ offer: NewRouteOffer) {
+        pendingNewRoute = nil
+        guard offer.currentRouteName == nil, let container, let drive = fetchDrive(id: offer.driveID),
+              drive.route == nil else { return }
+        container.mainContext.delete(drive)
+        try? container.mainContext.save()
+        statusMessage = "Discarded. Nothing was saved."
+    }
+
+    /// Every saved route (for filing). Empty while the store is locked.
+    private func allRoutes() -> [SavedRoute] {
+        guard let container else { return [] }
+        return (try? container.mainContext.fetch(FetchDescriptor<SavedRoute>())) ?? []
+    }
+
+    private func fetchDrive(id: UUID) -> Drive? {
+        guard let container else { return nil }
+        let descriptor = FetchDescriptor<Drive>(predicate: #Predicate<Drive> { $0.id == id })
+        return (try? container.mainContext.fetch(descriptor))?.first
+    }
+
+    /// A free drive saved but never filed (the app closed with the new-route sheet open): offer it again.
+    private func offerUnfiledFreeDrive() {
+        guard pendingNewRoute == nil, protectedDataAvailable, let container,
+              let drives = try? container.mainContext.fetch(FetchDescriptor<Drive>(sortBy: [SortDescriptor(\.departure, order: .reverse)])),
+              let unfiled = drives.first(where: { $0.route == nil }) else { return }
+        pendingNewRoute = NewRouteOffer(driveID: unfiled.id,
+                                        suggestedName: RouteFiling.suggestedName(mode: unfiled.activity, date: unfiled.departure),
+                                        currentRouteName: nil, noun: unfiled.activity.noun(count: 1))
+    }
 
     /// True when a fresh fix shows the car moving. Discarding a drive is blocked then (`DriveSafety`).
     var isMovingNow: Bool {
@@ -893,10 +1165,10 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         guard active == nil,
               let data = storage?.readActiveDrive(),
               let state = try? JSONDecoder().decode(ActiveDriveState.self, from: data) else { return }
-        // The app cannot track in the background, so a snapshot whose last GPS fix is old means the run
-        // has a hole in it (the app was closed or suspended). Do not resume it.
+        // A session tracks in the background, so a snapshot whose last GPS fix is old means the app was closed (or
+        // iOS ended it) and the run has a hole in it. More than 5 minutes: do not resume it.
         let silence = Date().timeIntervalSince(state.lastFixAt ?? state.startedAt)
-        if fetchRoute(id: state.routeID) == nil {
+        if !state.isFreeDrive, fetchRoute(id: state.routeID) == nil {
             storage?.deleteActiveDrive()
             return
         }
@@ -940,6 +1212,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         kalman.reset()
         state.pauses = []
         state.backgroundedAt = nil
+        state.away = nil
         active = state
         backgroundedAt = nil
         prepareGhost(for: route)
@@ -1272,6 +1545,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             }
             // Fixes from before the official start (an auto-start interpolated between them) are not part of the run.
             for loc in trackFixes where loc.timestamp > state.startedAt {
+                noteAwayFix(loc, in: &state)
                 if appendTrackFix(loc, to: &state) {
                     pointsSincePersist += 1
                 }
@@ -1414,7 +1688,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             statusMessage = "This route is no longer a track, so the session wasn't saved."
             return
         }
-        let pauses = DrivePolicy.pausesBefore(arrivalOffset: duration, state.pauses)
+        let pauses = sessionPauses(state, duration: duration, points: points)
         let laps = LapStats.excludingPauses(LapTimer.laps(points: points, layout: layout), pauses: pauses)
         guard let sessionBest = LapStats.best(laps) else {
             statusMessage = "No complete lap, so this session wasn't saved."
@@ -1442,7 +1716,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     }
 
     private func handleExit(regionID: String) {
-        guard regionID.hasPrefix(Self.startPrefix), active == nil,
+        // Auto-start only while the app is open: nothing starts tracking from the background.
+        guard regionID.hasPrefix(Self.startPrefix), active == nil, isForeground,
               let id = UUID(uuidString: String(regionID.dropFirst(Self.startPrefix.count))),
               let route = fetchRoute(id: id) else { return }
         startDrive(route: route, auto: true)
