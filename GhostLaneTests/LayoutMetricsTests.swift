@@ -2,23 +2,31 @@ import XCTest
 @testable import GhostLane
 
 final class LayoutMetricsTests: XCTestCase {
-    func testPillSitsLowOnAHomeIndicatorPhone() {
-        // 34 pt home-indicator safe area: padding goes negative so the pill reaches into it.
-        XCTAssertEqual(TabBarPlacement.bottomPadding(safeAreaBottom: 34), -16)
-        XCTAssertEqual(TabBarPlacement.pillBottomToScreenEdge(safeAreaBottom: 34), 18)
-        // The old fixed 8 pt padding left 8 + 34 = 42 pt under the pill.
-        XCTAssertLessThan(TabBarPlacement.pillBottomToScreenEdge(safeAreaBottom: 34), 42 - 20)
+    func testBandIsAnHonestPositiveHeightOnAHomeIndicatorPhone() {
+        XCTAssertEqual(TabBarPlacement.bandBottomPadding(safeAreaBottom: 34), 20)
+        XCTAssertEqual(TabBarPlacement.bandHeight(safeAreaBottom: 34), 8 + 66 + 20)
+        XCTAssertEqual(TabBarPlacement.pillBottomToScreenEdge(safeAreaBottom: 34), 20)
+        // Clear of the home indicator (about 13 pt), lower than cd3c01e's 8 + 34 = 42 pt.
+        XCTAssertGreaterThan(TabBarPlacement.pillBottomToScreenEdge(safeAreaBottom: 34), 13)
+        XCTAssertLessThan(TabBarPlacement.pillBottomToScreenEdge(safeAreaBottom: 34), 42)
     }
 
-    func testPillOnAPhoneWithoutAHomeIndicator() {
-        XCTAssertEqual(TabBarPlacement.bottomPadding(safeAreaBottom: 0), 12)
-        XCTAssertEqual(TabBarPlacement.pillBottomToScreenEdge(safeAreaBottom: 0), 12)
-        XCTAssertEqual(TabBarPlacement.bottomPadding(safeAreaBottom: -5), 12, "never trusts a negative inset")
+    func testBandWithoutAHomeIndicator() {
+        XCTAssertEqual(TabBarPlacement.bandBottomPadding(safeAreaBottom: 0), 12)
+        XCTAssertEqual(TabBarPlacement.bandHeight(safeAreaBottom: 0), 8 + 66 + 12)
     }
 
-    func testPillNeverEndsBelowTheScreenEdge() {
-        for safe in stride(from: 0.0, through: 60.0, by: 1.0) {
-            XCTAssertGreaterThanOrEqual(TabBarPlacement.pillBottomToScreenEdge(safeAreaBottom: safe), 12)
+    func testPaddingIsNeverNegativeAndTheBandAlwaysCoversThePill() {
+        for safe in stride(from: -5.0, through: 60.0, by: 1.0) {
+            XCTAssertGreaterThan(TabBarPlacement.bandBottomPadding(safeAreaBottom: safe), 0)
+            XCTAssertGreaterThanOrEqual(TabBarPlacement.bandHeight(safeAreaBottom: safe), TabBarPlacement.pillHeight + TabBarPlacement.topGap)
+        }
+    }
+
+    func testModePickerSitsAboveTheBand() {
+        for safe in [0.0, 34.0] {
+            XCTAssertGreaterThan(TabBarPlacement.pickerBottomOffset(safeAreaBottom: safe),
+                                 TabBarPlacement.bandHeight(safeAreaBottom: safe))
         }
     }
 
@@ -40,7 +48,7 @@ final class LayoutMetricsTests: XCTestCase {
     func testMapStillHasRoomOnA61InchPhoneWithMarkerAndStop() {
         // 844 pt screen: leaves a usable map between the stats card and the marker button (rule 6.17).
         XCTAssertGreaterThan(DriveScreenBudget.mapHeight, 300)
-        XCTAssertEqual(DriveScreenBudget.tabBand, 66 + 8 - 16)
+        XCTAssertEqual(DriveScreenBudget.tabBand, 66 + 8 + 20)
     }
 
     func testSharedStrokeAndRoundButtonSize() {

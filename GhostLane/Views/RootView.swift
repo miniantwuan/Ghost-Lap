@@ -35,34 +35,71 @@ struct RootView: View {
     /// `activityMode` value (`AppMode.selected`).
     @AppStorage(AppMode.storageKey) private var modeRaw: String = ""
 
+    /// Center-tab hold state and the picker chips' frames. Kept here (not in ModeTabBar) because the picker is
+    /// drawn as a top-level overlay of this view, above everything.
+    @State private var hold = TabHoldMachine()
+    @State private var chipFrames: [AppMode: CGRect] = [:]
+
+    private var displayedMode: AppMode {
+        ModeTabBar.displayedMode(sessionActive: coordinator.active != nil,
+                                 sessionMode: coordinator.sessionMode.appMode, modeRaw: modeRaw)
+    }
+
+    /// DEBUG UI tests only: keep the picker visible for a still screenshot (`-uitest-show-mode-picker`).
+    private var forcePickerVisible: Bool {
+        #if DEBUG
+        return UITestLaunch.showModePicker
+        #else
+        return false
+        #endif
+    }
+
     var body: some View {
         // Custom container only — no system `TabView`, so iOS 26 cannot draw a second Liquid Glass tab bar.
-        ZStack {
-            tabRoot(.history) { HistoryView() }
-            tabRoot(.plan) { PlanView() }
-            tabRoot(.drive) { DriveView() }
-            tabRoot(.markers) { MarkersView() }
-            tabRoot(.routes) { RoutesView() }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.background)
-        .environment(\.rootTab, tab)
-        // The bar itself is the inset (an opaque Theme.background band with the glass pill inside).
-        // NavigationStack inherits this safe area, so ads and Drop a marker stack directly above
-        // the band with no extra spacer. The old Color.clear + overlay did not propagate reliably.
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        // A VStack, not a safeAreaInset: the tab roots' frames END at the top of the band, so no screen (Drive's
+        // Stop and marker stack, the drive detail's scroll view) depends on an inset propagating through a
+        // NavigationStack. The bottom container safe area is ignored on the whole stack, so the band is laid out
+        // down to the screen edge with a real, positive height (`TabBarPlacement.bandHeight`).
+        VStack(spacing: 0) {
+            ZStack {
+                tabRoot(.history) { HistoryView() }
+                tabRoot(.plan) { PlanView() }
+                tabRoot(.drive) { DriveView() }
+                tabRoot(.markers) { MarkersView() }
+                tabRoot(.routes) { RoutesView() }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .environment(\.rootTab, tab)
+
             ModeTabBar(tab: $tab,
                        modeRaw: $modeRaw,
                        sessionActive: coordinator.active != nil,
-                       sessionMode: coordinator.sessionMode.appMode)
+                       sessionMode: coordinator.sessionMode.appMode,
+                       hold: $hold,
+                       chipFrames: chipFrames)
         }
+        .background(Theme.background)
+        // The hold picker is a top-level overlay above everything (tabs and band), bottom-aligned just above the
+        // band. Nothing clips it; it is invisible until the hold fires and hidden again on release.
+        .overlay(alignment: .bottom) {
+            ModePickerOverlay(hold: hold, mode: displayedMode, forceVisible: forcePickerVisible)
+                .padding(.horizontal, ModeTabBarMetrics.sideMargin)
+                .padding(.bottom, ModeTabBarMetrics.pickerBottomOffset)
+                .zIndex(100)
+        }
+        .ignoresSafeArea(.container, edges: .bottom)
+        .coordinateSpace(.named(ModeTabBar.space))
+        .onPreferenceChange(ModeChipFramesKey.self) { chipFrames = $0 }
         .onAppear {
             SegmentCleanup.run(in: modelContext)
             coordinator.setPresence(Self.presence(scenePhase))
             // First launch: show the system When In Use prompt. requestPermissions() is a no-op after that.
-            if LocationAccessPolicy.shouldRequestOnLaunch(coordinator.authState) {
+            if LocationAccessPolicy.shouldRequestOnLaunch(coordinator.authState), !Self.isUITest {
                 coordinator.requestPermissions()
             }
+            #if DEBUG
+            UITestHarness.startIfRequested(coordinator: coordinator)
+            #endif
         }
         .onChange(of: scenePhase) { _, newPhase in
             coordinator.setPresence(Self.presence(newPhase))
@@ -70,6 +107,15 @@ struct RootView: View {
         .onChange(of: modeRaw) {
             coordinator.selectedModeChanged()
         }
+    }
+
+    /// UI tests (DEBUG only) skip the launch permission prompt; the workflow grants location with simctl.
+    private static var isUITest: Bool {
+        #if DEBUG
+        return UITestLaunch.isUITest
+        #else
+        return false
+        #endif
     }
 
     /// Every tab root stays mounted. Inactive tabs are invisible and not hit-testable, and they

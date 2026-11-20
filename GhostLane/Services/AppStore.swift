@@ -97,6 +97,15 @@ final class AppStore {
 
     private func open(allowWait: Bool) {
         let schema = Schema(versionedSchema: GhostLaneCurrentSchema.self)
+        #if DEBUG
+        // UI tests only (`-uitest-demo`): a seeded in-memory store, never the user's files. Not temporary, so a
+        // drive can start (the screenshots need a free drive running).
+        if UITestLaunch.isUITest, let demo = try? UITestHarness.makeDemoContainer(schema: schema) {
+            DriveCoordinator.shared.configure(container: demo, storeIsTemporary: false, storage: nil)
+            phase = .ready(demo, problem: nil)
+            return
+        }
+        #endif
         var problem = StoreRecoveryPolicy.bannerText
         if let storage = try? ProtectedStorage.standard(), let report = try? storage.prepare() {
             if report.isSecure {

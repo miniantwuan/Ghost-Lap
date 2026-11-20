@@ -149,3 +149,9 @@ TestFlight and Xcode builds always use Google's **test** ads, labelled "Test Ad"
 
 - In the name field or the address search field, swipe down on the form to dismiss the keyboard, or tap the keyboard **Done** button.
 - In a start/destination sheet, Done in the navigation bar closes the sheet; keyboard Done only dismisses the keyboard.
+
+## Tab band and visual gate (after 23af9f5)
+
+- Start a free drive on a 6.1" phone: Drop a marker sits directly above Stop, both fully above the tab pill with a small gap; Stop is not hidden behind the bar and both respond to a tap. Scroll History, Routes, Plan and Markers to the bottom: the last row ends above the band, nothing behind it.
+- Touch and hold the center tab: the Drive / Walk/Run / Track boxes appear above the pill while you hold, sliding still switches the mode, and the boxes vanish when you lift.
+- In Codemagic, start **iOS UI screenshots (simulator, no signing)** (`ios-ui-screenshots`). On the build page, Artifacts lists screenshots.zip, the PNGs (01-drive-idle ... 09-markers) and UITestResults.xcresult. A red build means a layout assertion failed; the screenshot of that screen shows why.

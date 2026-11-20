@@ -145,6 +145,7 @@ struct HistoryView: View {
                     } label: {
                         DriveRow(drive: drive, isBest: drive.id == bestID)
                     }
+                    .accessibilityIdentifier(AccessibilityID.historyDriveRow)
                     .listRowBackground(Theme.card)
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button("Delete", systemImage: "trash", role: .destructive) {

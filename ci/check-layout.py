@@ -1,23 +1,24 @@
 #!/usr/bin/env python3
-"""Layout guards for the Drive screen, the drive detail screen and the tab pill (rule 6.17).
+"""Layout and visual-gate guards for the Drive screen, the drive detail, the tab band and the UI tests (rule 6.17).
 
-Anthony's on-device notes found: an empty ~50 pt band under the pill, a Segments row the bar cut off, an
-off-center pencil, a ~120 pt Stop wider than the pill, map buttons without the card stroke, and a tall title.
-This check keeps those fixed (comments and string literals are ignored):
+Anthony's device notes found layout bugs Linux checks kept missing (23af9f5: Stop behind the pill, the hold picker
+invisible). This check keeps the fixes in place and the visual gate wired (comments and strings are ignored):
 
-  * ModeTabBar: side margin comes from DriveControlMetrics, the bottom padding from TabBarPlacement
-    (no fixed `bottomFloat`), so the pill sits low and the band stays short.
-  * DriveView: Stop uses DriveControlMetrics.stopHeight inside a stack with ModeTabBarMetrics.sideMargin (same
-    width as the pill), is not `.borderedProminent`; Drop a marker is drawn in the same stack, above Stop,
-    gated by MarkerDropVisibility.showsButton(session:); the nav bar is hidden for a compact title.
-  * More and orientation buttons use mapRoundButtonChrome(), and the stats card and those buttons stroke with
-    Theme.cardStrokeWidth (no hard-coded lineWidth with cardStroke).
-  * DriveDetailView: the body scrolls (ScrollView) with a bottom content margin, and has no
-    ignoresSafeArea, so the Segments row clears the bar.
-  * The pencil uses the shared ToolbarCircleIcon (no `minWidth: 44` label).
-  * Only the allowed files may use ignoresSafeArea on the bottom edge.
+  * RootView stacks the tab roots and ModeTabBar in a VStack (no bottom safeAreaInset for the bar), ignores only
+    the bottom CONTAINER safe area, and draws ModePickerOverlay as a top-level overlay with a zIndex.
+  * ModeTabBar: no negative bottom padding; the band's padding is TabBarPlacement.bandBottomPadding; the picker is
+    not inside the band; the side margin comes from DriveControlMetrics.
+  * DriveView: Drop a marker above Stop in `driveBottomStack`, a bottom safeAreaInset of the live screen, with the
+    pill's side margins and no offsets; Stop uses DriveControlMetrics.stopHeight (not .borderedProminent); the
+    marker is gated by MarkerDropVisibility.showsButton(session:); compact title; shared map-button stroke;
+    north-up re-applies a heading-0 camera.
+  * DriveDetailView scrolls with a bottom content margin and has the Segments add/edit controls.
+  * Accessibility identifiers: every AccessibilityID is set by a view, and GhostLaneUITests' copy matches.
+  * The UI-test target and scheme exist (project.yml, project.pbxproj), every UITest harness use in the app is
+    inside #if DEBUG, and codemagic.yaml has the ios-ui-screenshots workflow (no signing, no publishing, PNG and
+    .xcresult artifacts).
 
-    python3 ci/check-layout.py              # scan GhostLane/Views
+    python3 ci/check-layout.py              # scan the repository
     python3 ci/check-layout.py --self-test  # check the scanner on built-in samples
 """
 
@@ -100,15 +101,49 @@ def block(cleaned: str, anchor: str) -> str | None:
     return None
 
 
+NEG_BOTTOM = re.compile(r"\.padding\(\s*\.bottom\s*,\s*-")
+
+
 def check_tabbar(path: str, src: str) -> list[str]:
     c = blank(src)
     errs: list[str] = []
-    if "bottomFloat" in c:
-        errs.append(f"{path}: fixed bottomFloat is gone; use TabBarPlacement.bottomPadding (pill sits low)")
+    if "bottomFloat" in c or "TabBarPlacement.bottomPadding(" in c:
+        errs.append(f"{path}: use TabBarPlacement.bandBottomPadding (positive); the old fixed/negative padding is gone")
+    if NEG_BOTTOM.search(c):
+        errs.append(f"{path}: negative bottom padding on the band makes its height dishonest (23af9f5 regression)")
     if "DriveControlMetrics.sideMargin" not in c:
         errs.append(f"{path}: ModeTabBarMetrics.sideMargin must come from DriveControlMetrics.sideMargin (Stop shares it)")
-    if "TabBarPlacement.bottomPadding" not in c or ".padding(.bottom, ModeTabBarMetrics.bottomPadding)" not in c:
-        errs.append(f"{path}: the band's bottom padding must be ModeTabBarMetrics.bottomPadding (TabBarPlacement)")
+    if "TabBarPlacement.bandBottomPadding" not in c or ".padding(.bottom, ModeTabBarMetrics.bottomPadding)" not in c:
+        errs.append(f"{path}: the band's bottom padding must be ModeTabBarMetrics.bottomPadding (bandBottomPadding)")
+    bar = block(c, "struct ModeTabBar: View")
+    if bar is None:
+        errs.append(f"{path}: struct ModeTabBar not found")
+    elif "ModePickerOverlay" in bar or "pickerChip" in bar:
+        errs.append(f"{path}: the hold picker must not live inside the band (RootView draws ModePickerOverlay)")
+    overlay = block(c, "struct ModePickerOverlay")
+    if overlay is None or "AccessibilityID.modeHoldOverlay" not in overlay:
+        errs.append(f"{path}: ModePickerOverlay with AccessibilityID.modeHoldOverlay is required")
+    if bar is not None and "AccessibilityID.tabBar" not in bar:
+        errs.append(f"{path}: the pill needs AccessibilityID.tabBar")
+    return errs
+
+
+def check_root(path: str, src: str) -> list[str]:
+    c = blank(src)
+    errs: list[str] = []
+    body = block(c, "var body: some View")
+    if body is None:
+        return [f"{path}: RootView body not found"]
+    if "VStack" not in body or "ModeTabBar(" not in body:
+        errs.append(f"{path}: RootView must stack the tab roots and ModeTabBar in a VStack (honest band height)")
+    sai = block(body, ".safeAreaInset(edge: .bottom")
+    if sai is not None and "ModeTabBar" in sai:
+        errs.append(f"{path}: the bar must not be a bottom safeAreaInset (it did not propagate on device)")
+    if ".ignoresSafeArea(.container, edges: .bottom)" not in body:
+        errs.append(f"{path}: RootView must ignore only the bottom container safe area so the band reaches the edge")
+    ov = block(body, ".overlay(alignment: .bottom)")
+    if ov is None or "ModePickerOverlay" not in ov or "zIndex" not in ov:
+        errs.append(f"{path}: the hold picker must be a top-level RootView overlay with a zIndex")
     return errs
 
 
@@ -123,25 +158,33 @@ def check_drive_view(path: str, src: str) -> list[str]:
             errs.append(f"{path}: Stop must use DriveControlMetrics.stopHeight (about 56 pt)")
         if "borderedProminent" in stop or re.search(r"minHeight:\s*7\d", stop):
             errs.append(f"{path}: Stop must not use .borderedProminent / a 72 pt minHeight (it rendered ~120 pt)")
+        if "AccessibilityID.driveStopButton" not in stop:
+            errs.append(f"{path}: Stop needs AccessibilityID.driveStopButton")
     screen = block(c, "private func drivingScreen")
     if screen is None:
         errs.append(f"{path}: drivingScreen not found")
     else:
-        pos_stop = screen.find("stopButton")
-        pos_report = screen.find("reportButton")
+        sai = block(screen, ".safeAreaInset(edge: .bottom")
+        if sai is None or "driveBottomStack" not in sai:
+            errs.append(f"{path}: the marker + Stop stack must be a bottom safeAreaInset of the live screen")
+    stack = block(c, "private var driveBottomStack")
+    if stack is None:
+        errs.append(f"{path}: driveBottomStack not found")
+    else:
+        pos_stop, pos_report = stack.find("stopButton"), stack.find("reportButton")
         if pos_stop < 0 or pos_report < 0:
-            errs.append(f"{path}: drivingScreen must draw reportButton and stopButton itself")
+            errs.append(f"{path}: driveBottomStack must hold reportButton and stopButton")
         elif pos_report > pos_stop:
             errs.append(f"{path}: Drop a marker must be above Stop")
-        if "ModeTabBarMetrics.sideMargin" not in screen:
+        if "ModeTabBarMetrics.sideMargin" not in stack:
             errs.append(f"{path}: the Stop stack must use ModeTabBarMetrics.sideMargin (same width as the pill)")
-        if "DriveControlMetrics.stackSpacing" not in screen:
-            errs.append(f"{path}: the Stop stack must use DriveControlMetrics.stackSpacing")
+        if ".offset(" in stack or NEG_BOTTOM.search(stack):
+            errs.append(f"{path}: no manual offsets or negative padding in the Stop stack")
     if "MarkerDropVisibility.showsButton(session:" not in c:
         errs.append(f"{path}: Drop a marker must be gated by MarkerDropVisibility.showsButton(session:) (route and free drives)")
     report = block(c, "private var reportButton")
-    if report is None or "DriveControlMetrics.markerHeight" not in report:
-        errs.append(f"{path}: reportButton must use DriveControlMetrics.markerHeight")
+    if report is None or "DriveControlMetrics.markerHeight" not in report or "AccessibilityID.dropMarkerButton" not in report:
+        errs.append(f"{path}: reportButton must use DriveControlMetrics.markerHeight and AccessibilityID.dropMarkerButton")
     if ".toolbar(.hidden, for: .navigationBar)" not in c or "compactTitle" not in c:
         errs.append(f"{path}: the Drive screen uses a compact title row with the navigation bar hidden")
     for name in ("private var discardMenu", "private var orientationButton"):
@@ -168,10 +211,12 @@ def check_detail(path: str, src: str) -> list[str]:
     elif "contentMargins(.bottom" not in body:
         errs.append(f"{path}: the drive detail ScrollView needs a bottom contentMargins so the last row clears the bar")
     if "ignoresSafeArea" in c:
-        errs.append(f"{path}: the drive detail must not ignore the safe area (the bar's inset must apply)")
+        errs.append(f"{path}: the drive detail must not ignore the safe area")
     bar = block(src, "private var idleSegmentsBar")  # raw source: the accessibility labels are strings
     if bar is None or "Edit segments" not in bar or "Make a segment" not in bar:
         errs.append(f"{path}: the Segments header needs the add and edit controls")
+    elif "AccessibilityID.driveDetailSegments" not in bar:
+        errs.append(f"{path}: the Segments row needs AccessibilityID.driveDetailSegments")
     return errs
 
 
@@ -185,7 +230,7 @@ def check_editing(path: str, src: str) -> list[str]:
     return errs
 
 
-ALLOWED_BOTTOM_IGNORE = ("ModeTabBar.swift", "Theme.swift")
+ALLOWED_BOTTOM_IGNORE = ("ModeTabBar.swift", "Theme.swift", "RootView.swift")
 IGNORE = re.compile(r"ignoresSafeArea\s*\(([^)]*)\)")
 
 
@@ -200,41 +245,183 @@ def check_ignore(path: str, src: str) -> list[str]:
     return errs
 
 
-def scan(files: dict[str, str]) -> list[str]:
+ID_DECL = re.compile(r'static let (\w+) = "([^"]+)"')
+
+
+def check_ids(ids_src: str, ui_src: str, views: dict[str, str]) -> list[str]:
+    """Every AccessibilityID constant is used by a view, and the UI tests' UIID copy has the same strings."""
     errs: list[str] = []
-    for path, src in files.items():
+    app_ids = dict(ID_DECL.findall(ids_src))
+    if not app_ids:
+        return ["GhostLane/Logic/AccessibilityID.swift: no identifiers found"]
+    required = {"tabBar", "driveStopButton", "dropMarkerButton", "modeHoldOverlay"}
+    for name in sorted(required - set(app_ids)):
+        errs.append(f"AccessibilityID.{name} is required")
+    used = "\n".join(blank(v) for v in views.values())
+    for name in app_ids:
+        if f"AccessibilityID.{name}" not in used:
+            errs.append(f"AccessibilityID.{name} is declared but no view sets it")
+    if "AccessibilityID.tab(" not in used:
+        errs.append("tab buttons must set AccessibilityID.tab(_:)")
+    ui_values = set(ID_DECL.findall(ui_src) and dict(ID_DECL.findall(ui_src)).values())
+    for name, value in app_ids.items():
+        if value not in ui_values:
+            errs.append(f"GhostLaneUITests is missing identifier \"{value}\" (AccessibilityID.{name})")
+    for tab in ("history", "plan", "drive", "markers", "routes"):
+        if f"tab.{tab}" not in ui_values:
+            errs.append(f"GhostLaneUITests is missing identifier \"tab.{tab}\"")
+    return errs
+
+
+def check_ui_tests(ui_src: str) -> list[str]:
+    errs: list[str] = []
+    for needle, why in (
+        ("frame.intersects", "assert Stop / marker frames do not intersect the tab bar"),
+        ("isHittable", "assert Stop and the marker are hittable"),
+        ("modeHoldOverlay", "assert the hold overlay"),
+        (".keepAlways", "keep screenshot attachments"),
+        ("pngRepresentation", "write PNG files"),
+        ("-uitest-demo", "launch with demo data"),
+        ("-uitest-free-drive", "launch a free drive"),
+    ):
+        if needle not in ui_src:
+            errs.append(f"GhostLaneUITests: {why} ({needle})")
+    for shot in ("drive-idle", "free-drive", "mode-hold-overlay", "history", "drive-detail-segments", "routes", "plan",
+                 "markers"):
+        if shot not in ui_src:
+            errs.append(f"GhostLaneUITests: missing screenshot '{shot}'")
+    return errs
+
+
+def workflow_block(yaml_src: str, key: str) -> str | None:
+    m = re.search(rf"^  {re.escape(key)}:\s*$", yaml_src, re.M)
+    if not m:
+        return None
+    nxt = re.search(r"^  [A-Za-z0-9_-]+:\s*$", yaml_src[m.end():], re.M)
+    return yaml_src[m.start(): m.end() + (nxt.start() if nxt else len(yaml_src))]
+
+
+def check_workflow(yaml_src: str, script_src: str) -> list[str]:
+    errs: list[str] = []
+    wf = workflow_block(yaml_src, "ios-ui-screenshots")
+    if wf is None:
+        return ["codemagic.yaml: workflow ios-ui-screenshots is missing"]
+    for needle, why in (("ci/ui_screenshots.sh", "run ci/ui_screenshots.sh"),
+                        ("build/screenshots", "PNG artifacts"), (".xcresult", "the .xcresult artifact")):
+        if needle not in wf:
+            errs.append(f"codemagic.yaml ios-ui-screenshots: {why}")
+    for banned in ("app_store_connect", "ios_signing", "publishing", "xcode-project use-profiles"):
+        if banned in wf:
+            errs.append(f"codemagic.yaml ios-ui-screenshots must not use {banned} (no signing, no publishing)")
+    for needle, why in (("CODE_SIGNING_ALLOWED=NO", "build without signing"),
+                        ("-only-testing:GhostLaneUITests", "run only the UI tests"),
+                        ("pick_simulator.py --six-one", "pick a 6.1-inch iPhone"),
+                        ("-resultBundlePath", "keep the .xcresult"),
+                        ("TEST_RUNNER_SCREENSHOT_DIR", "pass the PNG folder to the tests")):
+        if needle not in script_src:
+            errs.append(f"ci/ui_screenshots.sh: {why} ({needle})")
+    return errs
+
+
+def check_project(project_yml: str, pbxproj: str, scheme_exists: bool) -> list[str]:
+    errs: list[str] = []
+    if "GhostLaneUITests:" not in project_yml or "bundle.ui-testing" not in project_yml:
+        errs.append("project.yml: GhostLaneUITests (bundle.ui-testing) target is missing")
+    if "com.apple.product-type.bundle.ui-testing" not in pbxproj:
+        errs.append("GhostLane.xcodeproj: the GhostLaneUITests target is missing (run tools/generate_xcodeproj.py)")
+    if not scheme_exists:
+        errs.append("GhostLane.xcodeproj: shared scheme GhostLaneUITests.xcscheme is missing")
+    return errs
+
+
+HARNESS = re.compile(r"\b(UITestHarness|UITestLaunch|UITestDemoData)\b")
+
+
+def check_debug_gate(path: str, src: str) -> list[str]:
+    """Harness files are wholly #if DEBUG; every other use sits inside an #if DEBUG block."""
+    c = blank(src)
+    if not HARNESS.search(c):
+        return []
+    if path.endswith(("UITestHarness.swift", "UITestDemoData.swift")):
+        first = next((l.strip() for l in src.splitlines() if l.strip()), "")
+        return [] if first == "#if DEBUG" else [f"{path}: the UI-test harness file must be wrapped in #if DEBUG"]
+    errs: list[str] = []
+    depth_debug: list[bool] = []
+    for i, line in enumerate(c.splitlines(), 1):
+        t = line.strip()
+        if t.startswith("#if"):
+            depth_debug.append(t == "#if DEBUG")
+            continue
+        if t.startswith("#else") and depth_debug:
+            depth_debug[-1] = False
+            continue
+        if t.startswith("#endif") and depth_debug:
+            depth_debug.pop()
+            continue
+        if HARNESS.search(line) and not any(depth_debug):
+            errs.append(f"{path}:{i}: UI-test harness use outside #if DEBUG (never ship it in Release)")
+    return errs
+
+
+def scan_repo(repo: Path) -> list[str]:
+    errs: list[str] = []
+    views = {str(p.relative_to(repo)): p.read_text(encoding="utf-8") for p in sorted((repo / VIEWS).rglob("*.swift"))}
+    for path, src in views.items():
         if path.endswith("ModeTabBar.swift"):
             errs += check_tabbar(path, src)
-        if path.endswith("DriveView.swift"):
+        if path.endswith("RootView.swift"):
+            errs += check_root(path, src)
+        if path.endswith("/DriveView.swift"):
             errs += check_drive_view(path, src)
         if path.endswith("DriveDetailView.swift"):
             errs += check_detail(path, src)
         if path.endswith("DriveEditing.swift"):
             errs += check_editing(path, src)
         errs += check_ignore(path, src)
+    for p in sorted((repo / "GhostLane").rglob("*.swift")):
+        errs += check_debug_gate(str(p.relative_to(repo)), p.read_text(encoding="utf-8"))
+    ui_files = sorted((repo / "GhostLaneUITests").rglob("*.swift"))
+    ui_src = "\n".join(p.read_text(encoding="utf-8") for p in ui_files)
+    if not ui_files:
+        errs.append("GhostLaneUITests/ has no Swift files")
+    ids = repo / "GhostLane/Logic/AccessibilityID.swift"
+    errs += check_ids(ids.read_text(encoding="utf-8") if ids.exists() else "", ui_src, views)
+    errs += check_ui_tests(ui_src)
+    script = repo / "ci/ui_screenshots.sh"
+    errs += check_workflow((repo / "codemagic.yaml").read_text(encoding="utf-8"),
+                           script.read_text(encoding="utf-8") if script.exists() else "")
+    errs += check_project((repo / "project.yml").read_text(encoding="utf-8"),
+                          (repo / "GhostLane.xcodeproj/project.pbxproj").read_text(encoding="utf-8"),
+                          (repo / "GhostLane.xcodeproj/xcshareddata/xcschemes/GhostLaneUITests.xcscheme").exists())
     return errs
 
 
-GOOD_DRIVE = '''
+GOOD_DRIVE = """
 struct DriveView: View {
     private var showsReportButton: Bool { MarkerDropVisibility.showsButton(session: coordinator.active, tab: rootTab) }
     var body: some View {
         content.toolbar(.hidden, for: .navigationBar).safeAreaInset(edge: .top) { compactTitle }
     }
     private func drivingScreen(_ s: Int) -> some View {
-        ZStack {
-            VStack(spacing: CGFloat(DriveControlMetrics.stackSpacing)) {
-                if showsReportButton { reportButton }
-                stopButton
-            }
-            .padding(.horizontal, ModeTabBarMetrics.sideMargin)
+        ZStack { map }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            driveBottomStack
         }
+    }
+    private var driveBottomStack: some View {
+        VStack(spacing: CGFloat(DriveControlMetrics.stackSpacing)) {
+            if showsReportButton { reportButton }
+            stopButton
+        }
+        .padding(.horizontal, ModeTabBarMetrics.sideMargin)
     }
     private var stopButton: some View {
         Button { } label: { Text("Stop").frame(height: CGFloat(DriveControlMetrics.stopHeight)) }
+            .accessibilityIdentifier(AccessibilityID.driveStopButton)
     }
     private var reportButton: some View {
         Button { } label: { Text("x").frame(height: CGFloat(DriveControlMetrics.markerHeight)) }
+            .accessibilityIdentifier(AccessibilityID.dropMarkerButton)
     }
     private var orientationButton: some View { Button { } label: { Image().mapRoundButtonChrome() } }
     private var discardMenu: some View { Menu { } label: { Image().mapRoundButtonChrome() } }
@@ -242,7 +429,52 @@ struct DriveView: View {
         switch choice { case .north(let c, let d): cam = MapCamera(heading: 0) }
     }
 }
-'''
+"""
+
+GOOD_BAR = """
+enum ModeTabBarMetrics { static let sideMargin = CGFloat(DriveControlMetrics.sideMargin)
+  static var bottomPadding: CGFloat { CGFloat(TabBarPlacement.bandBottomPadding(safeAreaBottom: 0)) } }
+struct ModeTabBar: View {
+    var body: some View { pill.padding(.bottom, ModeTabBarMetrics.bottomPadding)
+        .background(Theme.background.ignoresSafeArea(edges: .bottom)) }
+    private var pill: some View { HStack { }.accessibilityIdentifier(AccessibilityID.tabBar) }
+}
+struct ModePickerOverlay: View {
+    var body: some View { HStack { }.accessibilityIdentifier(AccessibilityID.modeHoldOverlay) }
+}
+"""
+
+GOOD_ROOT = """
+struct RootView: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack { tabs }
+            ModeTabBar(tab: $tab)
+        }
+        .overlay(alignment: .bottom) {
+            ModePickerOverlay(hold: hold).zIndex(100)
+        }
+        .ignoresSafeArea(.container, edges: .bottom)
+    }
+}
+"""
+
+GOOD_WF = """workflows:
+  simulator-build:
+    name: x
+  ios-ui-screenshots:
+    name: iOS UI screenshots
+    scripts:
+      - script: ./ci/ui_screenshots.sh
+    artifacts:
+      - build/screenshots/**/*.png
+      - build/UITestResults.xcresult
+  testflight:
+    integrations:
+      app_store_connect: key
+"""
+GOOD_SCRIPT = ("pick_simulator.py --six-one\nTEST_RUNNER_SCREENSHOT_DIR=x xcodebuild -resultBundlePath r "
+               "-only-testing:GhostLaneUITests CODE_SIGNING_ALLOWED=NO test\n")
 
 
 def self_test() -> int:
@@ -256,92 +488,148 @@ def self_test() -> int:
 
     expect("good drive", check_drive_view("DriveView.swift", GOOD_DRIVE), None)
     expect("big stop", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
-        "frame(height: CGFloat(DriveControlMetrics.stopHeight))", "frame(minHeight: 72)").replace(
-        'Button { } label: { Text("Stop")', 'Button { } label: { Text("Stop")')), "stopHeight")
+        "frame(height: CGFloat(DriveControlMetrics.stopHeight))", "frame(minHeight: 72)")), "stopHeight")
     expect("prominent stop", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
-        'Button { } label: { Text("Stop")', 'Button { } label: { Text("Stop")').replace(
-        "private var stopButton: some View {\n        Button", "private var stopButton: some View {\n        Button")
-        .replace('.frame(height: CGFloat(DriveControlMetrics.stopHeight)) }\n    }',
-                 '.frame(height: CGFloat(DriveControlMetrics.stopHeight)) }.buttonStyle(.borderedProminent)\n    }', 1)),
-        "borderedProminent")
+        ".accessibilityIdentifier(AccessibilityID.driveStopButton)",
+        ".accessibilityIdentifier(AccessibilityID.driveStopButton).buttonStyle(.borderedProminent)")), "borderedProminent")
     expect("stop not in pill margins", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
         ".padding(.horizontal, ModeTabBarMetrics.sideMargin)", ".padding(.horizontal, 16)")), "sideMargin")
+    expect("stack not an inset", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
+        ".safeAreaInset(edge: .bottom, spacing: 0) {\n            driveBottomStack\n        }",
+        ".overlay(alignment: .bottom) {\n            driveBottomStack\n        }")), "safeAreaInset")
+    expect("stack offset", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
+        ".padding(.horizontal, ModeTabBarMetrics.sideMargin)\n    }",
+        ".padding(.horizontal, ModeTabBarMetrics.sideMargin)\n        .offset(y: -90)\n    }")), "offsets")
     expect("marker below stop", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
-        "if showsReportButton { reportButton }\n                stopButton",
-        "stopButton\n                if showsReportButton { reportButton }")), "above Stop")
+        "if showsReportButton { reportButton }\n            stopButton",
+        "stopButton\n            if showsReportButton { reportButton }")), "above Stop")
     expect("old marker gate", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
         "MarkerDropVisibility.showsButton(session: coordinator.active, tab: rootTab)",
         "MarkerDropVisibility.showsButton(sessionActive: true, allowsMarkers: m, tab: rootTab)")), "showsButton(session:")
+    expect("no stop id", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
+        ".accessibilityIdentifier(AccessibilityID.driveStopButton)", "")), "driveStopButton")
     expect("bare map button", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
         "private var orientationButton: some View { Button { } label: { Image().mapRoundButtonChrome() } }",
         "private var orientationButton: some View { Button { } label: { Image() } }")), "orientationButton")
     expect("literal stroke", check_drive_view("DriveView.swift", GOOD_DRIVE + "\nx.stroke(Theme.cardStroke, lineWidth: 1)\n"),
            "cardStrokeWidth")
-    expect("stroke in comment ignored", check_drive_view("DriveView.swift", GOOD_DRIVE + "\n// stroke(Theme.cardStroke, lineWidth: 1)\n"), None)
+    expect("stroke in comment ignored",
+           check_drive_view("DriveView.swift", GOOD_DRIVE + "\n// stroke(Theme.cardStroke, lineWidth: 1)\n"), None)
     expect("no north camera", check_drive_view("DriveView.swift", GOOD_DRIVE.replace("heading: 0", "heading: h")), "north-up")
-    expect("nav bar shown", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(".toolbar(.hidden, for: .navigationBar)", "")),
-           "compact title")
 
-    good_bar = '''
-enum ModeTabBarMetrics { static let sideMargin = CGFloat(DriveControlMetrics.sideMargin)
-  static var bottomPadding: CGFloat { CGFloat(TabBarPlacement.bottomPadding(safeAreaBottom: 0)) } }
-struct ModeTabBar { var body: some View { pill.padding(.bottom, ModeTabBarMetrics.bottomPadding)
-  .background(Theme.background.ignoresSafeArea(edges: .bottom)) } }
-'''
-    expect("good bar", check_tabbar("ModeTabBar.swift", good_bar), None)
-    expect("fixed float", check_tabbar("ModeTabBar.swift", good_bar + "\nlet bottomFloat = 8\n"), "bottomFloat")
-    expect("bar margin literal", check_tabbar("ModeTabBar.swift", good_bar.replace(
+    expect("good bar", check_tabbar("ModeTabBar.swift", GOOD_BAR), None)
+    expect("negative padding", check_tabbar("ModeTabBar.swift", GOOD_BAR.replace(
+        "pill.padding(.bottom, ModeTabBarMetrics.bottomPadding)",
+        "pill.padding(.bottom, ModeTabBarMetrics.bottomPadding).padding(.bottom, -16)")), "negative")
+    expect("old placement", check_tabbar("ModeTabBar.swift", GOOD_BAR + "\nlet x = TabBarPlacement.bottomPadding(safeAreaBottom: 34)\n"),
+           "bandBottomPadding")
+    expect("picker in band", check_tabbar("ModeTabBar.swift", GOOD_BAR.replace(
+        ".background(Theme.background.ignoresSafeArea(edges: .bottom)) }",
+        ".background(Theme.background.ignoresSafeArea(edges: .bottom)).overlay { ModePickerOverlay() } }")), "inside the band")
+    expect("bar margin literal", check_tabbar("ModeTabBar.swift", GOOD_BAR.replace(
         "CGFloat(DriveControlMetrics.sideMargin)", "24")), "sideMargin")
 
-    good_detail = '''
+    expect("good root", check_root("RootView.swift", GOOD_ROOT), None)
+    expect("inset bar", check_root("RootView.swift", GOOD_ROOT.replace(
+        "VStack(spacing: 0) {\n            ZStack { tabs }\n            ModeTabBar(tab: $tab)\n        }",
+        "ZStack { tabs }\n        .safeAreaInset(edge: .bottom) { ModeTabBar(tab: $tab) }")), "VStack")
+    expect("picker without zIndex", check_root("RootView.swift", GOOD_ROOT.replace(".zIndex(100)", "")), "zIndex")
+    expect("no edge ignore", check_root("RootView.swift", GOOD_ROOT.replace(
+        ".ignoresSafeArea(.container, edges: .bottom)", "")), "container safe area")
+
+    good_detail = """
 struct DriveDetailView {
     var body: some View {
         GeometryReader { geo in ScrollView { content }.contentMargins(.bottom, 12, for: .scrollContent) }
     }
-    private var idleSegmentsBar: some View { HStack { Button {} label: { Text("x") }.accessibilityLabel("Edit segments"); Button {} label: { Text("y") }.accessibilityLabel("Make a segment") } }
+    private var idleSegmentsBar: some View { HStack { Button {} label: { Text("x") }.accessibilityLabel("Edit segments")
+        .accessibilityIdentifier(AccessibilityID.driveDetailSegments)
+        Button {} label: { Text("y") }.accessibilityLabel("Make a segment") } }
 }
-'''
+"""
     expect("good detail", check_detail("DriveDetailView.swift", good_detail), None)
     expect("fixed detail", check_detail("DriveDetailView.swift", good_detail.replace("ScrollView { content }", "VStack { content }")),
            "must scroll")
     expect("no margin", check_detail("DriveDetailView.swift", good_detail.replace(
         ".contentMargins(.bottom, 12, for: .scrollContent)", "")), "contentMargins")
-    expect("detail ignores safe area", check_detail("DriveDetailView.swift", good_detail + "\nx.ignoresSafeArea()\n"), "safe area")
     expect("no edit control", check_detail("DriveDetailView.swift", good_detail.replace("Edit segments", "Segs")), "add and edit")
 
-    expect("good pencil", check_editing("DriveEditing.swift", "ToolbarCircleIcon(systemName: \"x\")"), None)
+    expect("good pencil", check_editing("DriveEditing.swift", 'ToolbarCircleIcon(systemName: "x")'), None)
     expect("old pencil", check_editing("DriveEditing.swift", "Image().frame(minWidth: 44, minHeight: 44)"), "ToolbarCircleIcon")
 
     expect("bottom ignore", check_ignore("Views/PlanView.swift", "x.ignoresSafeArea(edges: .bottom)"), "bottom edge")
     expect("background ignore ok", check_ignore("Views/PlanView.swift", "x.background(Theme.background.ignoresSafeArea())"), None)
-    expect("tab bar ignore allowed", check_ignore("Views/ModeTabBar.swift", "x.ignoresSafeArea(edges: .bottom)"), None)
+    expect("root ignore allowed", check_ignore("Views/RootView.swift", "x.ignoresSafeArea(.container, edges: .bottom)"), None)
+
+    ids = 'enum AccessibilityID {\n static let tabBar = "tabBar"\n static let driveStopButton = "driveStopButton"\n' \
+          ' static let dropMarkerButton = "dropMarkerButton"\n static let modeHoldOverlay = "modeHoldOverlay"\n}'
+    ui = ('enum UIID {\n static let tabBar = "tabBar"\n static let driveStopButton = "driveStopButton"\n'
+          ' static let dropMarkerButton = "dropMarkerButton"\n static let modeHoldOverlay = "modeHoldOverlay"\n'
+          ' static let a = "tab.history"\n static let b = "tab.plan"\n static let c = "tab.drive"\n'
+          ' static let d = "tab.markers"\n static let e = "tab.routes"\n}')
+    views = {"V.swift": "AccessibilityID.tabBar AccessibilityID.driveStopButton AccessibilityID.dropMarkerButton "
+                        "AccessibilityID.modeHoldOverlay AccessibilityID.tab(item)"}
+    expect("good ids", check_ids(ids, ui, views), None)
+    expect("unused id", check_ids(ids, ui, {"V.swift": views["V.swift"].replace("AccessibilityID.dropMarkerButton", "")}),
+           "dropMarkerButton is declared but no view sets it")
+    expect("ui drift", check_ids(ids, ui.replace('"modeHoldOverlay"', '"modeOverlay"'), views), "missing identifier \"modeHoldOverlay\"")
+    expect("missing tab id", check_ids(ids, ui.replace('"tab.plan"', '"tab.planner"'), views), "tab.plan")
+
+    expect("good workflow", check_workflow(GOOD_WF, GOOD_SCRIPT), None)
+    expect("no workflow", check_workflow(GOOD_WF.replace("ios-ui-screenshots", "ui"), GOOD_SCRIPT), "missing")
+    expect("signed workflow", check_workflow(GOOD_WF.replace("    name: iOS UI screenshots\n",
+                                                             "    name: iOS UI screenshots\n    integrations:\n      app_store_connect: k\n"),
+                                             GOOD_SCRIPT), "app_store_connect")
+    expect("no png artifacts", check_workflow(GOOD_WF.replace("      - build/screenshots/**/*.png\n", ""), GOOD_SCRIPT), "PNG")
+    expect("signing on", check_workflow(GOOD_WF, GOOD_SCRIPT.replace("CODE_SIGNING_ALLOWED=NO", "")), "without signing")
+    expect("all tests", check_workflow(GOOD_WF, GOOD_SCRIPT.replace("-only-testing:GhostLaneUITests", "")), "only the UI tests")
+
+    expect("good project", check_project("GhostLaneUITests:\n  type: bundle.ui-testing\n",
+                                         "productType = com.apple.product-type.bundle.ui-testing;", True), None)
+    expect("no ui target", check_project("x", "y", True), "project.yml")
+    expect("no scheme", check_project("GhostLaneUITests:\n  type: bundle.ui-testing\n",
+                                      "com.apple.product-type.bundle.ui-testing", False), "scheme")
+
+    expect("gated use", check_debug_gate("Views/RootView.swift",
+                                         "#if DEBUG\nUITestHarness.start()\n#endif\n"), None)
+    expect("ungated use", check_debug_gate("Views/RootView.swift", "UITestHarness.start()\n"), "outside #if DEBUG")
+    expect("else branch", check_debug_gate("Views/RootView.swift",
+                                           "#if DEBUG\nlet a = 1\n#else\nUITestLaunch.isUITest\n#endif\n"), "outside #if DEBUG")
+    expect("harness file gated", check_debug_gate("Services/UITestHarness.swift",
+                                                  "#if DEBUG\nenum UITestHarness {}\n#endif\n"), None)
+    expect("harness file ungated", check_debug_gate("Services/UITestHarness.swift",
+                                                    "import Foundation\nenum UITestHarness {}\n"), "wrapped")
+
+    expect("ui tests complete", check_ui_tests(
+        "frame.intersects isHittable modeHoldOverlay .keepAlways pngRepresentation -uitest-demo -uitest-free-drive "
+        "drive-idle free-drive mode-hold-overlay history drive-detail-segments routes plan markers"), None)
+    expect("ui tests no frame check", check_ui_tests("isHittable modeHoldOverlay"), "intersect")
 
     if fails:
         print("check-layout --self-test: FAILED")
         for f in fails:
             print(f"  - {f}")
         return 1
-    print("check-layout --self-test: OK — flags a big or prominent Stop, Stop off the pill's margins, marker "
-          "below Stop or gated the old way, map buttons without the shared stroke, a non-scrolling drive "
-          "detail, a missing bottom margin, an off-center pencil label and bottom ignoresSafeArea; allows "
-          "comments and strings.")
+    print("check-layout --self-test: OK - flags a bar inset instead of a VStack, negative band padding, the picker "
+          "inside the band or without a zIndex, a big/prominent/offset Stop or marker below it, missing or drifting "
+          "accessibility identifiers, an ungated UI-test harness, a missing or signed ios-ui-screenshots workflow, a "
+          "missing UI-test target or scheme, a non-scrolling drive detail and an off-center pencil; allows comments "
+          "and strings.")
     return 0
 
 
 def main() -> int:
-    args = sys.argv[1:]
-    if "--self-test" in args:
+    if "--self-test" in sys.argv[1:]:
         return self_test()
-    repo = repo_root()
-    files = {str(p.relative_to(repo)): p.read_text(encoding="utf-8") for p in sorted((repo / VIEWS).rglob("*.swift"))}
-    errs = scan(files)
+    errs = scan_repo(repo_root())
     if errs:
         print("check-layout: FAILED")
         for e in errs:
             print(f"  - {e}")
         return 1
-    print(f"check-layout: OK — {len(files)} files in {VIEWS}/: Stop and Drop a marker line up with the pill, map "
-          "buttons share the card stroke, the drive detail scrolls clear of the bar, and the pencil is centered.")
+    print("check-layout: OK - RootView stacks the band honestly with the hold picker on top, Drive's marker and Stop "
+          "sit in a bottom inset above it, identifiers match GhostLaneUITests, the UI-test target, scheme and "
+          "ios-ui-screenshots workflow exist, and the UI-test harness is DEBUG-only.")
     return 0
 
 

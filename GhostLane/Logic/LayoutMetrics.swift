@@ -1,27 +1,43 @@
 import Foundation
 
-/// Where the floating tab pill sits relative to the bottom of the screen.
+/// Where the floating tab pill sits relative to the bottom of the screen, and how tall its band is.
 ///
-/// The pill lives in a RootView `safeAreaInset`, which is laid out ABOVE the home-indicator safe area, so a
-/// plain 8 pt bottom padding left the pill about 8 + 34 = 42 pt above the screen edge and a ~50 pt empty dark
-/// band under it (Anthony's drive-detail screenshot). The padding is now `gap - safeAreaBottom`: negative on a
-/// phone with a home indicator, so the pill drops into that safe area and ends `gapFromScreenEdge` above the
-/// screen edge, like the native iOS 26 floating bar. The opaque band behind it still extends to the screen edge.
+/// RootView is a VStack: the tab roots on top, the band below, with the bottom CONTAINER safe area ignored on
+/// that VStack. So the band is a real view with a real, positive height measured from the screen edge
+/// (`bandHeight`), and every tab root's frame simply ends at the top of the band: nothing relies on a safe-area
+/// inset propagating through a NavigationStack, and there is no negative padding (23af9f5 used `gap - safeArea`,
+/// which made the band report less height than it drew, and on device the Drive stack slid behind the pill).
+/// The pill ends `bandBottomPadding` above the screen edge, clear of the home indicator, like the iOS 26 bar.
 enum TabBarPlacement {
-    /// Pill bottom to the screen edge on a phone with a home indicator.
-    static let gapFromScreenEdge: Double = 18
+    /// Pill bottom to the screen edge on a phone with a home indicator (the indicator is about 13 pt tall).
+    static let gapFromScreenEdge: Double = 20
     /// Pill bottom to the screen edge when there is no home indicator (safe area 0).
     static let gapWithoutHomeIndicator: Double = 12
+    /// Band space above the pill (between the content above and the pill).
+    static let topGap: Double = 8
+    /// The pill's height (`ModeTabBarMetrics.pillHeight`: item 54 + inset 6 x 2).
+    static let pillHeight: Double = 66
+    /// Space between the band's top and the mode picker shown by holding the center tab.
+    static let pickerGap: Double = 10
 
-    /// Bottom padding for the band's content (negative = the pill reaches into the bottom safe area).
-    static func bottomPadding(safeAreaBottom: Double) -> Double {
-        let safe = max(0, safeAreaBottom)
-        return (safe > 0 ? gapFromScreenEdge : gapWithoutHomeIndicator) - safe
+    /// Padding under the pill, measured from the screen edge. Always positive.
+    static func bandBottomPadding(safeAreaBottom: Double) -> Double {
+        safeAreaBottom > 0 ? gapFromScreenEdge : gapWithoutHomeIndicator
     }
 
-    /// Distance from the pill's bottom edge to the screen edge for a given safe area.
+    /// The band's real layout height from the screen edge: top gap + pill + bottom padding.
+    static func bandHeight(safeAreaBottom: Double) -> Double {
+        topGap + pillHeight + bandBottomPadding(safeAreaBottom: safeAreaBottom)
+    }
+
+    /// Distance from the pill's bottom edge to the screen edge.
     static func pillBottomToScreenEdge(safeAreaBottom: Double) -> Double {
-        max(0, safeAreaBottom) + bottomPadding(safeAreaBottom: safeAreaBottom)
+        bandBottomPadding(safeAreaBottom: safeAreaBottom)
+    }
+
+    /// The mode picker's bottom edge, measured from the screen edge: just above the band.
+    static func pickerBottomOffset(safeAreaBottom: Double) -> Double {
+        bandHeight(safeAreaBottom: safeAreaBottom) + pickerGap
     }
 }
 
@@ -45,7 +61,9 @@ enum DriveControlMetrics {
     /// Width of the Stop button on a screen `screenWidth` wide: the same as the pill.
     static func stopWidth(screenWidth: Double) -> Double { screenWidth - sideMargin * 2 }
 
-    /// Height of the bottom stack above the tab band while a drive runs: Drop a marker, a gap, Stop.
+    /// Height of the bottom stack above the tab band while a drive runs: Drop a marker, a gap, Stop. The stack is a
+    /// bottom `safeAreaInset` of the live map, inside a tab root whose frame ends at the band, so it can never
+    /// reach the pill.
     static var bottomStackHeight: Double { markerHeight + stackSpacing + stopHeight }
 }
 
@@ -56,16 +74,16 @@ enum DriveScreenBudget {
     static let safeTop: Double = 59
     static let titleBar: Double = 44
     static let safeBottom: Double = 34
-    static let pillHeight: Double = 66
-    static let bandTopGap: Double = 8
     /// Stats card and top buttons.
     static let statsRow: Double = 100
 
-    static var tabBand: Double { pillHeight + bandTopGap + TabBarPlacement.bottomPadding(safeAreaBottom: safeBottom) }
+    /// The band from the screen edge (it already covers the home-indicator area).
+    static var tabBand: Double { TabBarPlacement.bandHeight(safeAreaBottom: safeBottom) }
 
     /// Height left for the map between the stats card and the Drop a marker button.
     static var mapHeight: Double {
-        screenHeight - safeTop - titleBar - safeBottom - tabBand - statsRow - DriveControlMetrics.bottomStackHeight
+        screenHeight - safeTop - titleBar - tabBand - statsRow - DriveControlMetrics.bottomStackHeight
+            - DriveControlMetrics.stackSpacing
     }
 }
 

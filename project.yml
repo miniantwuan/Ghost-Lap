@@ -143,6 +143,21 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/GhostLane.app/GhostLane
         BUNDLE_LOADER: $(TEST_HOST)
+  # XCUITest visual gate (ios-ui-screenshots workflow). Launches the app with -uitest-demo (DEBUG-only seeding).
+  GhostLaneUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - GhostLaneUITests
+    dependencies:
+      - target: GhostLane
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ghostlane.mini.uitests
+        DEVELOPMENT_TEAM: 4HK3V25X32
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: GhostLane
 schemes:
   GhostLane:
     build:
@@ -158,3 +173,13 @@ schemes:
         - GhostLaneTests
     archive:
       config: Release
+  # UI tests only (screenshots + layout assertions); kept out of the GhostLane scheme so simulator-build stays fast.
+  GhostLaneUITests:
+    build:
+      targets:
+        GhostLane: all
+        GhostLaneUITests: [test]
+    test:
+      config: Debug
+      targets:
+        - GhostLaneUITests

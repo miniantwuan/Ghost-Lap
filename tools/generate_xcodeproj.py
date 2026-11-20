@@ -28,6 +28,8 @@ if len(sys.argv) > 1:
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = "GhostLane"
 TESTS = "GhostLaneTests"
+# XCUITest target (screenshots + layout assertions); run by its own scheme GhostLaneUITests, not by GhostLane's.
+UITESTS = "GhostLaneUITests"
 BUNDLE_ID = "com.ghostlane.mini"
 TEAM_ID = "4HK3V25X32"
 
@@ -66,6 +68,7 @@ def resource_files(folder):
 app_sources = swift_files(APP)
 app_resources = resource_files(APP)
 test_sources = swift_files(TESTS)
+ui_sources = swift_files(UITESTS)
 
 objs = []  # (id, comment, body)
 def add(i, comment, body):
@@ -103,7 +106,7 @@ def build_tree(paths):
     return tree
 
 app_paths = app_sources + [APP + "/Info.plist", APP + "/Assets.xcassets"] + app_resources
-tree = build_tree(app_paths + test_sources)
+tree = build_tree(app_paths + test_sources + ui_sources)
 
 group_ids = {}
 def emit_group(path_prefix, name, node, is_root=False):
@@ -122,22 +125,25 @@ def emit_group(path_prefix, name, node, is_root=False):
 
 app_group = emit_group(APP, APP, tree[APP])
 tests_group = emit_group(TESTS, TESTS, tree[TESTS])
+ui_group = emit_group(UITESTS, UITESTS, tree[UITESTS])
 
-for p in app_paths + test_sources:
+for p in app_paths + test_sources + ui_sources:
     name = os.path.basename(p)
     add(ref_for(p), name, "isa = PBXFileReference;%s lastKnownFileType = %s; path = %s; sourceTree = \"<group>\";" % (
         "" if not p.endswith(".xcassets") else "", file_type(p), q(name)))
 
 prod_app = uid("product:app")
 prod_tests = uid("product:tests")
+prod_ui = uid("product:uitests")
+add(prod_ui, UITESTS + ".xctest", "isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = GhostLaneUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR;")
 add(prod_app, APP + ".app", "isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GhostLane.app; sourceTree = BUILT_PRODUCTS_DIR;")
 add(prod_tests, TESTS + ".xctest", "isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = GhostLaneTests.xctest; sourceTree = BUILT_PRODUCTS_DIR;")
 
 products_group = uid("group:products")
-add(products_group, "Products", "isa = PBXGroup;\n\t\t\tchildren = (\n\t\t\t\t%s /* GhostLane.app */,\n\t\t\t\t%s /* GhostLaneTests.xctest */,\n\t\t\t);\n\t\t\tname = Products;\n\t\t\tsourceTree = \"<group>\";" % (prod_app, prod_tests))
+add(products_group, "Products", "isa = PBXGroup;\n\t\t\tchildren = (\n\t\t\t\t%s /* GhostLane.app */,\n\t\t\t\t%s /* GhostLaneTests.xctest */,\n\t\t\t\t%s /* GhostLaneUITests.xctest */,\n\t\t\t);\n\t\t\tname = Products;\n\t\t\tsourceTree = \"<group>\";" % (prod_app, prod_tests, prod_ui))
 
 main_group = uid("group:main")
-add(main_group, "", "isa = PBXGroup;\n\t\t\tchildren = (\n\t\t\t\t%s /* GhostLane */,\n\t\t\t\t%s /* GhostLaneTests */,\n\t\t\t\t%s /* Products */,\n\t\t\t);\n\t\t\tsourceTree = \"<group>\";" % (app_group, tests_group, products_group))
+add(main_group, "", "isa = PBXGroup;\n\t\t\tchildren = (\n\t\t\t\t%s /* GhostLane */,\n\t\t\t\t%s /* GhostLaneTests */,\n\t\t\t\t%s /* GhostLaneUITests */,\n\t\t\t\t%s /* Products */,\n\t\t\t);\n\t\t\tsourceTree = \"<group>\";" % (app_group, tests_group, ui_group, products_group))
 
 # ---- build files + phases
 def phase(kind, key, files, comment):
@@ -177,6 +183,9 @@ app_fw_phase = app_fw_pid
 test_src_phase = phase("PBXSourcesBuildPhase", "test-src", test_sources, "Sources")
 test_res_phase = phase("PBXResourcesBuildPhase", "test-res", [], "Resources")
 test_fw_phase = phase("PBXFrameworksBuildPhase", "test-fw", [], "Frameworks")
+ui_src_phase = phase("PBXSourcesBuildPhase", "ui-src", ui_sources, "Sources")
+ui_res_phase = phase("PBXResourcesBuildPhase", "ui-res", [], "Resources")
+ui_fw_phase = phase("PBXFrameworksBuildPhase", "ui-fw", [], "Frameworks")
 
 # ---- build configurations
 def settings(d):
@@ -269,6 +278,20 @@ test_common = {
     "TEST_HOST": "$(BUILT_PRODUCTS_DIR)/GhostLane.app/GhostLane",
 }
 
+ui_common = {
+    "CODE_SIGN_STYLE": "Automatic",
+    "CURRENT_PROJECT_VERSION": "1",
+    "DEVELOPMENT_TEAM": TEAM_ID,
+    "GENERATE_INFOPLIST_FILE": "YES",
+    "LD_RUNPATH_SEARCH_PATHS": ["$(inherited)", "@executable_path/Frameworks", "@loader_path/Frameworks"],
+    "MARKETING_VERSION": "1.0",
+    "PRODUCT_BUNDLE_IDENTIFIER": BUNDLE_ID + ".uitests",
+    "PRODUCT_NAME": "$(TARGET_NAME)",
+    "SWIFT_EMIT_LOC_STRINGS": "NO",
+    "TARGETED_DEVICE_FAMILY": "1",
+    "TEST_TARGET_NAME": APP,
+}
+
 proj_cfgs = config_list("project", 'PBXProject "GhostLane"',
     [(config("project", "Debug", proj_debug), "Debug"), (config("project", "Release", proj_release), "Release")])
 app_cfgs = config_list("app", 'PBXNativeTarget "GhostLane"',
@@ -276,18 +299,27 @@ app_cfgs = config_list("app", 'PBXNativeTarget "GhostLane"',
 test_cfgs = config_list("tests", 'PBXNativeTarget "GhostLaneTests"',
     [(config("tests", "Debug", test_common), "Debug"), (config("tests", "Release", test_common), "Release")])
 
+ui_cfgs = config_list("uitests", 'PBXNativeTarget "GhostLaneUITests"',
+    [(config("uitests", "Debug", ui_common), "Debug"), (config("uitests", "Release", ui_common), "Release")])
+
 # ---- targets
 app_target = uid("target:app")
 test_target = uid("target:tests")
+ui_target = uid("target:uitests")
 project = uid("project")
 proxy = uid("proxy")
 dep = uid("dependency")
+ui_proxy = uid("proxy:uitests")
+ui_dep = uid("dependency:uitests")
 
 add(app_target, "GhostLane", "isa = PBXNativeTarget;\n\t\t\tbuildConfigurationList = %s;\n\t\t\tbuildPhases = (\n\t\t\t\t%s /* Sources */,\n\t\t\t\t%s /* Frameworks */,\n\t\t\t\t%s /* Resources */,\n\t\t\t);\n\t\t\tbuildRules = (\n\t\t\t);\n\t\t\tdependencies = (\n\t\t\t);\n\t\t\tname = GhostLane;\n\t\t\tpackageProductDependencies = (\n%s\n\t\t\t);\n\t\t\tproductName = GhostLane;\n\t\t\tproductReference = %s /* GhostLane.app */;\n\t\t\tproductType = \"com.apple.product-type.application\";" % (app_cfgs, app_src_phase, app_fw_phase, app_res_phase, "\n".join("\t\t\t\t%s /* %s */," % (d, n) for d, n in product_deps), prod_app))
 add(test_target, "GhostLaneTests", "isa = PBXNativeTarget;\n\t\t\tbuildConfigurationList = %s;\n\t\t\tbuildPhases = (\n\t\t\t\t%s /* Sources */,\n\t\t\t\t%s /* Frameworks */,\n\t\t\t\t%s /* Resources */,\n\t\t\t);\n\t\t\tbuildRules = (\n\t\t\t);\n\t\t\tdependencies = (\n\t\t\t\t%s /* PBXTargetDependency */,\n\t\t\t);\n\t\t\tname = GhostLaneTests;\n\t\t\tproductName = GhostLaneTests;\n\t\t\tproductReference = %s /* GhostLaneTests.xctest */;\n\t\t\tproductType = \"com.apple.product-type.bundle.unit-test\";" % (test_cfgs, test_src_phase, test_fw_phase, test_res_phase, dep, prod_tests))
 add(proxy, "PBXContainerItemProxy", "isa = PBXContainerItemProxy;\n\t\t\tcontainerPortal = %s /* Project object */;\n\t\t\tproxyType = 1;\n\t\t\tremoteGlobalIDString = %s;\n\t\t\tremoteInfo = GhostLane;" % (project, app_target))
 add(dep, "PBXTargetDependency", "isa = PBXTargetDependency;\n\t\t\ttarget = %s /* GhostLane */;\n\t\t\ttargetProxy = %s /* PBXContainerItemProxy */;" % (app_target, proxy))
-add(project, "Project object", "isa = PBXProject;\n\t\t\tattributes = {\n\t\t\t\tBuildIndependentTargetsInParallel = 1;\n\t\t\t\tLastSwiftUpdateCheck = 1500;\n\t\t\t\tLastUpgradeCheck = 1500;\n\t\t\t\tTargetAttributes = {\n\t\t\t\t\t%s = {\n\t\t\t\t\t\tCreatedOnToolsVersion = 15.0;\n\t\t\t\t\t};\n\t\t\t\t\t%s = {\n\t\t\t\t\t\tCreatedOnToolsVersion = 15.0;\n\t\t\t\t\t\tTestTargetID = %s;\n\t\t\t\t\t};\n\t\t\t\t};\n\t\t\t};\n\t\t\tbuildConfigurationList = %s;\n\t\t\tcompatibilityVersion = \"Xcode 14.0\";\n\t\t\tdevelopmentRegion = en;\n\t\t\thasScannedForEncodings = 0;\n\t\t\tknownRegions = (\n\t\t\t\ten,\n\t\t\t\tBase,\n\t\t\t);\n\t\t\tmainGroup = %s;\n\t\t\tpackageReferences = (\n%s\n\t\t\t);\n\t\t\tproductRefGroup = %s /* Products */;\n\t\t\tprojectDirPath = \"\";\n\t\t\tprojectRoot = \"\";\n\t\t\ttargets = (\n\t\t\t\t%s /* GhostLane */,\n\t\t\t\t%s /* GhostLaneTests */,\n\t\t\t);" % (app_target, test_target, app_target, proj_cfgs, main_group, "\n".join("\t\t\t\t%s /* XCRemoteSwiftPackageReference \"%s\" */," % (r, n) for r, n in package_refs), products_group, app_target, test_target))
+add(ui_target, "GhostLaneUITests", "isa = PBXNativeTarget;\n\t\t\tbuildConfigurationList = %s;\n\t\t\tbuildPhases = (\n\t\t\t\t%s /* Sources */,\n\t\t\t\t%s /* Frameworks */,\n\t\t\t\t%s /* Resources */,\n\t\t\t);\n\t\t\tbuildRules = (\n\t\t\t);\n\t\t\tdependencies = (\n\t\t\t\t%s /* PBXTargetDependency */,\n\t\t\t);\n\t\t\tname = GhostLaneUITests;\n\t\t\tproductName = GhostLaneUITests;\n\t\t\tproductReference = %s /* GhostLaneUITests.xctest */;\n\t\t\tproductType = \"com.apple.product-type.bundle.ui-testing\";" % (ui_cfgs, ui_src_phase, ui_fw_phase, ui_res_phase, ui_dep, prod_ui))
+add(ui_proxy, "PBXContainerItemProxy", "isa = PBXContainerItemProxy;\n\t\t\tcontainerPortal = %s /* Project object */;\n\t\t\tproxyType = 1;\n\t\t\tremoteGlobalIDString = %s;\n\t\t\tremoteInfo = GhostLane;" % (project, app_target))
+add(ui_dep, "PBXTargetDependency", "isa = PBXTargetDependency;\n\t\t\ttarget = %s /* GhostLane */;\n\t\t\ttargetProxy = %s /* PBXContainerItemProxy */;" % (app_target, ui_proxy))
+add(project, "Project object", "isa = PBXProject;\n\t\t\tattributes = {\n\t\t\t\tBuildIndependentTargetsInParallel = 1;\n\t\t\t\tLastSwiftUpdateCheck = 1500;\n\t\t\t\tLastUpgradeCheck = 1500;\n\t\t\t\tTargetAttributes = {\n\t\t\t\t\t%s = {\n\t\t\t\t\t\tCreatedOnToolsVersion = 15.0;\n\t\t\t\t\t};\n\t\t\t\t\t%s = {\n\t\t\t\t\t\tCreatedOnToolsVersion = 15.0;\n\t\t\t\t\t\tTestTargetID = %s;\n\t\t\t\t\t};\n\t\t\t\t\t%s = {\n\t\t\t\t\t\tCreatedOnToolsVersion = 15.0;\n\t\t\t\t\t\tTestTargetID = %s;\n\t\t\t\t\t};\n\t\t\t\t};\n\t\t\t};\n\t\t\tbuildConfigurationList = %s;\n\t\t\tcompatibilityVersion = \"Xcode 14.0\";\n\t\t\tdevelopmentRegion = en;\n\t\t\thasScannedForEncodings = 0;\n\t\t\tknownRegions = (\n\t\t\t\ten,\n\t\t\t\tBase,\n\t\t\t);\n\t\t\tmainGroup = %s;\n\t\t\tpackageReferences = (\n%s\n\t\t\t);\n\t\t\tproductRefGroup = %s /* Products */;\n\t\t\tprojectDirPath = \"\";\n\t\t\tprojectRoot = \"\";\n\t\t\ttargets = (\n\t\t\t\t%s /* GhostLane */,\n\t\t\t\t%s /* GhostLaneTests */,\n\t\t\t\t%s /* GhostLaneUITests */,\n\t\t\t);" % (app_target, test_target, app_target, ui_target, app_target, proj_cfgs, main_group, "\n".join("\t\t\t\t%s /* XCRemoteSwiftPackageReference \"%s\" */," % (r, n) for r, n in package_refs), products_group, app_target, test_target, ui_target))
 
 # ---- serialize
 sections = [
@@ -414,4 +446,75 @@ scheme = '''<?xml version="1.0" encoding="UTF-8"?>
 ''' % {"app": app_target, "tests": test_target, "storekit": STOREKIT_CONFIG}
 with open(os.path.join(scheme_dir, "GhostLane.xcscheme"), "w") as f:
     f.write(scheme)
-print("Generated project with %d app sources, %d test sources" % (len(app_sources), len(test_sources)))
+
+# ---- UI-test scheme (ios-ui-screenshots workflow). Separate from GhostLane so the simulator-build workflow's unit
+# tests never wait for UI tests.
+ui_scheme = '''<?xml version="1.0" encoding="UTF-8"?>
+<Scheme
+   LastUpgradeVersion = "1500"
+   version = "1.7">
+   <BuildAction
+      parallelizeBuildables = "YES"
+      buildImplicitDependencies = "YES">
+      <BuildActionEntries>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "YES"
+            buildForProfiling = "NO"
+            buildForArchiving = "NO"
+            buildForAnalyzing = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "%(app)s"
+               BuildableName = "GhostLane.app"
+               BlueprintName = "GhostLane"
+               ReferencedContainer = "container:GhostLane.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
+      </BuildActionEntries>
+   </BuildAction>
+   <TestAction
+      buildConfiguration = "Debug"
+      selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
+      selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
+      shouldUseLaunchSchemeArgsEnv = "YES">
+      <Testables>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "%(ui)s"
+               BuildableName = "GhostLaneUITests.xctest"
+               BlueprintName = "GhostLaneUITests"
+               ReferencedContainer = "container:GhostLane.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+      </Testables>
+   </TestAction>
+   <LaunchAction
+      buildConfiguration = "Debug"
+      selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
+      selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
+      launchStyle = "0"
+      useCustomWorkingDirectory = "NO"
+      ignoresPersistentStateOnLaunch = "NO"
+      debugDocumentVersioning = "YES"
+      debugServiceExtension = "internal"
+      allowLocationSimulation = "YES">
+      <BuildableProductRunnable
+         runnableDebuggingMode = "0">
+         <BuildableReference
+            BuildableIdentifier = "primary"
+            BlueprintIdentifier = "%(app)s"
+            BuildableName = "GhostLane.app"
+            BlueprintName = "GhostLane"
+            ReferencedContainer = "container:GhostLane.xcodeproj">
+         </BuildableReference>
+      </BuildableProductRunnable>
+   </LaunchAction>
+</Scheme>
+''' % {"app": app_target, "ui": ui_target}
+with open(os.path.join(scheme_dir, "GhostLaneUITests.xcscheme"), "w") as f:
+    f.write(ui_scheme)
+print("Generated project with %d app sources, %d test sources, %d UI-test sources" % (
+    len(app_sources), len(test_sources), len(ui_sources)))

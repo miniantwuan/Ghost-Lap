@@ -1,9 +1,11 @@
 # Codemagic CI/CD for Ghost Lap (repo, targets and workflow ids keep the GhostLane name).
 # Docs: https://docs.codemagic.io/yaml-quick-start/building-a-native-ios-app/
 #
-# Two workflows:
+# Three workflows:
 #   simulator-build  - no signing, no Apple account needed. Builds + runs unit tests on an iOS Simulator
 #                      to prove the project compiles. Run this one FIRST.
+#   ios-ui-screenshots - no signing. Runs the GhostLaneUITests visual gate on a 6.1-inch iPhone simulator and
+#                      keeps PNG screenshots of every main screen plus the .xcresult as artifacts. Manual start.
 #   testflight       - signs with an App Store distribution profile and uploads to TestFlight.
 #                      Needs an Apple Developer Program membership + App Store Connect API key.
 
@@ -61,6 +63,29 @@ workflows:
     artifacts:
       - build/DerivedData/Build/Products/Debug-iphonesimulator/GhostLane.app
       - build/TestResults.xcresult
+
+  ios-ui-screenshots:
+    name: iOS UI screenshots (simulator, no signing)
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    environment:
+      xcode: latest
+      vars:
+        # Regenerate GhostLane.xcodeproj from project.yml with XcodeGen first. Set to "0" to use the checked-in
+        # project (tools/generate_xcodeproj.py), which has the same GhostLaneUITests target and scheme.
+        USE_XCODEGEN: "1"
+    # No triggering block: started by hand from Codemagic (Start new build > ios-ui-screenshots).
+    scripts:
+      - name: Check layout and UI-test wiring
+        script: python3 ci/check-layout.py && python3 ci/check-layout.py --self-test
+      - name: Check location guard rails
+        script: python3 ci/check-location.py && python3 ci/check-location.py --self-test
+      - name: UI tests and screenshots on a 6.1-inch iPhone simulator
+        script: ./ci/ui_screenshots.sh
+    artifacts:
+      - build/screenshots/**/*.png
+      - build/screenshots.zip
+      - build/UITestResults.xcresult
 
   testflight:
     name: TestFlight (signed, uploads to App Store Connect)

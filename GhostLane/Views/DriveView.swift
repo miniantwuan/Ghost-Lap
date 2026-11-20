@@ -309,21 +309,14 @@ struct DriveView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 4)
-                Spacer(minLength: 8)
-                // Drop a marker above Stop, both the width of the tab pill (same side margins), directly above the
-                // opaque band. Marker 56 + gap 8 + Stop 56 = `DriveControlMetrics.bottomStackHeight`.
-                VStack(spacing: CGFloat(DriveControlMetrics.stackSpacing)) {
-                    if let notice = coordinator.reportNotice, rootTab == .drive {
-                        reportSnackbar(notice)
-                    }
-                    if showsReportButton {
-                        reportButton
-                    }
-                    stopButton
-                }
-                .padding(.horizontal, ModeTabBarMetrics.sideMargin)
-                .padding(.bottom, CGFloat(DriveControlMetrics.stackSpacing))
+                Spacer(minLength: 0)
             }
+        }
+        // Drop a marker above Stop, both the width of the tab pill (same side margins), as a bottom safe-area
+        // inset of the live screen: the map and cards end above it, and the tab root's frame ends at the band
+        // (RootView VStack), so the stack can never sit on or behind the pill. No offsets or spacer math.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            driveBottomStack
         }
         .onAppear {
             updateLiveCamera()
@@ -493,6 +486,24 @@ struct DriveView: View {
         }
     }
 
+    /// Marker 56 + gap 8 + Stop 56 (`DriveControlMetrics.bottomStackHeight`), with the pill's side margins.
+    private var driveBottomStack: some View {
+        VStack(spacing: CGFloat(DriveControlMetrics.stackSpacing)) {
+            if let notice = coordinator.reportNotice, rootTab == .drive {
+                reportSnackbar(notice)
+            }
+            if showsReportButton {
+                reportButton
+            }
+            stopButton
+        }
+        .padding(.horizontal, ModeTabBarMetrics.sideMargin)
+        .padding(.top, CGFloat(DriveControlMetrics.stackSpacing))
+        .padding(.bottom, CGFloat(DriveControlMetrics.stackSpacing))
+        .frame(maxWidth: .infinity)
+        .background(Theme.background)
+    }
+
     /// Normal-height Stop (56 pt) as wide as the tab pill: the parent stack has the pill's side margins.
     /// (`.borderedProminent` + `.large` + minHeight 72 rendered about 120 pt tall.)
     private var stopButton: some View {
@@ -510,6 +521,7 @@ struct DriveView: View {
         .buttonStyle(.plain)
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .accessibilityLabel("Stop")
+        .accessibilityIdentifier(AccessibilityID.driveStopButton)
     }
 
     /// Same big Start button the route cards use, with no mode menu (the center tab picks the mode).
@@ -538,6 +550,7 @@ struct DriveView: View {
                 coordinator.requestPermissions()
                 coordinator.startFreeDrive(mode: selectedMode)
             }
+            .accessibilityIdentifier(AccessibilityID.startFreeButton)
             if appMode == .track {
                 Button("Set up a track") { showingTrackEditor = true }
                     .font(.subheadline.weight(.semibold))
@@ -828,6 +841,7 @@ struct DriveView: View {
         .disabled(!coordinator.isAuthorized)
         .opacity(coordinator.isAuthorized ? 1 : 0.4)
         .accessibilityElement(children: .ignore)
+        .accessibilityIdentifier(AccessibilityID.dropMarkerButton)
         .accessibilityLabel("Drop a marker, \(tag.displayName)")
         .accessibilityHint(coordinator.isAuthorized
                            ? "Drops a marker at your current spot. You can change the tag or undo for a few seconds."

@@ -1,0 +1,53 @@
+#if DEBUG
+import Foundation
+
+/// DEBUG-only launch arguments for GhostLaneUITests and the ios-ui-screenshots workflow. None of this is compiled
+/// into a Release (TestFlight / App Store) build: every file and call site is inside `#if DEBUG`.
+enum UITestLaunch {
+    /// In-memory store seeded with demo routes, drives, a segment and markers. No real data is read or written.
+    static let demoArgument = "-uitest-demo"
+    /// Also start a free drive at launch and feed it scripted fixes (no real GPS needed).
+    static let freeDriveArgument = "-uitest-free-drive"
+    /// Keep the center-tab mode picker visible, for a still screenshot.
+    static let showModePickerArgument = "-uitest-show-mode-picker"
+
+    static func isDemo(_ arguments: [String]) -> Bool { arguments.contains(demoArgument) }
+    static func wantsFreeDrive(_ arguments: [String]) -> Bool { isDemo(arguments) && arguments.contains(freeDriveArgument) }
+    static func wantsModePicker(_ arguments: [String]) -> Bool { arguments.contains(showModePickerArgument) }
+
+    static var isUITest: Bool { isDemo(ProcessInfo.processInfo.arguments) }
+    static var freeDrive: Bool { wantsFreeDrive(ProcessInfo.processInfo.arguments) }
+    static var showModePicker: Bool { wantsModePicker(ProcessInfo.processInfo.arguments) }
+}
+
+/// Pure demo geometry for the UI tests: a straight eastbound road from Apple Park, sampled once a second.
+enum UITestDemoData {
+    static let origin = GeoPoint(latitude: 37.3349, longitude: -122.0090)
+    /// Meters per degree of longitude at the origin's latitude (and per degree of latitude).
+    static let metersPerDegreeLat = 111_320.0
+    static var metersPerDegreeLon: Double { metersPerDegreeLat * cos(origin.latitude * .pi / 180) }
+
+    /// Breadcrumbs for one demo drive: `seconds` long at `speed` m/s, with `lane` meters north offset.
+    static func breadcrumbs(seconds: Int, speed: Double, lane: Double = 0) -> [BreadcrumbPoint] {
+        (0...max(1, seconds)).map { t in
+            let east = Double(t) * speed
+            return BreadcrumbPoint(lat: origin.latitude + lane / metersPerDegreeLat,
+                                   lon: origin.longitude + east / metersPerDegreeLon,
+                                   t: Double(t), speed: speed, acc: 5)
+        }
+    }
+
+    /// The route end for `seconds` at `speed`.
+    static func end(seconds: Int, speed: Double) -> GeoPoint {
+        GeoPoint(latitude: origin.latitude, longitude: origin.longitude + Double(seconds) * speed / metersPerDegreeLon)
+    }
+
+    /// The `index`-th scripted fix of the fake free drive, 1 s apart and timestamped `now`, heading east at `speed`.
+    static func freeDriveFix(index: Int, now: Date, speed: Double = 15) -> LocationFix {
+        let east = Double(index) * speed
+        return LocationFix(latitude: origin.latitude + 0.002,
+                           longitude: origin.longitude + east / metersPerDegreeLon,
+                           timestamp: now, horizontalAccuracy: 5, speed: speed, course: 90)
+    }
+}
+#endif

@@ -653,6 +653,7 @@ struct DriveDetailView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Segments, \(segmentsRowSubtitle)")
+            .accessibilityIdentifier(AccessibilityID.driveDetailSegments)
             .accessibilityHint("Opens every saved segment and checkpoint splits.")
 
             Button(action: startPlacement) {

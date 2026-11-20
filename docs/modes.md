@@ -150,9 +150,18 @@ breadcrumb spacing.
 
 - **Drop a marker** is shown only during an active Drive-mode session on the Drive tab, whether it is a route drive
   or a free drive (`MarkerDropVisibility.showsButton(session:tab:)`, judged from the running session's mode). It is
-  hidden on the idle Drive screen, on every other tab, and during a walk/run or track session. It is drawn inside
-  DriveView's live screen, in one stack above Stop (56 pt each, 8 pt apart, the tab pill's 24 pt side margins), directly
-  above the opaque tab band, so the two buttons cannot overlap and no inset has to propagate.
+  hidden on the idle Drive screen, on every other tab, and during a walk/run or track session. It sits in one stack
+  above Stop (56 pt each, 8 pt apart, the tab pill's 24 pt side margins), a bottom `safeAreaInset` of DriveView's live
+  screen. RootView stacks the tab content and the tab band in a VStack, so the band has a real, positive height
+  (8 pt gap + 66 pt pill + 20 pt to the screen edge, 12 pt without a home indicator) and every tab ends above it;
+  there is no negative padding and no manual offset. The hold picker (Drive / Walk/Run / Track) is a RootView
+  overlay with a zIndex, above all content and the band, and disappears on release.
+- **Visual gate.** `GhostLaneUITests` (XCUITest) launches the app with the DEBUG-only `-uitest-demo` argument
+  (in-memory demo routes, drives, a segment and markers; `-uitest-free-drive` adds a free drive fed by scripted
+  fixes, no GPS). It asserts Stop and Drop a marker are hittable and clear of the tab bar, and that the hold picker
+  exists while the center tab is held and is gone after release, and saves PNG screenshots of every main screen.
+  Codemagic workflow `ios-ui-screenshots` runs it on a 6.1-inch simulator (no signing); the PNGs, screenshots.zip
+  and UITestResults.xcresult are on the build page under Artifacts.
 - Spoken marker warnings and the warning cards are off during a walk or run (and when Walk or Run is selected).
 - Siri marker intents stay available. During a walk or run in progress they refuse to drop and say "Markers are off
   during a walk or run." Outside a run they work as before, even with Walk selected. Markers placed by hand on the

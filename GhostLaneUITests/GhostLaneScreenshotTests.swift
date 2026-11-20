@@ -1,0 +1,184 @@
+import XCTest
+
+/// Accessibility identifiers, copied from GhostLane/Logic/AccessibilityID.swift (a UI-test bundle cannot import the
+/// app module). ci/check-layout.py fails if the two lists drift apart.
+enum UIID {
+    static let tabBar = "tabBar"
+    static let driveStopButton = "driveStopButton"
+    static let dropMarkerButton = "dropMarkerButton"
+    static let modeHoldOverlay = "modeHoldOverlay"
+    static let startFreeButton = "startFreeButton"
+    static let historyDriveRow = "historyDriveRow"
+    static let driveDetailSegments = "driveDetailSegments"
+    static let tabHistory = "tab.history"
+    static let tabPlan = "tab.plan"
+    static let tabDrive = "tab.drive"
+    static let tabMarkers = "tab.markers"
+    static let tabRoutes = "tab.routes"
+}
+
+/// Visual gate for the ios-ui-screenshots Codemagic workflow: launches the app on a 6.1" iPhone simulator with
+/// seeded demo data (`-uitest-demo`, DEBUG builds only), saves a PNG of every main screen, and fails if Stop or
+/// Drop a marker touch the tab bar or if the center-tab hold picker does not show while held.
+///
+/// Screenshots are XCTAttachments (lifetime .keepAlways, inside the .xcresult) and are also written as PNGs to
+/// $SCREENSHOT_DIR (xcodebuild passes TEST_RUNNER_SCREENSHOT_DIR through), falling back to the temp directory.
+final class GhostLaneScreenshotTests: XCTestCase {
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+    }
+
+    // MARK: Screens
+
+    func test01DriveIdle() throws {
+        let app = launch()
+        tap(app, UIID.tabDrive)
+        XCTAssertTrue(element(app, UIID.startFreeButton).waitForExistence(timeout: 10), "idle Drive shows Start")
+        XCTAssertFalse(element(app, UIID.driveStopButton).exists, "no Stop while idle")
+        XCTAssertFalse(element(app, UIID.dropMarkerButton).exists, "no marker button while idle")
+        snap("01-drive-idle")
+    }
+
+    func test02FreeDriveMarkerAndStopClearTheTabBar() throws {
+        let app = launch(["-uitest-free-drive"])
+        tap(app, UIID.tabDrive)
+        let stop = element(app, UIID.driveStopButton)
+        let marker = element(app, UIID.dropMarkerButton)
+        let bar = element(app, UIID.tabBar)
+        XCTAssertTrue(stop.waitForExistence(timeout: 15), "Stop shows during the free drive")
+        XCTAssertTrue(marker.waitForExistence(timeout: 5), "Drop a marker shows during a free drive")
+        sleep(2)  // a couple of scripted fixes, so the map and stats settle for the screenshot
+        snap("02-drive-free-drive")
+        assertClear(stop, of: bar, "Stop")
+        assertClear(marker, of: bar, "Drop a marker")
+        XCTAssertLessThanOrEqual(marker.frame.maxY, stop.frame.minY + 0.5, "marker sits above Stop, not on it")
+        XCTAssertTrue(stop.isHittable, "Stop is hittable")
+        XCTAssertTrue(marker.isHittable, "Drop a marker is hittable")
+    }
+
+    /// A real hold: the press runs on a background queue while the main thread checks the picker mid-gesture.
+    func test03HoldShowsThePickerWhileHeldAndHidesItOnRelease() throws {
+        let app = launch()
+        let center = element(app, UIID.tabDrive)
+        let overlay = element(app, UIID.modeHoldOverlay)
+        XCTAssertTrue(center.waitForExistence(timeout: 10))
+        XCTAssertFalse(overlay.exists, "picker is hidden before the hold")
+        let target = center.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let released = expectation(description: "press released")
+        DispatchQueue.global(qos: .userInitiated).async {
+            target.press(forDuration: 4.0)
+            released.fulfill()
+        }
+        XCTAssertTrue(overlay.waitForExistence(timeout: 3.5), "picker shows while the center tab is held")
+        snap("03-mode-hold-overlay-live")
+        let bar = element(app, UIID.tabBar)
+        if bar.exists {
+            XCTAssertLessThanOrEqual(overlay.frame.maxY, bar.frame.minY + 0.5, "picker sits above the tab bar")
+        }
+        wait(for: [released], timeout: 10)
+        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: overlay)
+        wait(for: [gone], timeout: 5)
+    }
+
+    /// Still screenshot of the picker (`-uitest-show-mode-picker` keeps it up); the live test above asserts the hold.
+    func test04ModePickerScreenshot() throws {
+        let app = launch(["-uitest-show-mode-picker"])
+        XCTAssertTrue(element(app, UIID.modeHoldOverlay).waitForExistence(timeout: 10))
+        snap("04-mode-hold-overlay")
+    }
+
+    func test05History() throws {
+        let app = launch()
+        tap(app, UIID.tabHistory)
+        XCTAssertTrue(element(app, UIID.historyDriveRow).waitForExistence(timeout: 10), "demo drives listed")
+        snap("05-history")
+    }
+
+    func test06DriveDetailScrolledToSegments() throws {
+        let app = launch()
+        tap(app, UIID.tabHistory)
+        let row = element(app, UIID.historyDriveRow)
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.tap()
+        let segments = element(app, UIID.driveDetailSegments)
+        XCTAssertTrue(segments.waitForExistence(timeout: 10), "drive detail shows the Segments row")
+        let bar = element(app, UIID.tabBar)
+        var tries = 0
+        while tries < 6 && (!segments.isHittable || segments.frame.intersects(bar.frame)) {
+            app.swipeUp()
+            tries += 1
+        }
+        snap("06-drive-detail-segments")
+        assertClear(segments, of: bar, "Segments row")
+        XCTAssertTrue(segments.isHittable, "Segments row can be reached")
+    }
+
+    func test07Routes() throws {
+        let app = launch()
+        tap(app, UIID.tabRoutes)
+        sleep(1)
+        snap("07-routes")
+    }
+
+    func test08Plan() throws {
+        let app = launch()
+        tap(app, UIID.tabPlan)
+        sleep(1)
+        snap("08-plan")
+    }
+
+    func test09Markers() throws {
+        let app = launch()
+        tap(app, UIID.tabMarkers)
+        sleep(1)
+        snap("09-markers")
+    }
+
+    // MARK: Helpers
+
+    @discardableResult
+    private func launch(_ extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uitest-demo"] + extra
+        addUIInterruptionMonitor(withDescription: "System alert") { alert in
+            for title in ["Allow While Using App", "Allow Once", "Allow", "OK", "Don\u{2019}t Allow"] {
+                let button = alert.buttons[title]
+                if button.exists { button.tap(); return true }
+            }
+            return false
+        }
+        app.launch()
+        XCTAssertTrue(element(app, UIID.tabBar).waitForExistence(timeout: 30), "tab bar appears")
+        return app
+    }
+
+    private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    private func tap(_ app: XCUIApplication, _ id: String) {
+        let e = element(app, id)
+        XCTAssertTrue(e.waitForExistence(timeout: 10), "\(id) exists")
+        e.tap()
+    }
+
+    private func assertClear(_ e: XCUIElement, of bar: XCUIElement, _ name: String,
+                             file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(bar.exists, "tab bar exists", file: file, line: line)
+        XCTAssertFalse(e.frame.intersects(bar.frame),
+                       "\(name) \(e.frame) must not intersect the tab bar \(bar.frame)", file: file, line: line)
+    }
+
+    private func snap(_ name: String) {
+        let shot = XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(screenshot: shot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        let env = ProcessInfo.processInfo.environment
+        let dir = env["SCREENSHOT_DIR"] ?? (NSTemporaryDirectory() as NSString).appendingPathComponent("GhostLaneScreenshots")
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let url = URL(fileURLWithPath: dir).appendingPathComponent(name + ".png")
+        try? shot.pngRepresentation.write(to: url)
+    }
+}

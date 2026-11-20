@@ -22,28 +22,35 @@ enum DeviceSafeArea {
 /// scrolls under or around it:
 /// - `sideMargin` 24 pt
 /// - `topGap` 8 pt between ads / Drop a marker and the top of the band
-/// - `bottomPadding` = `TabBarPlacement.bottomPadding` (pill ends 18 pt above the screen edge, inside the
-///   home-indicator safe area, like the native iOS 26 floating bar)
+/// - `bottomPadding` = `TabBarPlacement.bandBottomPadding` (positive; the pill ends 20 pt above the screen edge,
+///   clear of the home indicator). RootView stacks the band UNDER the tab roots in a VStack, so its height is a
+///   real layout height that every tab respects.
 /// - capsule height 66 pt (`itemHeight` 54 + `verticalInset` 6 × 2)
 /// - one `Capsule` for glass/material, stroke, and clipping (uniform corners)
 /// - selected highlight is concentric: inner radius = pillHeight/2 − verticalInset
 /// - center-tab Walk/Run label is "Walk" (`AppMode.tabTitle`); see `TabBarLabelLayout`
 enum ModeTabBarMetrics {
     static let sideMargin = CGFloat(DriveControlMetrics.sideMargin)
-    static let topGap: CGFloat = 8
+    static let topGap = CGFloat(TabBarPlacement.topGap)
     static let itemHeight: CGFloat = 54
     static let verticalInset: CGFloat = 6
     static var pillHeight: CGFloat { itemHeight + verticalInset * 2 }
     static var cornerRadius: CGFloat { pillHeight / 2 }
     static var innerCornerRadius: CGFloat { cornerRadius - verticalInset }
-    /// Bottom padding under the pill inside the inset. Negative on a phone with a home indicator: the pill
-    /// reaches down into that safe area so it ends `TabBarPlacement.gapFromScreenEdge` above the screen edge
-    /// (no ~50 pt empty band). The band's `Theme.background` still extends to the screen edge.
+    static let chipHeight: CGFloat = 52
+    /// Padding under the pill, measured from the screen edge (RootView ignores the bottom container safe area,
+    /// so the band is laid out down to the edge). Always positive: the band's height is honest.
     @MainActor static var bottomPadding: CGFloat {
-        CGFloat(TabBarPlacement.bottomPadding(safeAreaBottom: Double(DeviceSafeArea.bottom)))
+        CGFloat(TabBarPlacement.bandBottomPadding(safeAreaBottom: Double(DeviceSafeArea.bottom)))
     }
-    /// Height of the inset above the home indicator (pill + gaps, less the part inside the safe area).
-    @MainActor static var insetHeight: CGFloat { pillHeight + topGap + bottomPadding }
+    /// The band's real layout height from the screen edge (top gap + pill + bottom padding).
+    @MainActor static var bandHeight: CGFloat {
+        CGFloat(TabBarPlacement.bandHeight(safeAreaBottom: Double(DeviceSafeArea.bottom)))
+    }
+    /// The mode picker's bottom edge above the screen edge (just above the band).
+    @MainActor static var pickerBottomOffset: CGFloat {
+        CGFloat(TabBarPlacement.pickerBottomOffset(safeAreaBottom: Double(DeviceSafeArea.bottom)))
+    }
 }
 
 /// Chip frames in the tab bar's named coordinate space, for the long-press slide-to-pick gesture.
@@ -60,23 +67,30 @@ struct ModeChipFramesKey: PreferenceKey {
 /// just above the band (overlay, so the bar's height never jumps) and releasing on a chip picks that
 /// mode. The Button action after a completed hold is ignored (`TabHoldMachine`). VoiceOver gets
 /// "Switch to Drive" / "Switch to Walk/Run" / "Switch to Track". RootView no longer uses a system
-/// TabView; this view is the RootView `safeAreaInset` itself.
+/// TabView; this view is the bottom row of RootView's VStack. The picker itself (`ModePickerOverlay`) is drawn
+/// by RootView as a top-level overlay, so no band, clip or ZStack order can hide it; the hold state and the
+/// chip frames live in RootView and come in here as a binding and a value.
 struct ModeTabBar: View {
     @Binding var tab: RootTab
     @Binding var modeRaw: String
     var sessionActive: Bool
     var sessionMode: AppMode
+    @Binding var hold: TabHoldMachine
+    /// Chip frames in `ModeTabBar.space` (declared on RootView), measured by `ModePickerOverlay`.
+    var chipFrames: [AppMode: CGRect]
 
-    @State private var hold = TabHoldMachine()
-    @State private var chipFrames: [AppMode: CGRect] = [:]
     @GestureState private var trackingHold = false
     @Namespace private var tabNS
 
-    private static let space = "modeTabBar"
-    private static let chipHeight: CGFloat = 52
-    private static let pickerGap: CGFloat = 10
+    /// Coordinate space shared by the hold gesture and the picker chips. RootView declares it.
+    static let space = "modeTabBar"
 
     private var mode: AppMode {
+        Self.displayedMode(sessionActive: sessionActive, sessionMode: sessionMode, modeRaw: modeRaw)
+    }
+
+    /// The running session's mode, or the selected app mode.
+    static func displayedMode(sessionActive: Bool, sessionMode: AppMode, modeRaw: String) -> AppMode {
         sessionActive ? sessionMode : AppMode.selected(raw: modeRaw,
                                                        legacy: UserDefaults.standard.string(forKey: AppMode.legacyStorageKey))
     }
@@ -88,18 +102,6 @@ struct ModeTabBar: View {
             .padding(.bottom, ModeTabBarMetrics.bottomPadding)
             .frame(maxWidth: .infinity)
             .background(Theme.background.ignoresSafeArea(edges: .bottom))
-            // Picker is overlaid on the unclipped band, not the Capsule, so it is not clipped
-            // by the inset and does not change the band's height.
-            .overlay(alignment: .top) {
-                picker
-                    .padding(.horizontal, ModeTabBarMetrics.sideMargin)
-                    .offset(y: -(Self.chipHeight + 12 + Self.pickerGap))
-                    .opacity(hold.pickerVisible ? 1 : 0)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(!hold.pickerVisible)
-            }
-            .coordinateSpace(.named(Self.space))
-            .onPreferenceChange(ModeChipFramesKey.self) { chipFrames = $0 }
             .sensoryFeedback(.selection, trigger: hold.highlighted) { _, new in new != nil }
             .sensoryFeedback(.impact(weight: .light), trigger: hold.pickerVisible)
             .animation(.easeOut(duration: 0.18), value: hold.pickerVisible)
@@ -119,6 +121,8 @@ struct ModeTabBar: View {
         .padding(.horizontal, 4)
         .frame(minHeight: ModeTabBarMetrics.pillHeight)
         .tabBarGlassChrome()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(AccessibilityID.tabBar)
     }
 
     private func tabButton(_ item: RootTab, title: String, systemImage: String) -> some View {
@@ -130,6 +134,7 @@ struct ModeTabBar: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
+        .accessibilityIdentifier(AccessibilityID.tab(item))
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 
@@ -154,6 +159,7 @@ struct ModeTabBar: View {
             }
         }
         .accessibilityElement(children: .ignore)
+        .accessibilityIdentifier(AccessibilityID.tab(.drive))
         .accessibilityLabel(mode.title)
         .accessibilityHint(sessionActive
                            ? "Current mode. Mode can't be changed while a session is running."
@@ -228,8 +234,36 @@ struct ModeTabBar: View {
             }
     }
 
-    /// Always laid out (so chip frames exist before the finger moves) but invisible and not hit-testable until
-    /// the hold fires. Overlay, not a row in the bar, so the reserved inset never jumps.
+    private func apply(_ outcome: TabHoldMachine.Outcome) {
+        if case .commit(let mode) = outcome { select(mode) }
+    }
+
+    private func select(_ newMode: AppMode) {
+        guard !sessionActive else { return }
+        modeRaw = newMode.rawValue
+    }
+}
+
+/// The Drive / Walk/Run / Track picker shown while the center tab is held. RootView draws it as a top-level
+/// overlay above everything (not inside the band, which is where 23af9f5 lost it), just above the band. It is
+/// always laid out, so the chip frames exist before the finger moves, but invisible, hidden from accessibility
+/// and not hit-testable until the hold fires; releasing hides it again.
+struct ModePickerOverlay: View {
+    let hold: TabHoldMachine
+    let mode: AppMode
+    /// DEBUG UI tests only (`-uitest-show-mode-picker`): keep it on screen for a still screenshot.
+    var forceVisible: Bool = false
+
+    private var visible: Bool { hold.pickerVisible || forceVisible }
+
+    var body: some View {
+        picker
+            .opacity(visible ? 1 : 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(!visible)
+            .animation(.easeOut(duration: 0.18), value: visible)
+    }
+
     private var picker: some View {
         HStack(spacing: 6) {
             ForEach(AppMode.allCases) { chip in
@@ -241,6 +275,7 @@ struct ModeTabBar: View {
         .padding(.horizontal, 8)
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(AccessibilityID.modeHoldOverlay)
     }
 
     private func pickerChip(_ chip: AppMode) -> some View {
@@ -255,7 +290,7 @@ struct ModeTabBar: View {
                 .minimumScaleFactor(0.7)
         }
         .foregroundStyle(highlighted ? Theme.onAccent : Theme.textPrimary)
-        .frame(maxWidth: .infinity, minHeight: Self.chipHeight, maxHeight: Self.chipHeight)
+        .frame(maxWidth: .infinity, minHeight: ModeTabBarMetrics.chipHeight, maxHeight: ModeTabBarMetrics.chipHeight)
         .background(
             highlighted ? Theme.accent : Color.black.opacity(current ? 0.35 : 0.18),
             in: Capsule())
@@ -265,18 +300,9 @@ struct ModeTabBar: View {
         .background(
             GeometryReader { proxy in
                 Color.clear.preference(key: ModeChipFramesKey.self,
-                                       value: [chip: proxy.frame(in: .named(Self.space))])
+                                       value: [chip: proxy.frame(in: .named(ModeTabBar.space))])
             }
         )
-    }
-
-    private func apply(_ outcome: TabHoldMachine.Outcome) {
-        if case .commit(let mode) = outcome { select(mode) }
-    }
-
-    private func select(_ newMode: AppMode) {
-        guard !sessionActive else { return }
-        modeRaw = newMode.rawValue
     }
 }
 

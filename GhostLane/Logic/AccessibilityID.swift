@@ -1,0 +1,24 @@
+import Foundation
+
+/// Accessibility identifiers the UI tests (GhostLaneUITests) and the screenshot workflow find views by.
+/// GhostLaneUITests keeps its own copy of these strings (a UI-test bundle cannot import the app module);
+/// `ci/check-layout.py` fails if the two lists drift apart or a view stops setting one.
+enum AccessibilityID {
+    /// The floating tab pill (its frame is the tab bar the Stop / marker frames must not touch).
+    static let tabBar = "tabBar"
+    static let driveStopButton = "driveStopButton"
+    static let dropMarkerButton = "dropMarkerButton"
+    /// The Drive / Walk/Run / Track picker shown while the center tab is held.
+    static let modeHoldOverlay = "modeHoldOverlay"
+    static let startFreeButton = "startFreeButton"
+    static let historyDriveRow = "historyDriveRow"
+    static let driveDetailSegments = "driveDetailSegments"
+
+    /// One per tab button: "tab.history", "tab.plan", "tab.drive", "tab.markers", "tab.routes".
+    static func tab(_ tab: RootTab) -> String { "tab." + tab.rawValue }
+
+    static var all: [String] {
+        [tabBar, driveStopButton, dropMarkerButton, modeHoldOverlay, startFreeButton, historyDriveRow,
+         driveDetailSegments] + RootTab.allCases.map(tab)
+    }
+}
