@@ -4,7 +4,8 @@
 iOS 26 draws a Liquid Glass tab bar for TabView even when `.toolbar(.hidden, for: .tabBar)`
 is applied on the TabView itself (abcba7d: Anthony saw two bars). RootView must use a custom
 container only. This check also requires every `glassEffect(` in those files to sit inside
-an `#available(iOS 26` (and comments / string literals are ignored).
+an `#available(iOS 26`, and that ModeTabBar.swift uses `Theme.background` for the
+opaque band behind the pill (comments / string literals are ignored).
 
     python3 ci/check-tabbar.py              # scan GhostLane/Views
     python3 ci/check-tabbar.py --self-test  # check the scanner on built-in samples
@@ -95,6 +96,10 @@ def findings(path: str, src: str) -> list[str]:
                     "(and #if compiler(>=6.2) so older Xcode can compile)"
                 )
                 break
+    if path.endswith("ModeTabBar.swift") and "Theme.background" not in cleaned:
+        errors.append(
+            f"{path}: the tab band must use Theme.background so content cannot show through or around the pill"
+        )
     return errors
 
 
@@ -155,14 +160,38 @@ extension View {
     if got:
         failures.append(f"good sample flagged: {got}")
 
+    bare_band = """
+import SwiftUI
+struct ModeTabBar: View {
+    var body: some View { pill }
+}
+"""
+    got = findings("GhostLane/Views/ModeTabBar.swift", bare_band)
+    if not any("Theme.background" in e for e in got):
+        failures.append(f"ModeTabBar without Theme.background not flagged: {got}")
+
+    good_bar = """
+import SwiftUI
+struct ModeTabBar: View {
+    var body: some View {
+        pill
+            .background(Theme.background.ignoresSafeArea(edges: .bottom))
+    }
+}
+"""
+    got = findings("GhostLane/Views/ModeTabBar.swift", good_bar)
+    if got:
+        failures.append(f"ModeTabBar with Theme.background flagged: {got}")
+
     if failures:
         print("check-tabbar --self-test: FAILED")
         for f in failures:
             print(f"  - {f}")
         return 1
     print(
-        "check-tabbar --self-test: OK — flags TabView and tabItem in Views, and glassEffect "
-        "without #available(iOS 26; allows comments, strings, and guarded glass."
+        "check-tabbar --self-test: OK — flags TabView and tabItem in Views, glassEffect "
+        "without #available(iOS 26, and ModeTabBar missing Theme.background; allows comments, "
+        "strings, and guarded glass."
     )
     return 0
 

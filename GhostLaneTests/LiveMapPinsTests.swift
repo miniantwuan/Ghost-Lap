@@ -508,20 +508,21 @@ final class LiveMapMarkerVisibilityTests: XCTestCase {
         XCTAssertEqual(classify([future], now: now).first?.visibility, .recent(daysAgo: 0))
     }
 
-    func testExpiredMarkersAreHiddenAndNeverJoinAPatternPin() {
-        // Thursday Nov 12 08:05; one member expired, one fresh, under an active Thursday pattern.
+    func testExpiredOneOffsAreHiddenButPatternMembersStayOnThePin() {
+        // Thursday Nov 12 08:05. Pattern members past 90 days stay on the pin; a one-off past 90 days is hidden.
         let now = makeDate(2026, 11, 12, 8, 5)
         let expiredA = report(0, now.addingTimeInterval(-(MarkerExpiry.defaultLifetime + 86_400)))
         let expiredB = report(30, now.addingTimeInterval(-(MarkerExpiry.defaultLifetime + 2 * 86_400)))
         let fresh = report(60, makeDate(2026, 11, 11, 8))
+        let expiredOneOff = report(5000, now.addingTimeInterval(-(MarkerExpiry.defaultLifetime + 86_400)), east: 400)
         let pattern = thursdayPattern([expiredA, expiredB, fresh])
-        let result = classify([expiredA, expiredB, fresh], patterns: [pattern], now: now)
-        XCTAssertEqual(visibility(of: expiredA, in: result), .hidden)
-        XCTAssertEqual(visibility(of: expiredB, in: result), .hidden)
-        XCTAssertEqual(visibility(of: fresh, in: result), .recent(daysAgo: 1),
-                       "a pattern pin needs 2 live members; expired ones don't count")
+        let result = classify([expiredA, expiredB, fresh, expiredOneOff], patterns: [pattern], now: now)
+        XCTAssertEqual(visibility(of: fresh, in: result), .pattern(count: 3))
+        XCTAssertEqual(Set(result.first { $0.id == fresh.id }?.memberIDs ?? []),
+                       [expiredA.id, expiredB.id, fresh.id])
+        XCTAssertEqual(visibility(of: expiredOneOff, in: result), .hidden)
         let pins = LiveMapPins.build(start: point(north: 0, east: 0), end: point(north: 2000, east: 0),
-                                     reports: [expiredA, expiredB], patterns: [pattern],
+                                     reports: [expiredOneOff], patterns: [pattern],
                                      now: now, calendar: testCalendar())
         XCTAssertFalse(pins.contains { $0.kind.isMarker })
     }

@@ -17,9 +17,14 @@ struct MarkersView: View {
     private let analyzer = SightingAnalyzer()
     private let now = Date()
 
+    private var patternMemberIDs: Set<UUID> {
+        Set(coordinator.cachedPatterns.flatMap(\.memberIDs))
+    }
+
     private var visibleSightings: [PoliceSighting] {
         sightings.filter { sighting in
-            MarkerExpiry.isVisible(pinned: sighting.isPinned, timestamp: sighting.timestamp, now: now)
+            MarkerExpiry.isVisible(pinned: sighting.isPinned, timestamp: sighting.timestamp, now: now,
+                                   inPattern: patternMemberIDs.contains(sighting.id))
                 && filter.matches(sighting.markerTag)
         }
     }
@@ -210,7 +215,7 @@ struct MarkersView: View {
                             .accessibilityLabel(s.isPinned ? "Unpin" : "Pin")
                             .accessibilityHint(s.isPinned
                                                ? "Pinned markers stay on the map forever."
-                                               : "Pin this marker so it does not fade after 30 days.")
+                                               : "Pin this marker so it is not auto-deleted after 90 days.")
                         }
                     }
                     .buttonStyle(.plain)
@@ -232,7 +237,7 @@ struct MarkersView: View {
                 SectionTitle("Recent markers")
             } footer: {
                 if !visibleSightings.isEmpty {
-                    Text("Swipe a marker to edit or delete it. Pin a marker so it stays visible past 30 days. Unpinned markers fade from the map after 30 days; they are not deleted.")
+                    Text("Swipe a marker to edit or delete it. Pin a marker so it is kept past 90 days. Unpinned one-off markers are deleted after 90 days; pinned markers and markers in a recurring pattern are kept.")
                 }
             }
         }
@@ -244,7 +249,7 @@ struct MarkersView: View {
             return "Drop a marker on the Drive tab, touch and hold this map, or use Drop at center."
         }
         if filter == .all {
-            return "Every unpinned marker is older than 30 days. Pin one to bring it back, or drop a new marker."
+            return "Every unpinned one-off marker is older than 90 days and has been removed. Pin a new one to keep it, or drop a new marker."
         }
         return "No \(filter.title.lowercased()) markers are visible. Try All, or drop a new marker."
     }
@@ -353,7 +358,7 @@ private struct MarkerEditSheet: View {
                     .tint(Theme.accent)
                     Text(sighting.isPinned
                          ? "Pinned markers stay on the map and in patterns. They never fade."
-                         : "Unpinned markers fade from maps after 30 days. The data stays on this phone.")
+                         : "Unpinned one-off markers are deleted after 90 days. Pinned markers and pattern members are kept on this phone.")
                         .font(.footnote)
                         .foregroundStyle(Theme.textSecondary)
                         .listRowBackground(Color.clear)

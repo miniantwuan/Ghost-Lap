@@ -71,18 +71,18 @@ final class MarkerTagTests: XCTestCase {
         XCTAssertEqual(MarkerTag.custom("Hi").systemImage, "tag.fill")
     }
 
-    // MARK: - Expiry / fade (no deletion)
+    // MARK: - Expiry / fade / prune
 
-    func testUnpinnedExpiresAfterDefaultThirtyDays() {
+    func testUnpinnedExpiresAfterDefaultNinetyDays() {
         let placed = Date(timeIntervalSince1970: 0)
         let almost = placed.addingTimeInterval(MarkerExpiry.defaultLifetime - 1)
         let expired = placed.addingTimeInterval(MarkerExpiry.defaultLifetime)
         let later = placed.addingTimeInterval(MarkerExpiry.defaultLifetime + 3_600)
-        XCTAssertEqual(MarkerExpiry.defaultLifetime, 30 * 24 * 60 * 60)
+        XCTAssertEqual(MarkerExpiry.defaultLifetime, 90 * 24 * 60 * 60)
         XCTAssertTrue(MarkerExpiry.isVisible(pinned: false, timestamp: placed, now: almost))
         XCTAssertFalse(MarkerExpiry.isVisible(pinned: false, timestamp: placed, now: expired))
         XCTAssertFalse(MarkerExpiry.isVisible(pinned: false, timestamp: placed, now: later))
-        // Data is not deleted: expiry is only a visibility predicate.
+        // Visibility matches the 90-day prune cutoff for unpinned one-offs.
         XCTAssertEqual(MarkerExpiry.expiresAt(pinned: false, timestamp: placed), expired)
     }
 
@@ -160,5 +160,61 @@ final class MarkerTagTests: XCTestCase {
         XCTAssertEqual(ReportNotice.loggedMessage(for: .police), "Police marker logged")
         XCTAssertEqual(ReportNotice.loggedMessage(for: .speedTrap), "Speed trap marker logged")
         XCTAssertEqual(ReportNotice.loggedMessage(for: .custom("School zone")), "School zone marker logged")
+    }
+
+    func testPruneKeepsYoungOneOffDeletesOldKeepsPatternAndPinned() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        var analyzer = SightingAnalyzer()
+        analyzer.calendar = cal
+
+        func date(_ year: Int, _ month: Int, _ day: Int, _ hour: Int, _ minute: Int) -> Date {
+            var c = DateComponents()
+            c.year = year; c.month = month; c.day = day; c.hour = hour; c.minute = minute
+            return cal.date(from: c)!
+        }
+
+        // Tuesday 27 Oct 2026; last four Tuesdays before today are Oct 20, 13, 6 and Sep 29.
+        let now = date(2026, 10, 27, 8, 0)
+        let spotA = GeoPoint(latitude: 40.7000, longitude: -74.0000)
+        let far = GeoPoint(latitude: 40.9000, longitude: -74.0000)
+        let far2 = GeoPoint(latitude: 41.1000, longitude: -74.0000)
+        let far3 = GeoPoint(latitude: 41.3000, longitude: -74.0000)
+
+        let youngID = UUID()
+        let oldID = UUID()
+        let patternOldID = UUID()
+        let pinnedID = UUID()
+
+        let young = SightingRecord(id: youngID, location: far,
+                                   timestamp: now.addingTimeInterval(-89 * 24 * 60 * 60))
+        let oldOneOff = SightingRecord(id: oldID, location: far2,
+                                       timestamp: now.addingTimeInterval(-91 * 24 * 60 * 60))
+        // 120-day-old report at spot A, plus two of the last four Tuesdays, so a live pattern
+        // forms and the old member is protected (memberIDs covers the whole cluster).
+        let patternOld = SightingRecord(id: patternOldID, location: spotA,
+                                        timestamp: now.addingTimeInterval(-120 * 24 * 60 * 60))
+        let tue1 = SightingRecord(location: spotA, timestamp: date(2026, 10, 20, 7, 10))
+        let tue2 = SightingRecord(location: spotA, timestamp: date(2026, 10, 13, 7, 10))
+        let pinned = SightingRecord(id: pinnedID, location: far3,
+                                    timestamp: now.addingTimeInterval(-120 * 24 * 60 * 60),
+                                    isPinned: true)
+
+        let doomed = MarkerExpiry.idsToPrune(
+            [young, oldOneOff, patternOld, tue1, tue2, pinned], now: now, analyzer: analyzer)
+
+        XCTAssertFalse(doomed.contains(youngID), "89-day one-off is kept")
+        XCTAssertTrue(doomed.contains(oldID), "91-day one-off is deleted")
+        XCTAssertFalse(doomed.contains(patternOldID), "120-day pattern member is kept")
+        XCTAssertFalse(doomed.contains(pinnedID), "pinned marker is kept")
+        XCTAssertEqual(doomed, Set([oldID]))
+    }
+
+    func testPatternMembersStayVisiblePastNinetyDays() {
+        let placed = Date(timeIntervalSince1970: 0)
+        let later = placed.addingTimeInterval(120 * 24 * 60 * 60)
+        XCTAssertTrue(MarkerExpiry.isVisible(pinned: false, timestamp: placed, now: later, inPattern: true))
+        XCTAssertFalse(MarkerExpiry.isVisible(pinned: false, timestamp: placed, now: later, inPattern: false))
+        XCTAssertNil(MarkerExpiry.expiresAt(pinned: false, timestamp: placed, inPattern: true))
     }
 }

@@ -47,21 +47,14 @@ struct RootView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.background)
         .environment(\.rootTab, tab)
-        // Clear spacer so list/scroll content, ads, and Drop a marker sit fully above the floating pill
-        // (the pill itself is an overlay, so the mode picker can sit above it without a layout jump).
+        // The bar itself is the inset (an opaque Theme.background band with the glass pill inside).
+        // NavigationStack inherits this safe area, so ads and Drop a marker stack directly above
+        // the band with no extra spacer. The old Color.clear + overlay did not propagate reliably.
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            Color.clear
-                .frame(height: ModeTabBarMetrics.insetHeight)
-                .accessibilityHidden(true)
-        }
-        .overlay(alignment: .bottom) {
             ModeTabBar(tab: $tab,
                        modeRaw: $modeRaw,
                        sessionActive: coordinator.active != nil,
                        sessionMode: coordinator.sessionMode.appMode)
-                .padding(.horizontal, ModeTabBarMetrics.sideMargin)
-                .padding(.bottom, ModeTabBarMetrics.bottomFloat)
-                .safeAreaPadding(.bottom)
         }
         .onAppear {
             SegmentCleanup.run(in: modelContext)

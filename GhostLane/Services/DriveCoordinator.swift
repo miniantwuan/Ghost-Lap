@@ -111,7 +111,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     @ObservationIgnored private var container: ModelContainer?
     @ObservationIgnored private var liveGap = LiveGhostGap()
     @ObservationIgnored private var ghostAnnounceSequence = 0
-    /// Patterns from `refreshPatterns` (expired markers excluded). Read-only outside: the live
+    /// Patterns from `refreshPatterns` (90-day one-offs pruned first). Read-only outside: the live
     /// Drive map uses the same list as the spoken warnings.
     @ObservationIgnored private(set) var cachedPatterns: [SightingPattern] = []
     @ObservationIgnored private var lastWarned: [String: Date] = [:]
@@ -1408,12 +1408,20 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         guard let container else { return }
         // Locked: keep the patterns we have rather than replacing them with an empty list from a failed read (R4-L3).
         guard protectedDataAvailable else { needsRefreshAfterUnlock = true; return }
-        let sightings = (try? container.mainContext.fetch(FetchDescriptor<PoliceSighting>())) ?? []
+        let context = container.mainContext
+        let sightings = (try? context.fetch(FetchDescriptor<PoliceSighting>())) ?? []
         let now = Date()
-        let records = sightings.map { $0.record }.filter {
-            MarkerExpiry.isVisible(pinned: $0.isPinned, timestamp: $0.timestamp, now: now)
+        let records = sightings.map { $0.record }
+        // Recompute pattern membership on the full set, then delete unpinned one-offs past 90 days.
+        let doomed = MarkerExpiry.idsToPrune(records, now: now, analyzer: analyzer)
+        if !doomed.isEmpty {
+            for row in sightings where doomed.contains(row.id) {
+                context.delete(row)
+            }
+            try? context.save()
         }
-        cachedPatterns = analyzer.patterns(for: records, now: now)
+        let kept = records.filter { !doomed.contains($0.id) }
+        cachedPatterns = analyzer.patterns(for: kept, now: now)
         updateWarnings()
     }
 

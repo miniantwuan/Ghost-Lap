@@ -260,7 +260,8 @@ enum LiveMapPins {
     /// `patterns` come from `SightingAnalyzer.patterns` (the same list the Markers tab and the
     /// spoken warnings use); there is no second clustering rule here.
     ///
-    /// 1. Expired markers (`MarkerExpiry.isVisible` false) are `.hidden` and never join a pattern pin.
+    /// 1. Expired one-off markers (`MarkerExpiry.isVisible` false) are `.hidden` and never join a pattern pin.
+    ///    Pinned markers and live-pattern members stay visible even after 90 days.
     /// 2. A pattern whose weekday/time window is active now (`SightingAnalyzer.isActive`, the same
     ///    test and lead/trail minutes as the warnings) becomes one `.pattern(count:)` entry at the
     ///    newest of its live member markers, covering them all (pinned members included). Its tag
@@ -274,8 +275,10 @@ enum LiveMapPins {
                                  patterns: [SightingPattern],
                                  now: Date,
                                  calendar: Calendar) -> [ClassifiedMarker] {
+        let patternIDs = Set(patterns.flatMap(\.memberIDs))
         let live = markers.filter {
-            MarkerExpiry.isVisible(pinned: $0.isPinned, timestamp: $0.timestamp, now: now)
+            MarkerExpiry.isVisible(pinned: $0.isPinned, timestamp: $0.timestamp, now: now,
+                                   inPattern: patternIDs.contains($0.id))
         }
         let liveIDs = Set(live.map(\.id))
 

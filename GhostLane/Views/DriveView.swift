@@ -123,10 +123,9 @@ struct DriveView: View {
                     coordinator.dismissStopOffer()
                 }
             }
-            // The report button is a bottom safeAreaInset inside NavigationStack. That inset pins to the
-            // home indicator and does not compose with RootView's clear pill inset, which is why the button
-            // previously sat under the glass. bottomInset includes a spacer of ModeTabBarMetrics.insetHeight
-            // so the control occupies the same content area ads use, above the pill. Hidden when idle.
+            // The report button is a bottom safeAreaInset inside NavigationStack. RootView now puts the
+            // real tab band in its own safeAreaInset, which NavigationStack inherits, so this stacks
+            // directly above the band (no extra pill-height spacer, which would double the gap).
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 bottomInset
             }
@@ -142,28 +141,21 @@ struct DriveView: View {
 
     @ViewBuilder
     private var bottomInset: some View {
-        // Notices without the button (a refused drop on foot) still need the same lift above the pill.
         let showNotice = coordinator.reportNotice != nil && coordinator.active != nil && rootTab == .drive
         if showsReportButton || showNotice {
-            VStack(spacing: 0) {
-                VStack(spacing: Theme.Spacing.sm) {
-                    if let notice = coordinator.reportNotice {
-                        reportSnackbar(notice)
-                    }
-                    if showsReportButton {
-                        reportButton
-                    }
+            VStack(spacing: Theme.Spacing.sm) {
+                if let notice = coordinator.reportNotice {
+                    reportSnackbar(notice)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 6)
-                .background(Theme.background)
-                // Lifts the control above the overlaid pill. 6.1" live drive (844 pt): status/title
-                // ~86, home indicator ~34, this inset (button ~80 + pill reserve 78), top stats ~100,
-                // Stop ~72 leaves ~390 pt for the map — no clipping (rule 6.17).
-                Color.clear
-                    .frame(height: ModeTabBarMetrics.insetHeight)
-                    .accessibilityHidden(true)
+                if showsReportButton {
+                    reportButton
+                }
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+            .background(Theme.background)
+            // 6.1" live drive (844 pt): status/title ~86, home ~34, tab band ~82 + indicator,
+            // this inset ~80, top stats ~100, Stop ~72 leaves ~390 pt for the map (rule 6.17).
         }
     }
 

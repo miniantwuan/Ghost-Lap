@@ -36,9 +36,9 @@ The drag's `location` is converted with `proxy.convert(_:from: .local)`. `Spatia
 
 ## Fade and pin
 
-Unpinned markers fade from displays after 30 days (`MarkerExpiry.defaultLifetime`), for every tag, Police and Speed trap included. Pinned markers stay visible forever. Each marker has a pin toggle on the Markers tab (row button, swipe Edit, and the edit sheet).
+Unpinned one-off markers fade as they age and are auto-deleted after 90 days (`MarkerExpiry.defaultLifetime`), for every tag, Police and Speed trap included. Pinned markers, and markers that belong to a live recurring pattern, stay visible and are never auto-deleted. Each marker has a pin toggle on the Markers tab (row button, swipe Edit, and the edit sheet).
 
-Fading is a display filter: expired unpinned markers are omitted from the Markers map and list, pattern refresh, the live Drive map (see below), and the after-drive summary. On the Markers tab and summary a cheap opacity (1 down to 0.45) is applied as they age. **Data is never deleted** by expiry. The lifetime math lives in `MarkerExpiry` (pure Foundation, tested). Accessibility labels are the tag name plus the age ("Police, 3 days ago") or "pinned".
+After 90 days, unpinned one-off markers are deleted (`MarkerExpiry.idsToPrune`): pattern membership is recomputed from the full set first, so a marker in a live weekday/time-window pattern survives, as does any pinned marker. Until then they fade (opacity 1 down to 0.45) and remain on the Markers map and list, the live Drive map, and the after-drive summary. The lifetime and prune math lives in `MarkerExpiry` (pure Foundation, tested). Accessibility labels are the tag name plus the age ("Police, 3 days ago") or "pinned".
 
 ## Live Drive map
 
@@ -54,7 +54,7 @@ Pinned and pattern pins are kept ahead of faded one-offs when the 50-pin cap or 
 
 ## Patterns
 
-The pattern view still clusters by location and weekday/time, and can filter by tag. Mixed tags at one spot are not one pattern (`SightingAnalyzer` groups by tag). Expired unpinned markers are filtered out *before* `patterns(for:now:)` in `DriveCoordinator.refreshPatterns` and on the Markers tab, using an explicit `now` — the analyzer itself does not expire records, so its existing tests keep their dates. Spoken Drive warnings fire only for Police and Speed trap (`MarkerTag.isDrivingAlert`). Those warnings use the tag's icon and color, never Police red for a Speed trap.
+The pattern view still clusters by location and weekday/time, and can filter by tag. Mixed tags at one spot are not one pattern (`SightingAnalyzer` groups by tag). `DriveCoordinator.refreshPatterns` recomputes patterns from every stored marker, prunes unpinned one-offs past 90 days, then caches patterns from what remains. The analyzer itself does not expire records, so its existing tests keep their dates. Spoken Drive warnings fire only for Police and Speed trap (`MarkerTag.isDrivingAlert`). Those warnings use the tag's icon and color, never Police red for a Speed trap.
 
 ## Schema (V4)
 

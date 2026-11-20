@@ -48,7 +48,6 @@ struct HistoryView: View {
                 }
             }
             .ghostChrome(title: "History")
-            .toolbar { sortMenu }
             .adBanner(.history)
             .sheet(isPresented: $showingNewRoute) {
                 RouteEditorView(route: nil)
@@ -154,7 +153,12 @@ struct HistoryView: View {
                     }
                 }
             } header: {
-                SectionTitle("All \(appMode.noun(count: 2))")
+                HStack(alignment: .center, spacing: 8) {
+                    SectionTitle("All \(appMode.noun(count: 2))")
+                    Spacer(minLength: 8)
+                    sortMenu
+                }
+                .textCase(nil)
             }
         }
         .ghostList()
@@ -182,11 +186,17 @@ struct HistoryView: View {
                 }
             }
         } label: {
-            Label("Sort", systemImage: "arrow.up.arrow.down")
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
+            HStack(spacing: 4) {
+                Text(sort.title)
+                    .font(.caption.weight(.medium))
+                Image(systemName: "arrow.up.arrow.down")
+                    .font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(Theme.accent)
+            .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+            .contentShape(Rectangle())
         }
-        .accessibilityLabel("Sort, \(sort.title)")
+        .accessibilityLabel("Sort drives, currently \(sort.title)")
         .accessibilityHint("Newest, oldest, fastest, slowest, or earliest leave time of day")
     }
 

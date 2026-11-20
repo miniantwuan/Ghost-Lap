@@ -19,10 +19,12 @@ There are three app modes: **Drive**, **Walk/Run**, and **Track**. Walk and run 
   a run. The mode cannot be changed while a session is running.
 - Implementation: `RootView` is a `ZStack` of the five tab roots (each kept alive, shown with opacity /
   `allowsHitTesting` / `accessibilityHidden`, and gated by the `rootTabIsActive` environment so hidden tabs do
-  not load banners). There is no system `TabView`, so iOS 26 cannot draw a second Liquid Glass bar. A floating
-  capsule (`ModeTabBar`) sits over a clear `safeAreaInset` of `ModeTabBarMetrics.insetHeight` (24 pt side
-  margins, 8 pt above the home-indicator inset, 62 pt tall capsule, 20–22 pt symbols, 10 pt medium labels). On
-  iOS 26, with Xcode 26 / Swift 6.2 (`#if compiler(>=6.2)` and `#available(iOS 26, *)`), the pill uses
+  not load banners). There is no system `TabView`, so iOS 26 cannot draw a second Liquid Glass bar. `ModeTabBar`
+  is a real bottom `safeAreaInset` on the RootView ZStack: an opaque `Theme.background` band (extending into
+  the home-indicator safe area) with a floating 66 pt glass capsule inside (24 pt side margins, 8 pt gaps,
+  20–22 pt symbols, 10 pt medium labels, one `Capsule` for glass, stroke and clipping, concentric selected
+  highlight). NavigationStack inherits that inset, so ads and Drop a marker sit directly above the band.
+  On iOS 26, with Xcode 26 / Swift 6.2 (`#if compiler(>=6.2)` and `#available(iOS 26, *)`), the pill uses
   `.glassEffect(.regular, in: Capsule())`; otherwise `ultraThinMaterial`. The center item is a `Button` (tap
   always selects Drive) plus `.simultaneousGesture(LongPressGesture(minimumDuration: 0.4).sequenced(before:
   DragGesture(minimumDistance: 0)))`. After a completed hold, `TabHoldMachine.consumeTapSuppression()` drops the
@@ -85,9 +87,10 @@ Applied in:
 | `DriveSegmentsSheet` | checkpoint splits vs ghost, segment rankings | the run's mode |
 | `SegmentDetailView` | rankings, best | selected mode |
 
-History shows only the current app mode (the All / Drive / Walk / Run / Track row is gone). A sort menu (Newest,
-Oldest, Fastest, Slowest, Departure time) is in the top-right toolbar (`HistorySort`, persisted). The ghost badge
-is computed from `RouteStats.bestID`, not from the list order.
+History shows only the current app mode (the All / Drive / Walk / Run / Track row is gone). A compact sort
+menu (Newest, Oldest, Fastest, Slowest, Departure time) sits on the right of the All drives / walks/runs /
+sessions section header (`HistorySort`, persisted as `ghostlane.historySort`). The ghost badge is computed from
+`RouteStats.bestID`, not from the list order.
 
 **Track** compares laps, not whole sessions: `ModeFiltering` returns, for `.track`, one record per counted lap
 (`lapRecords`), lap-based best / average / worst (`stats`), and as the "ghost" the session holding the best lap
@@ -147,9 +150,8 @@ breadcrumb spacing.
 
 - **Drop a marker** is shown only during an active Drive session on the Drive tab (`MarkerDropVisibility`: session
   active + `allowsMarkers` + Drive tab). It is hidden on the idle Drive screen, on every other tab, and during a
-  walk/run or track session. The button is a `safeAreaInset` inside DriveView's `NavigationStack`, which pins to the
-  home indicator and does not compose with RootView's clear pill inset, so the inset includes a spacer of
-  `ModeTabBarMetrics.insetHeight` and sits in the content area above the pill (the same reserved band ads use).
+  walk/run or track session. The button is a `safeAreaInset` inside DriveView's `NavigationStack`, which now inherits
+  RootView's real tab-band inset, so it sits directly above the band with the same spacing as ads.
 - Spoken marker warnings and the warning cards are off during a walk or run (and when Walk or Run is selected).
 - Siri marker intents stay available. During a walk or run in progress they refuse to drop and say "Markers are off
   during a walk or run." Outside a run they work as before, even with Walk selected. Markers placed by hand on the

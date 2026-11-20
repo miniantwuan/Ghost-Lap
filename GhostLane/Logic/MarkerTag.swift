@@ -111,40 +111,57 @@ enum MarkerTag: Equatable, Hashable {
     }
 }
 
-/// Expiry and fade for unpinned markers. Default lifetime is 30 days for every tag,
-/// police and speed trap included. Pinned markers stay visible forever.
-/// Fading is a display filter (and a cheap opacity); data is never deleted.
+/// Expiry, fade, and prune for unpinned one-off markers. Default lifetime is 90 days for every tag,
+/// police and speed trap included. Pinned markers, and markers that belong to a live recurring
+/// pattern (`SightingAnalyzer`), stay visible and are never auto-deleted.
+/// Pattern membership is recomputed from the full set before prune (`idsToPrune`).
 enum MarkerExpiry {
-    static let defaultLifetime: TimeInterval = 30 * 24 * 60 * 60
+    static let defaultLifetime: TimeInterval = 90 * 24 * 60 * 60
     /// Floor for the visual fade so a nearly-expired marker is still readable.
     static let minimumOpacity: Double = 0.45
 
     static func isVisible(pinned: Bool, timestamp: Date, now: Date,
-                          lifetime: TimeInterval = defaultLifetime) -> Bool {
-        if pinned { return true }
+                          lifetime: TimeInterval = defaultLifetime,
+                          inPattern: Bool = false) -> Bool {
+        if pinned || inPattern { return true }
         return now.timeIntervalSince(timestamp) < lifetime
     }
 
-    /// 0 = just placed, 1 = at or past expiry. Nil when pinned (no fade).
+    /// Unpinned, non-pattern markers at or past the 90-day lifetime. Recomputes patterns first
+    /// so a member of a live weekday/time-window cluster survives, even if it is older than 90 days.
+    static func idsToPrune(_ records: [SightingRecord], now: Date,
+                           analyzer: SightingAnalyzer = SightingAnalyzer()) -> Set<UUID> {
+        let members = Set(analyzer.patterns(for: records, now: now).flatMap(\.memberIDs))
+        return Set(records.compactMap { rec in
+            isVisible(pinned: rec.isPinned, timestamp: rec.timestamp, now: now,
+                      inPattern: members.contains(rec.id)) ? nil : rec.id
+        })
+    }
+
+    /// 0 = just placed, 1 = at or past expiry. Nil when pinned or in a live pattern (no fade).
     static func ageFraction(pinned: Bool, timestamp: Date, now: Date,
-                            lifetime: TimeInterval = defaultLifetime) -> Double? {
-        if pinned { return nil }
+                            lifetime: TimeInterval = defaultLifetime,
+                            inPattern: Bool = false) -> Double? {
+        if pinned || inPattern { return nil }
         guard lifetime > 0 else { return 1 }
         return min(1, max(0, now.timeIntervalSince(timestamp) / lifetime))
     }
 
     /// 1 when fresh or pinned, down to `minimumOpacity` at expiry. Cheap to apply as a tint alpha.
     static func opacity(pinned: Bool, timestamp: Date, now: Date,
-                        lifetime: TimeInterval = defaultLifetime) -> Double {
-        guard let fraction = ageFraction(pinned: pinned, timestamp: timestamp, now: now, lifetime: lifetime) else {
+                        lifetime: TimeInterval = defaultLifetime,
+                        inPattern: Bool = false) -> Double {
+        guard let fraction = ageFraction(pinned: pinned, timestamp: timestamp, now: now,
+                                         lifetime: lifetime, inPattern: inPattern) else {
             return 1
         }
         return 1 - (1 - minimumOpacity) * fraction
     }
 
     static func expiresAt(pinned: Bool, timestamp: Date,
-                          lifetime: TimeInterval = defaultLifetime) -> Date? {
-        if pinned { return nil }
+                          lifetime: TimeInterval = defaultLifetime,
+                          inPattern: Bool = false) -> Date? {
+        if pinned || inPattern { return nil }
         return timestamp.addingTimeInterval(lifetime)
     }
 

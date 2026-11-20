@@ -1,22 +1,31 @@
 import SwiftUI
 
-/// Layout of the floating tab pill (used by `RootView` for the clear bottom inset).
-/// Sized to match the iOS 26 Liquid Glass system tab bar:
-/// - `sideMargin` 24 pt (the system floating bar sits about 20–25 pt from the screen edges)
-/// - `bottomFloat` 8 pt above the home-indicator inset
-/// - `topGap` 8 pt between ads / Drop a marker and the top of the pill
-/// - capsule height 62 pt (`itemHeight` 52 + `verticalInset` 5 × 2)
-/// - SF Symbols 20 pt (22 pt on the center item), labels 10 pt medium.
-///   The selected inner capsule is sized to its content with 12 pt side padding.
-///   The center-tab Walk/Run label is shortened to "Walk" (`AppMode.tabTitle`); see `TabBarLabelLayout`.
+/// Layout of the docked tab band and the floating glass pill inside it.
+///
+/// Original custom bar (`c93fee4`) was a real bottom `safeAreaInset` with `Theme.background`
+/// extending to the screen edge, icons 20/22 pt, labels 10 pt. The first pill restyle (`abcba7d`)
+/// used 16 pt side margins and a 62 pt capsule; `5fc9ac1` matched the native iOS 26 pill at
+/// 24 pt side margins (system is about 20–25 pt). This bar keeps that iOS 26 pill (Anthony's
+/// 8:30 screenshot) at 66 pt tall, in an opaque `Theme.background` band so content never
+/// scrolls under or around it:
+/// - `sideMargin` 24 pt
+/// - `topGap` 8 pt between ads / Drop a marker and the top of the band
+/// - `bottomFloat` 8 pt between the pill and the home-indicator inset
+/// - capsule height 66 pt (`itemHeight` 54 + `verticalInset` 6 × 2)
+/// - one `Capsule` for glass/material, stroke, and clipping (uniform corners)
+/// - selected highlight is concentric: inner radius = pillHeight/2 − verticalInset
+/// - center-tab Walk/Run label is "Walk" (`AppMode.tabTitle`); see `TabBarLabelLayout`
 enum ModeTabBarMetrics {
     static let sideMargin: CGFloat = 24
     static let bottomFloat: CGFloat = 8
     static let topGap: CGFloat = 8
-    static let itemHeight: CGFloat = 52
-    static let verticalInset: CGFloat = 5
+    static let itemHeight: CGFloat = 54
+    static let verticalInset: CGFloat = 6
     static var pillHeight: CGFloat { itemHeight + verticalInset * 2 }
-    /// Height reserved below scroll content, above the home indicator (pill + floats).
+    static var cornerRadius: CGFloat { pillHeight / 2 }
+    static var innerCornerRadius: CGFloat { cornerRadius - verticalInset }
+    /// Height of the band above the home indicator (pill + gaps). The home indicator is
+    /// covered by `Theme.background.ignoresSafeArea(edges: .bottom)`.
     static var insetHeight: CGFloat { pillHeight + bottomFloat + topGap }
 }
 
@@ -29,12 +38,12 @@ struct ModeChipFramesKey: PreferenceKey {
     }
 }
 
-/// Floating capsule tab bar. A plain tap on any item (including the center) selects that tab. A long-press
-/// (~0.4 s) on the center item shows the mode picker as a small capsule just above the pill (overlay, so the
-/// bar's height never jumps) and releasing on a chip picks that mode. The Button action after a completed hold
-/// is ignored (`TabHoldMachine`). VoiceOver gets "Switch to Drive" / "Switch to Walk/Run" / "Switch to Track".
-/// RootView no longer uses a system TabView; this bar is the only tab bar, overlaid on a clear
-/// `safeAreaInset` of `insetHeight`.
+/// Floating glass capsule in an opaque bottom band. A plain tap on any item (including the center)
+/// selects that tab. A long-press (~0.4 s) on the center item shows the mode picker as a small capsule
+/// just above the band (overlay, so the bar's height never jumps) and releasing on a chip picks that
+/// mode. The Button action after a completed hold is ignored (`TabHoldMachine`). VoiceOver gets
+/// "Switch to Drive" / "Switch to Walk/Run" / "Switch to Track". RootView no longer uses a system
+/// TabView; this view is the RootView `safeAreaInset` itself.
 struct ModeTabBar: View {
     @Binding var tab: RootTab
     @Binding var modeRaw: String
@@ -57,8 +66,16 @@ struct ModeTabBar: View {
 
     var body: some View {
         pill
+            .padding(.horizontal, ModeTabBarMetrics.sideMargin)
+            .padding(.top, ModeTabBarMetrics.topGap)
+            .padding(.bottom, ModeTabBarMetrics.bottomFloat)
+            .frame(maxWidth: .infinity)
+            .background(Theme.background.ignoresSafeArea(edges: .bottom))
+            // Picker is overlaid on the unclipped band, not the Capsule, so it is not clipped
+            // by the inset and does not change the band's height.
             .overlay(alignment: .top) {
                 picker
+                    .padding(.horizontal, ModeTabBarMetrics.sideMargin)
                     .offset(y: -(Self.chipHeight + 12 + Self.pickerGap))
                     .opacity(hold.pickerVisible ? 1 : 0)
                     .allowsHitTesting(false)
@@ -142,17 +159,18 @@ struct ModeTabBar: View {
                 .minimumScaleFactor(CGFloat(TabBarLabelLayout.minimumScale))
         }
         .foregroundStyle(selected ? Theme.accent : Theme.textSecondary)
-        // Content-sized capsule with even 12 pt side padding, then centered in the equal-width slot.
         .padding(.horizontal, CGFloat(TabBarLabelLayout.capsuleHorizontalPadding))
-        .padding(.vertical, 2)
+        .frame(maxWidth: .infinity, minHeight: ModeTabBarMetrics.itemHeight)
+        // Concentric with the outer Capsule: item height is already inset by verticalInset,
+        // so a Capsule here has radius itemHeight/2 = outer radius − verticalInset.
         .background {
             if selected {
                 Capsule()
                     .fill(Color.black.opacity(0.42))
+                    .padding(.horizontal, 2)
                     .matchedGeometryEffect(id: "selected-tab", in: tabNS)
             }
         }
-        .frame(maxWidth: .infinity, minHeight: ModeTabBarMetrics.itemHeight)
         .contentShape(Capsule())
     }
 
@@ -249,14 +267,17 @@ struct ModeTabBar: View {
 ///
 /// `glassEffect` needs the iOS 26 SDK (Xcode 26, Swift 6.2). Codemagic is `xcode: latest`.
 /// The compiler gate keeps older Xcode from seeing the new API; the availability check
-/// keeps the material fallback on iOS 17–18. The selected-tab inner capsule stays a
-/// darker fill (a second glass layer did not read clearly inside the pill).
+/// keeps the material fallback on iOS 17–18. One `Capsule` is used for the effect, the
+/// stroke, and clipping so the corners stay uniform.
 extension View {
     @ViewBuilder
     func tabBarGlassChrome() -> some View {
         #if compiler(>=6.2)
         if #available(iOS 26, *) {
-            self.glassEffect(.regular, in: Capsule())
+            self
+                .clipShape(Capsule())
+                .glassEffect(.regular, in: Capsule())
+                .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
         } else {
             self.tabBarMaterialChrome()
         }
@@ -270,6 +291,6 @@ extension View {
             .background(.ultraThinMaterial, in: Capsule())
             .background(Theme.background.opacity(0.28), in: Capsule())
             .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
-            .shadow(color: .black.opacity(0.35), radius: 12, y: 4)
+            .clipShape(Capsule())
     }
 }
