@@ -57,6 +57,7 @@
 		58DAB9593E551E0140F9F416 /* LocationSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 740E5511393BDD540ED696BC /* LocationSource.swift */;};
 		59F6135FBEE8859281D2C3C5 /* RouteAutoSelect.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04AF5931897ADC10D7B1EB11 /* RouteAutoSelect.swift */;};
 		5A3A401406DAE045B49FC719 /* TrackModeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F120BB320434A08EEFB5B8F8 /* TrackModeTests.swift */;};
+		5A4D248C25D2BA25BACA4F95 /* TabHoldMachine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A9D32A8E979B0A6F625B5F9 /* TabHoldMachine.swift */;};
 		5C7BE6BCF95E3F4D5D58110C /* SavedSegmentV3.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7136964EB25E69F756AAE1C0 /* SavedSegmentV3.swift */;};
 		5D2515A547447C0CA905C4D6 /* SwiftUIAttributesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8946AA15E3F7C314137CA87E /* SwiftUIAttributesTests.swift */;};
 		5D52914DF08F9644824BE1DF /* FixFilter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53E303CACF8367DCE2F3DF11 /* FixFilter.swift */;};
@@ -106,6 +107,7 @@
 		998EE01AF4D55CBD92862436 /* TestFlightFixes2Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 968E015B7BC53080C064AFE6 /* TestFlightFixes2Tests.swift */;};
 		99CD22AE32CC3A62EEC47766 /* PoliceSightingV3.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACBA6CEB0AD66427F52E50CE /* PoliceSightingV3.swift */;};
 		9B42EB48CAED6690620F573F /* GroupETests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F579179B8D8F5A3B63467286 /* GroupETests.swift */;};
+		A12F5562AD6809F2D315CA62 /* TabHoldMachineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48B39A6A9339997DAC49221A /* TabHoldMachineTests.swift */;};
 		A6795676819B5BB39144E9C1 /* AdPlacementPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98D659F26C4D33136B0983D7 /* AdPlacementPolicyTests.swift */;};
 		A6BEA159B36B1D7E72A45775 /* RoutesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55D1FEE10278C8E751F17D38 /* RoutesView.swift */;};
 		AA8BF9C1F1039520E0E9DD30 /* RemoveAdsEntitlement.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9EEC45E3717D5FE451BFD2A /* RemoveAdsEntitlement.swift */;};
@@ -214,7 +216,9 @@
 		443E705A0A4D2C346747785F /* PredictionEngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PredictionEngineTests.swift; sourceTree = "<group>";};
 		44645832EEB93079D137B546 /* GroupDCopyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroupDCopyTests.swift; sourceTree = "<group>";};
 		4849B583E0391329F370FAE6 /* SightingAnalyzer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SightingAnalyzer.swift; sourceTree = "<group>";};
+		48B39A6A9339997DAC49221A /* TabHoldMachineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabHoldMachineTests.swift; sourceTree = "<group>";};
 		4A4B01B543B5C24523A992DD /* LiveMapPins.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveMapPins.swift; sourceTree = "<group>";};
+		4A9D32A8E979B0A6F625B5F9 /* TabHoldMachine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabHoldMachine.swift; sourceTree = "<group>";};
 		4C1C8C3977A49D23B44994C5 /* ActivityModeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityModeTests.swift; sourceTree = "<group>";};
 		4D86AE8B658E096083F5BB0C /* AppStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStore.swift; sourceTree = "<group>";};
 		4E211C93C9141BE40906743C /* AdUnitSelector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdUnitSelector.swift; sourceTree = "<group>";};
@@ -443,6 +447,7 @@
 				7FB03FD7A404F541DD5F6B47 /* StartGateTests.swift */,
 				3A9FA9F0BCDB4AF42BAA5727 /* StretchSummaryTests.swift */,
 				8946AA15E3F7C314137CA87E /* SwiftUIAttributesTests.swift */,
+				48B39A6A9339997DAC49221A /* TabHoldMachineTests.swift */,
 				3BCE33829FECA49053D0E043 /* TestFlightFixes1Tests.swift */,
 				968E015B7BC53080C064AFE6 /* TestFlightFixes2Tests.swift */,
 				BEBD212FBFEC56622C040EFF /* TestSupport.swift */,
@@ -546,6 +551,7 @@
 				D59DE0F1069D6F8B8A013AFC /* StartDetector.swift */,
 				AAEC3A5CBF3F8BA51543AF56 /* StartGate.swift */,
 				C5FE820B3D5EDEF1195A871A /* StretchSummary.swift */,
+				4A9D32A8E979B0A6F625B5F9 /* TabHoldMachine.swift */,
 				625C6FF30CED03B9B066BE17 /* TimeUtils.swift */,
 				84E809E63E50E482320B4973 /* TrackMode.swift */
 			);
@@ -768,6 +774,7 @@
 				AFB2753922BC384B047D0120 /* StartDetector.swift in Sources */,
 				E90D2CF9F6DC99FBFCC6DD84 /* StartGate.swift in Sources */,
 				7BC021379C8091FE85C7E1D6 /* StretchSummary.swift in Sources */,
+				5A4D248C25D2BA25BACA4F95 /* TabHoldMachine.swift in Sources */,
 				88579CC78CDEC09A79AFABE4 /* TimeUtils.swift in Sources */,
 				FD47DF30A97D2E275F0338C1 /* TrackMode.swift in Sources */,
 				C63FA369DB0F9E97B1B4DCD0 /* Drive.swift in Sources */,
@@ -869,6 +876,7 @@
 				DEB6434EFC325604EACFCD52 /* StartGateTests.swift in Sources */,
 				5115AAEBD4436D0371C84E14 /* StretchSummaryTests.swift in Sources */,
 				5D2515A547447C0CA905C4D6 /* SwiftUIAttributesTests.swift in Sources */,
+				A12F5562AD6809F2D315CA62 /* TabHoldMachineTests.swift in Sources */,
 				879D95F83FD680FD4991F99F /* TestFlightFixes1Tests.swift in Sources */,
 				998EE01AF4D55CBD92862436 /* TestFlightFixes2Tests.swift in Sources */,
 				5FC5543EC4378FF13ED3BD3B /* TestSupport.swift in Sources */,

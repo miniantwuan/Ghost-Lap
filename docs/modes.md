@@ -10,17 +10,18 @@ runs, no schema change). Everything that compares runs only compares runs of the
 There are three app modes: **Drive**, **Walk/Run**, and **Track**. Walk and run are one on-foot mode.
 
 - A **plain tap** on the center tab bar item opens the Drive tab, as before. The tab's icon and label show the current
-  mode (`car.fill` / `figure.walk` / `flag.checkered`).
-- **Hold** the center tab (~0.4 s). Drive / Walk/Run / Track chips appear just above the bar (inside the custom tab
-  bar's inset, never under the home indicator, never clipped). Slide onto a chip (a light selection haptic on each new
-  chip) and lift to pick it, or lift and then tap a chip. A long press never opens the tab by itself and never starts
+  mode (`car.fill` / `figure.walk` / `flag.checkered`). All five tabs are real Buttons.
+- **Hold** the center tab (~0.4 s). Drive / Walk/Run / Track chips appear as a small floating capsule just above the
+  pill (an overlay, so the bar does not jump). Slide onto a chip (a light selection haptic on each new chip) and lift
+  to pick it. The picker disappears the moment you let go. A long press never opens the tab by itself and never starts
   a run. The mode cannot be changed while a session is running.
-- Implementation: a custom tab bar (`ModeTabBar`) in a bottom `safeAreaInset`, with the system tab bar hidden
-  (`.toolbar(.hidden, for: .tabBar)`). The gesture is `LongPressGesture(minimumDuration: 0.4).sequenced(before:
-  DragGesture(minimumDistance: 0, coordinateSpace: .named(...)))`, combined with a `TapGesture` through
-  `exclusively(before:)`. Chip frames come from a `GeometryReader` + `PreferenceKey` (`onGeometryChange` is iOS 18).
-  The hit test is `ModePickerHitTest` (6 pt slop), unit tested. Haptics are `.sensoryFeedback(.selection)` /
-  `.impact`.
+- Implementation: a floating capsule tab bar (`ModeTabBar`) over a clear `safeAreaInset` of `ModeTabBarMetrics.insetHeight`,
+  with the system tab bar hidden (`.toolbar(.hidden, for: .tabBar)`). The center item is a `Button` (tap always
+  selects Drive) plus `.simultaneousGesture(LongPressGesture(minimumDuration: 0.4).sequenced(before:
+  DragGesture(minimumDistance: 0)))`. After a completed hold, `TabHoldMachine.consumeTapSuppression()` drops the
+  Button action so the hold does not also switch tabs. The hold state machine is unit tested. Chip frames come from
+  a `GeometryReader` + `PreferenceKey`. The hit test is `ModePickerHitTest` (6 pt slop). Haptics are
+  `.sensoryFeedback(.selection)` / `.impact`.
 - **VoiceOver:** the center tab exposes actions named "Switch to Drive", "Switch to Walk/Run", "Switch to Track".
   The default action opens the tab.
 - The mode is stored in `@AppStorage("ghostlane.appMode")` (`AppMode.storageKey`), default Drive. A missing value

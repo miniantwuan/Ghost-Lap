@@ -30,11 +30,21 @@ struct RootView: View {
                 .tag(RootTab.routes)
         }
         .toolbar(.hidden, for: .tabBar)
+        // Clear spacer so list/scroll content can still be scrolled fully above the floating pill
+        // (the pill itself is an overlay, so the mode picker can sit above it without a layout jump).
         .safeAreaInset(edge: .bottom, spacing: 0) {
+            Color.clear
+                .frame(height: ModeTabBarMetrics.insetHeight)
+                .accessibilityHidden(true)
+        }
+        .overlay(alignment: .bottom) {
             ModeTabBar(tab: $tab,
                        modeRaw: $modeRaw,
                        sessionActive: coordinator.active != nil,
                        sessionMode: coordinator.sessionMode.appMode)
+                .padding(.horizontal, ModeTabBarMetrics.sideMargin)
+                .padding(.bottom, ModeTabBarMetrics.bottomFloat)
+                .safeAreaPadding(.bottom)
         }
         .onAppear {
             SegmentCleanup.run(in: modelContext)

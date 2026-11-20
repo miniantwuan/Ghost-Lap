@@ -1,8 +1,18 @@
 import SwiftUI
 
-/// Tab tags for `TabView(selection:)`. Internal names stay independent of the user-facing labels (Plan, Markers).
-enum RootTab: Hashable {
-    case history, plan, drive, markers, routes
+/// Layout of the floating tab pill (used by `RootView` for the clear bottom inset).
+enum ModeTabBarMetrics {
+    /// Side margin so the capsule is not edge-to-edge.
+    static let sideMargin: CGFloat = 16
+    /// Gap between the pill and the home indicator.
+    static let bottomFloat: CGFloat = 8
+    /// Gap between ads / Drop a marker and the top of the pill.
+    static let topGap: CGFloat = 8
+    static let itemHeight: CGFloat = 52
+    static let verticalInset: CGFloat = 5
+    static var pillHeight: CGFloat { itemHeight + verticalInset * 2 }
+    /// Height reserved below scroll content, above the home indicator (pill + floats).
+    static var insetHeight: CGFloat { pillHeight + bottomFloat + topGap }
 }
 
 /// Chip frames in the tab bar's named coordinate space, for the long-press slide-to-pick gesture.
@@ -14,58 +24,50 @@ struct ModeChipFramesKey: PreferenceKey {
     }
 }
 
-/// Custom bottom bar: a plain tap on the center item opens Drive, a long-press (~0.4 s) shows the mode picker
-/// above the bar (slide or tap to pick, with a selection haptic). The center icon and label follow the current
-/// app mode. VoiceOver gets "Switch to Drive" / "Switch to Walk/Run" / "Switch to Track" actions. The system
-/// tab bar is hidden (`toolbar(.hidden, for: .tabBar)`) so this is the only bar; it sits in a bottom
-/// `safeAreaInset` and does not cover the ad banner or the report button.
+/// Floating capsule tab bar. A plain tap on any item (including the center) selects that tab. A long-press
+/// (~0.4 s) on the center item shows the mode picker as a small capsule just above the pill (overlay, so the
+/// bar's height never jumps) and releasing on a chip picks that mode. The Button action after a completed hold
+/// is ignored (`TabHoldMachine`). VoiceOver gets "Switch to Drive" / "Switch to Walk/Run" / "Switch to Track".
+/// The system tab bar is hidden; this bar is an overlay, with a clear `safeAreaInset` of `insetHeight`.
 struct ModeTabBar: View {
     @Binding var tab: RootTab
     @Binding var modeRaw: String
     var sessionActive: Bool
     var sessionMode: AppMode
 
-    struct PickState: Equatable {
-        var pressing = false
-        var active = false
-        var highlighted: AppMode?
-    }
-
-    @GestureState private var pick = PickState()
-    @State private var heldOpen = false
+    @State private var hold = TabHoldMachine()
     @State private var chipFrames: [AppMode: CGRect] = [:]
+    @GestureState private var trackingHold = false
+    @Namespace private var tabNS
 
     private static let space = "modeTabBar"
-    private static let chipHeight: CGFloat = 58
-    private static let pressDuration: Double = 0.4
+    private static let chipHeight: CGFloat = 52
+    private static let pickerGap: CGFloat = 10
 
     private var mode: AppMode {
-        // While a session is running the tab shows that session's mode (switching is blocked).
         sessionActive ? sessionMode : AppMode.selected(raw: modeRaw,
                                                        legacy: UserDefaults.standard.string(forKey: AppMode.legacyStorageKey))
     }
 
-    private var pickerVisible: Bool { pick.active || heldOpen }
-
     var body: some View {
-        VStack(spacing: 8) {
-            if pickerVisible { chipRow }
-            tabRow
-        }
-        .padding(.top, pickerVisible ? 8 : 6)
-        .padding(.bottom, 2)
-        .frame(minHeight: 50)
-        .background(Theme.background)
-        .overlay(alignment: .top) { Rectangle().fill(Theme.cardStroke).frame(height: 1).accessibilityHidden(true) }
-        .coordinateSpace(.named(Self.space))
-        .onPreferenceChange(ModeChipFramesKey.self) { chipFrames = $0 }
-        .sensoryFeedback(.selection, trigger: pick.highlighted) { _, new in new != nil }
-        .sensoryFeedback(.impact(weight: .light), trigger: pickerVisible)
-        .animation(.easeOut(duration: 0.18), value: pickerVisible)
-        .accessibilityElement(children: .contain)
+        pill
+            .overlay(alignment: .top) {
+                picker
+                    .offset(y: -(Self.chipHeight + 12 + Self.pickerGap))
+                    .opacity(hold.pickerVisible ? 1 : 0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(!hold.pickerVisible)
+            }
+            .coordinateSpace(.named(Self.space))
+            .onPreferenceChange(ModeChipFramesKey.self) { chipFrames = $0 }
+            .sensoryFeedback(.selection, trigger: hold.highlighted) { _, new in new != nil }
+            .sensoryFeedback(.impact(weight: .light), trigger: hold.pickerVisible)
+            .animation(.easeOut(duration: 0.18), value: hold.pickerVisible)
+            .animation(.easeInOut(duration: 0.2), value: tab)
+            .accessibilityElement(children: .contain)
     }
 
-    private var tabRow: some View {
+    private var pill: some View {
         HStack(spacing: 0) {
             tabButton(.history, title: "History", systemImage: "chart.xyaxis.line")
             tabButton(.plan, title: "Plan", systemImage: "clock.arrow.circlepath")
@@ -73,54 +75,51 @@ struct ModeTabBar: View {
             tabButton(.markers, title: "Markers", systemImage: "mappin.and.ellipse")
             tabButton(.routes, title: "Routes", systemImage: "map.fill")
         }
+        .padding(.vertical, ModeTabBarMetrics.verticalInset)
+        .padding(.horizontal, 4)
+        .frame(minHeight: ModeTabBarMetrics.pillHeight)
+        .background(.ultraThinMaterial, in: Capsule())
+        .background(Theme.background.opacity(0.28), in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+        .shadow(color: .black.opacity(0.35), radius: 12, y: 4)
     }
 
     private func tabButton(_ item: RootTab, title: String, systemImage: String) -> some View {
         let selected = tab == item
         return Button {
-            heldOpen = false
             tab = item
         } label: {
-            VStack(spacing: 2) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 20, weight: selected ? .semibold : .regular))
-                Text(title)
-                    .font(.system(size: 10, weight: selected ? .semibold : .regular))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-            }
-            .foregroundStyle(selected ? Theme.accent : Theme.textSecondary)
-            .frame(maxWidth: .infinity, minHeight: 48)
-            .contentShape(Rectangle())
+            tabLabel(title: title, systemImage: systemImage, selected: selected, emphasized: false)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 
+    /// A real Button so a short tap always selects the Drive tab. The hold is a simultaneous gesture; after
+    /// a completed hold `consumeTapSuppression()` drops the Button action.
     private var centerTab: some View {
         let selected = tab == .drive
-        return VStack(spacing: 2) {
-            Image(systemName: mode.systemImage)
-                .font(.system(size: 22, weight: .semibold))
-                .symbolRenderingMode(.hierarchical)
-            Text(mode.title)
-                .font(.system(size: 10, weight: selected ? .semibold : .regular))
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-        }
-        .foregroundStyle(selected ? Theme.accent : Theme.textSecondary)
-        .frame(maxWidth: .infinity, minHeight: 48)
-        .contentShape(Rectangle())
-        .opacity(pick.pressing && !pick.active ? 0.85 : 1)
-        .gesture(pickGesture.exclusively(before: TapGesture().onEnded {
-            heldOpen = false
+        return Button {
+            if hold.consumeTapSuppression() { return }
             tab = .drive
-        }))
+        } label: {
+            tabLabel(title: mode.title, systemImage: mode.systemImage, selected: selected, emphasized: true)
+                .opacity(hold.phase == .pressing ? 0.85 : 1)
+        }
+        .buttonStyle(.plain)
+        .simultaneousGesture(holdGesture)
+        .onChange(of: trackingHold) { _, tracking in
+            // Long-press cancelled before the sequence ended (a short tap): clear .pressing so the
+            // next gesture starts clean. A completed hold already went back to .idle in onEnded.
+            if !tracking, hold.phase == .pressing {
+                _ = hold.handle(.cancelled, frames: chipFrames)
+            }
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(mode.title)
         .accessibilityHint(sessionActive
-                           ? "Current mode. Mode can’t be changed while a session is running."
+                           ? "Current mode. Mode can't be changed while a session is running."
                            : "Opens the \(mode.title) tab. Use the actions to switch Drive, Walk/Run or Track.")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { tab = .drive }
@@ -129,78 +128,102 @@ struct ModeTabBar: View {
         .accessibilityAction(named: Text(AppMode.track.switchActionName)) { select(.track) }
     }
 
-    private var pickGesture: some Gesture {
-        LongPressGesture(minimumDuration: Self.pressDuration)
+    private func tabLabel(title: String, systemImage: String, selected: Bool, emphasized: Bool) -> some View {
+        VStack(spacing: 2) {
+            Image(systemName: systemImage)
+                .font(.system(size: emphasized ? 22 : 20, weight: selected || emphasized ? .semibold : .regular))
+                .symbolRenderingMode(.hierarchical)
+            Text(title)
+                .font(.system(size: 10, weight: selected ? .semibold : .regular))
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+        }
+        .foregroundStyle(selected ? Theme.accent : Theme.textSecondary)
+        .frame(maxWidth: .infinity, minHeight: ModeTabBarMetrics.itemHeight)
+        .background {
+            if selected {
+                Capsule()
+                    .fill(Color.black.opacity(0.42))
+                    .padding(.vertical, 2)
+                    .padding(.horizontal, 2)
+                    .matchedGeometryEffect(id: "selected-tab", in: tabNS)
+            }
+        }
+        .contentShape(Capsule())
+    }
+
+    private var holdGesture: some Gesture {
+        LongPressGesture(minimumDuration: TabHoldMachine.holdDuration)
             .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.space)))
-            .updating($pick) { value, state, _ in
+            .onChanged { value in
                 switch value {
-                case .first(let pressing):
-                    state.pressing = pressing
+                case .first(true):
+                    if hold.phase == .idle {
+                        _ = hold.handle(.pressBegan, frames: chipFrames)
+                    }
                 case .second(true, let drag):
-                    state.pressing = true
-                    state.active = true
-                    state.highlighted = drag.flatMap { ModePickerHitTest.mode(at: $0.location, frames: chipFrames) }
+                    if hold.phase == .pressing || hold.phase == .idle {
+                        if hold.phase == .idle {
+                            _ = hold.handle(.pressBegan, frames: chipFrames)
+                        }
+                        _ = hold.handle(.holdReached, frames: chipFrames)
+                    }
+                    if let drag {
+                        _ = hold.handle(.dragged(to: drag.location), frames: chipFrames)
+                    }
                 default:
                     break
                 }
             }
+            .updating($trackingHold) { _, state, _ in
+                state = true
+            }
             .onEnded { value in
-                if case .second(true, let drag?) = value,
-                   let chosen = ModePickerHitTest.mode(at: drag.location, frames: chipFrames) {
-                    select(chosen)
-                    heldOpen = false
+                let point: CGPoint?
+                if case .second(true, let drag) = value {
+                    point = drag?.location
                 } else {
-                    // Lifted without a chip: keep the picker open so a tap on a chip still works.
-                    heldOpen = true
+                    point = nil
                 }
+                apply(hold.handle(.released(at: point), frames: chipFrames))
             }
     }
 
-    /// Sits above the tab row, inside the bar's inset (never under the home indicator, never clipped).
-    private var chipRow: some View {
+    /// Always laid out (so chip frames exist before the finger moves) but invisible and not hit-testable until
+    /// the hold fires. Overlay, not a row in the bar, so the reserved inset never jumps.
+    private var picker: some View {
         HStack(spacing: 6) {
             ForEach(AppMode.allCases) { chip in
-                chipButton(chip)
+                pickerChip(chip)
             }
         }
         .padding(6)
-        .background(Theme.background.opacity(0.98), in: RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous)
-                .stroke(Theme.cardStroke, lineWidth: 1)
-        )
-        .padding(.horizontal, 12)
+        .background(.ultraThinMaterial, in: Capsule())
+        .background(Theme.background.opacity(0.35), in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+        .shadow(color: .black.opacity(0.35), radius: 10, y: 3)
+        .padding(.horizontal, 8)
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .accessibilityElement(children: .contain)
     }
 
-    private func chipButton(_ chip: AppMode) -> some View {
-        let highlighted = pick.highlighted == chip
+    private func pickerChip(_ chip: AppMode) -> some View {
+        let highlighted = hold.highlighted == chip
         let current = chip == mode
-        return Button {
-            select(chip)
-            heldOpen = false
-        } label: {
-            VStack(spacing: 3) {
-                Image(systemName: chip.systemImage)
-                    .font(.system(size: 18, weight: .semibold))
-                Text(chip.title)
-                    .font(.caption2.weight(.semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-            }
-            .foregroundStyle(highlighted ? Theme.onAccent : Theme.textPrimary)
-            .frame(maxWidth: .infinity, minHeight: Self.chipHeight, maxHeight: Self.chipHeight)
-            .background(highlighted ? Theme.accent : Theme.card,
-                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(current && !highlighted ? Theme.accent : Color.clear, lineWidth: 1.5)
-            )
-            .scaleEffect(highlighted ? 1.06 : 1)
+        return VStack(spacing: 3) {
+            Image(systemName: chip.systemImage)
+                .font(.system(size: 18, weight: .semibold))
+            Text(chip.title)
+                .font(.caption2.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
         }
-        .buttonStyle(.plain)
-        .disabled(sessionActive)
+        .foregroundStyle(highlighted ? Theme.onAccent : Theme.textPrimary)
+        .frame(maxWidth: .infinity, minHeight: Self.chipHeight, maxHeight: Self.chipHeight)
+        .background(
+            highlighted ? Theme.accent : Color.black.opacity(current ? 0.35 : 0.18),
+            in: Capsule())
+        .scaleEffect(highlighted ? 1.05 : 1)
         .accessibilityLabel(chip.title)
         .accessibilityAddTraits(current ? [.isButton, .isSelected] : .isButton)
         .background(
@@ -211,9 +234,12 @@ struct ModeTabBar: View {
         )
     }
 
+    private func apply(_ outcome: TabHoldMachine.Outcome) {
+        if case .commit(let mode) = outcome { select(mode) }
+    }
+
     private func select(_ newMode: AppMode) {
         guard !sessionActive else { return }
         modeRaw = newMode.rawValue
-        heldOpen = false
     }
 }
