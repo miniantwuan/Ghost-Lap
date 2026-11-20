@@ -19,13 +19,16 @@ struct AdBannerSlot: View {
     @Environment(DriveCoordinator.self) private var coordinator
     @Environment(PurchaseStore.self) private var purchases
     @Environment(AdUnitStore.self) private var adUnits
+    @Environment(\.rootTabIsActive) private var rootTabIsActive
     @State private var loadedAdHeight: Double?
     @State private var containerWidth: Double = 0
 
     private var allowed: Bool {
-        AdPlacementPolicy.showsBanner(on: screen,
-                                      sessionActive: coordinator.active != nil,
-                                      adsRemoved: purchases.adsRemoved)
+        // Hidden tab roots stay in the tree, so do not start or refresh a banner off-screen.
+        rootTabIsActive
+            && AdPlacementPolicy.showsBanner(on: screen,
+                                             sessionActive: coordinator.active != nil,
+                                             adsRemoved: purchases.adsRemoved)
     }
 
     private var slotHeight: CGFloat {

@@ -1,12 +1,15 @@
 import SwiftUI
 
 /// Layout of the floating tab pill (used by `RootView` for the clear bottom inset).
+/// Sized to match the iOS 26 Liquid Glass system tab bar:
+/// - `sideMargin` 24 pt (the system floating bar sits about 20–25 pt from the screen edges)
+/// - `bottomFloat` 8 pt above the home-indicator inset
+/// - `topGap` 8 pt between ads / Drop a marker and the top of the pill
+/// - capsule height 62 pt (`itemHeight` 52 + `verticalInset` 5 × 2)
+/// - SF Symbols 20 pt (22 pt on the center item), labels 10 pt medium
 enum ModeTabBarMetrics {
-    /// Side margin so the capsule is not edge-to-edge.
-    static let sideMargin: CGFloat = 16
-    /// Gap between the pill and the home indicator.
+    static let sideMargin: CGFloat = 24
     static let bottomFloat: CGFloat = 8
-    /// Gap between ads / Drop a marker and the top of the pill.
     static let topGap: CGFloat = 8
     static let itemHeight: CGFloat = 52
     static let verticalInset: CGFloat = 5
@@ -28,7 +31,8 @@ struct ModeChipFramesKey: PreferenceKey {
 /// (~0.4 s) on the center item shows the mode picker as a small capsule just above the pill (overlay, so the
 /// bar's height never jumps) and releasing on a chip picks that mode. The Button action after a completed hold
 /// is ignored (`TabHoldMachine`). VoiceOver gets "Switch to Drive" / "Switch to Walk/Run" / "Switch to Track".
-/// The system tab bar is hidden; this bar is an overlay, with a clear `safeAreaInset` of `insetHeight`.
+/// RootView no longer uses a system TabView; this bar is the only tab bar, overlaid on a clear
+/// `safeAreaInset` of `insetHeight`.
 struct ModeTabBar: View {
     @Binding var tab: RootTab
     @Binding var modeRaw: String
@@ -78,10 +82,7 @@ struct ModeTabBar: View {
         .padding(.vertical, ModeTabBarMetrics.verticalInset)
         .padding(.horizontal, 4)
         .frame(minHeight: ModeTabBarMetrics.pillHeight)
-        .background(.ultraThinMaterial, in: Capsule())
-        .background(Theme.background.opacity(0.28), in: Capsule())
-        .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
-        .shadow(color: .black.opacity(0.35), radius: 12, y: 4)
+        .tabBarGlassChrome()
     }
 
     private func tabButton(_ item: RootTab, title: String, systemImage: String) -> some View {
@@ -134,7 +135,7 @@ struct ModeTabBar: View {
                 .font(.system(size: emphasized ? 22 : 20, weight: selected || emphasized ? .semibold : .regular))
                 .symbolRenderingMode(.hierarchical)
             Text(title)
-                .font(.system(size: 10, weight: selected ? .semibold : .regular))
+                .font(.system(size: 10, weight: selected ? .semibold : .medium))
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
         }
@@ -198,10 +199,7 @@ struct ModeTabBar: View {
             }
         }
         .padding(6)
-        .background(.ultraThinMaterial, in: Capsule())
-        .background(Theme.background.opacity(0.35), in: Capsule())
-        .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
-        .shadow(color: .black.opacity(0.35), radius: 10, y: 3)
+        .tabBarGlassChrome()
         .padding(.horizontal, 8)
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .accessibilityElement(children: .contain)
@@ -241,5 +239,34 @@ struct ModeTabBar: View {
     private func select(_ newMode: AppMode) {
         guard !sessionActive else { return }
         modeRaw = newMode.rawValue
+    }
+}
+
+/// Liquid Glass chrome for the tab pill and the mode-picker capsule.
+///
+/// `glassEffect` needs the iOS 26 SDK (Xcode 26, Swift 6.2). Codemagic is `xcode: latest`.
+/// The compiler gate keeps older Xcode from seeing the new API; the availability check
+/// keeps the material fallback on iOS 17–18. The selected-tab inner capsule stays a
+/// darker fill (a second glass layer did not read clearly inside the pill).
+extension View {
+    @ViewBuilder
+    func tabBarGlassChrome() -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) {
+            self.glassEffect(.regular, in: Capsule())
+        } else {
+            self.tabBarMaterialChrome()
+        }
+        #else
+        self.tabBarMaterialChrome()
+        #endif
+    }
+
+    func tabBarMaterialChrome() -> some View {
+        self
+            .background(.ultraThinMaterial, in: Capsule())
+            .background(Theme.background.opacity(0.28), in: Capsule())
+            .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+            .shadow(color: .black.opacity(0.35), radius: 12, y: 4)
     }
 }

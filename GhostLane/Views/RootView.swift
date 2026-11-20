@@ -1,36 +1,42 @@
 import SwiftUI
 import SwiftData
 
+/// True when this view is in the currently selected root tab. Hidden tab roots stay in the
+/// tree (to keep NavigationStack and scroll state) but must not load ads or start location.
+private struct RootTabIsActiveKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+extension EnvironmentValues {
+    var rootTabIsActive: Bool {
+        get { self[RootTabIsActiveKey.self] }
+        set { self[RootTabIsActiveKey.self] = newValue }
+    }
+}
+
 struct RootView: View {
     @Environment(DriveCoordinator.self) private var coordinator
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.modelContext) private var modelContext
     /// Landing tab stays Drive, even though Drive is now the center (third) tab.
+    /// This is also the seam for any future deep link or intent that should open a tab.
     @State private var tab: RootTab = .drive
     /// App-wide mode (Drive / Walk/Run / Track). Empty default so a missing key falls back to the pre-merge
     /// `activityMode` value (`AppMode.selected`).
     @AppStorage(AppMode.storageKey) private var modeRaw: String = ""
 
     var body: some View {
-        TabView(selection: $tab) {
-            HistoryView()
-                .tabItem { Label("History", systemImage: "chart.xyaxis.line") }
-                .tag(RootTab.history)
-            PlanView()
-                .tabItem { Label("Plan", systemImage: "clock.arrow.circlepath") }
-                .tag(RootTab.plan)
-            DriveView()
-                .tabItem { Label("Drive", systemImage: "car.fill") }
-                .tag(RootTab.drive)
-            MarkersView()
-                .tabItem { Label("Markers", systemImage: "mappin.and.ellipse") }
-                .tag(RootTab.markers)
-            RoutesView()
-                .tabItem { Label("Routes", systemImage: "map.fill") }
-                .tag(RootTab.routes)
+        // Custom container only — no system `TabView`, so iOS 26 cannot draw a second Liquid Glass tab bar.
+        ZStack {
+            tabRoot(.history) { HistoryView() }
+            tabRoot(.plan) { PlanView() }
+            tabRoot(.drive) { DriveView() }
+            tabRoot(.markers) { MarkersView() }
+            tabRoot(.routes) { RoutesView() }
         }
-        .toolbar(.hidden, for: .tabBar)
-        // Clear spacer so list/scroll content can still be scrolled fully above the floating pill
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.background)
+        // Clear spacer so list/scroll content, ads, and Drop a marker sit fully above the floating pill
         // (the pill itself is an overlay, so the mode picker can sit above it without a layout jump).
         .safeAreaInset(edge: .bottom, spacing: 0) {
             Color.clear
@@ -60,6 +66,18 @@ struct RootView: View {
         .onChange(of: modeRaw) {
             coordinator.selectedModeChanged()
         }
+    }
+
+    /// Every tab root stays mounted. Inactive tabs are invisible and not hit-testable, and they
+    /// receive `rootTabIsActive == false` so banners do not load off-screen.
+    private func tabRoot<Content: View>(_ item: RootTab, @ViewBuilder content: () -> Content) -> some View {
+        let active = tab == item
+        return content()
+            .opacity(active ? 1 : 0)
+            .allowsHitTesting(active)
+            .accessibilityHidden(!active)
+            .environment(\.rootTabIsActive, active)
+            .zIndex(active ? 1 : 0)
     }
 
     /// `.inactive` is still on screen and must not be reported as away.

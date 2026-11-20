@@ -7,6 +7,7 @@ import MapKit
 /// Home tab: start/stop a drive, see the live ghost delta, and drop a marker with one tap.
 struct DriveView: View {
     @Environment(DriveCoordinator.self) private var coordinator
+    @Environment(\.rootTabIsActive) private var rootTabIsActive
     @Query(sort: \SavedRoute.createdAt) private var routes: [SavedRoute]
     @Query(sort: \PoliceSighting.timestamp, order: .reverse) private var sightings: [PoliceSighting]
     @Query(sort: \SavedSegment.createdAt) private var segments: [SavedSegment]
@@ -300,6 +301,9 @@ struct DriveView: View {
                 usualPathCache = route.ghostDrive(for: state.mode)?.breadcrumbs.map(\.geo) ?? []
                 usualPathRouteID = route.id
             }
+        }
+        .onChange(of: rootTabIsActive) { _, active in
+            if active { updateLiveCamera() }
         }
         .onChange(of: coordinator.lastLocation?.timestamp) {
             // Only the no-compass heading-up camera needs moving by hand; `.userLocation` follows on its own.
@@ -686,6 +690,8 @@ struct DriveView: View {
     /// Points the live map camera per `LiveMapCamera.choose`: north-up follows the user, heading-up turns with the
     /// compass, or (no compass) with the GPS course of the newest fix.
     private func updateLiveCamera() {
+        // The Drive tab stays mounted when hidden; skip camera work until it is visible again.
+        guard rootTabIsActive else { return }
         let loc = coordinator.lastLocation
         let choice = LiveMapCamera.choose(mapOrientation,
                                           headingAvailable: CLLocationManager.headingAvailable(),

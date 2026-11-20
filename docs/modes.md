@@ -15,13 +15,19 @@ There are three app modes: **Drive**, **Walk/Run**, and **Track**. Walk and run 
   pill (an overlay, so the bar does not jump). Slide onto a chip (a light selection haptic on each new chip) and lift
   to pick it. The picker disappears the moment you let go. A long press never opens the tab by itself and never starts
   a run. The mode cannot be changed while a session is running.
-- Implementation: a floating capsule tab bar (`ModeTabBar`) over a clear `safeAreaInset` of `ModeTabBarMetrics.insetHeight`,
-  with the system tab bar hidden (`.toolbar(.hidden, for: .tabBar)`). The center item is a `Button` (tap always
-  selects Drive) plus `.simultaneousGesture(LongPressGesture(minimumDuration: 0.4).sequenced(before:
+- Implementation: `RootView` is a `ZStack` of the five tab roots (each kept alive, shown with opacity /
+  `allowsHitTesting` / `accessibilityHidden`, and gated by the `rootTabIsActive` environment so hidden tabs do
+  not load banners). There is no system `TabView`, so iOS 26 cannot draw a second Liquid Glass bar. A floating
+  capsule (`ModeTabBar`) sits over a clear `safeAreaInset` of `ModeTabBarMetrics.insetHeight` (24 pt side
+  margins, 8 pt above the home-indicator inset, 62 pt tall capsule, 20–22 pt symbols, 10 pt medium labels). On
+  iOS 26, with Xcode 26 / Swift 6.2 (`#if compiler(>=6.2)` and `#available(iOS 26, *)`), the pill uses
+  `.glassEffect(.regular, in: Capsule())`; otherwise `ultraThinMaterial`. The center item is a `Button` (tap
+  always selects Drive) plus `.simultaneousGesture(LongPressGesture(minimumDuration: 0.4).sequenced(before:
   DragGesture(minimumDistance: 0)))`. After a completed hold, `TabHoldMachine.consumeTapSuppression()` drops the
   Button action so the hold does not also switch tabs. The hold state machine is unit tested. Chip frames come from
   a `GeometryReader` + `PreferenceKey`. The hit test is `ModePickerHitTest` (6 pt slop). Haptics are
-  `.sensoryFeedback(.selection)` / `.impact`.
+  `.sensoryFeedback(.selection)` / `.impact`. `ci/check-tabbar.py` fails if any `Views/*.swift` file uses
+  `TabView` or `.tabItem`, or uses `glassEffect` outside `#available(iOS 26`.
 - **VoiceOver:** the center tab exposes actions named "Switch to Drive", "Switch to Walk/Run", "Switch to Track".
   The default action opens the tab.
 - The mode is stored in `@AppStorage("ghostlane.appMode")` (`AppMode.storageKey`), default Drive. A missing value

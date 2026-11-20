@@ -92,7 +92,7 @@ struct TabHoldMachine: Equatable {
     }
 }
 
-/// Tab tags for `TabView(selection:)`. Internal names stay independent of the user-facing labels (Plan, Markers).
+/// Root tab identifiers for `RootView`'s custom container. Internal names stay independent of the user-facing labels (Plan, Markers).
 enum RootTab: String, Hashable, CaseIterable, Identifiable {
     case history, plan, drive, markers, routes
     var id: String { rawValue }
