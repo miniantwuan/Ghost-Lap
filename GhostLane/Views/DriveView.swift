@@ -14,7 +14,6 @@ struct DriveView: View {
     @State private var confirmDiscard = false
     @State private var showingNewRoute = false
     @State private var showingTrackEditor = false
-    @State private var confirmFreeDrive = false
     @AppStorage(TrackPreferences.speakLapsKey) private var speakLaps = true
     @State private var now = Date()
     @State private var driveCamera: MapCameraPosition = .userLocation(followsHeading: false, fallback: .automatic)
@@ -31,8 +30,10 @@ struct DriveView: View {
     @AppStorage(MarkerPreferences.customLabelKey) private var lastCustomLabel: String = ""
     @State private var customDraft = ""
     @State private var showingCustomField = false
-    /// The mode the start button starts (Drive / Walk / Run). Shared with Plan, History and Segments.
-    @AppStorage(ActivityMode.storageKey) private var modeRaw: String = ActivityMode.drive.rawValue
+    /// App-wide mode (Drive / Walk/Run / Track). Shared with Plan, History, Routes and the center tab.
+    @AppStorage(AppMode.storageKey) private var modeRaw: String = ""
+    /// The free-drive chip is selected (the card below is the free-drive ready state, not a route).
+    @State private var freeSelected = false
     private let movingClock = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
     private let clock = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
@@ -41,14 +42,16 @@ struct DriveView: View {
                           customLabel: lastCustomLabel.isEmpty ? nil : lastCustomLabel)
     }
 
-    /// Commute routes (not tracks) for drive / walk / run; tracks for track mode. Each mode only offers its own kind.
-    private var commuteRoutes: [SavedRoute] { routes.filter { !$0.isTrack } }
-    private var tracks: [SavedRoute] { routes.filter(\.isTrack) }
     private var route: SavedRoute? {
-        selectedMode == .track ? tracks.selected(selectedRouteID) : commuteRoutes.selected(selectedRouteID)
+        modeRoutes.selected(selectedRouteID)
     }
 
-    private var selectedMode: ActivityMode { ActivityMode.selected(raw: modeRaw) }
+    private var appMode: AppMode {
+        AppMode.selected(raw: modeRaw, legacy: UserDefaults.standard.string(forKey: AppMode.legacyStorageKey))
+    }
+    private var selectedMode: ActivityMode { appMode.activity }
+    /// Routes that belong to the current app mode (`RouteOwnership`).
+    private var modeRoutes: [SavedRoute] { routes.filter { $0.isVisible(in: appMode) } }
 
     /// The run in progress decides; idle, the selected mode.
     private var sessionMode: ActivityMode { coordinator.active?.mode ?? selectedMode }
@@ -93,7 +96,10 @@ struct DriveView: View {
             .onReceive(clock) { now = $0 }
             // The moving flag is only for a drive in progress: no timer work otherwise (R4-L6), and it is reset when the drive
             // ends. It starts from the real state when the tab appears, not from false (R4-M2).
-            .onAppear { refreshMoving() }
+            .onAppear {
+                refreshMoving()
+                if modeRoutes.isEmpty { freeSelected = true }
+            }
             .onReceive(movingClock) { _ in refreshMoving() }
             .onChange(of: coordinator.active == nil) { _, ended in
                 if ended {
@@ -121,6 +127,7 @@ struct DriveView: View {
             }
             .onChange(of: modeRaw) {
                 coordinator.selectedModeChanged()
+                if modeRoutes.isEmpty { freeSelected = true }
             }
         }
     }
@@ -176,39 +183,6 @@ struct DriveView: View {
 
     private func newRouteNoun(_ offer: NewRouteOffer) -> String { offer.noun }
 
-    /// "Free drive" / "Free walk" / "Free run": timing with no route. Stop files it (see `RouteFiling`).
-    private var freeDriveTitle: String { "Free \(selectedMode.noun(count: 1))" }
-
-    private var freeDriveChip: some View {
-        Button {
-            confirmFreeDrive = true
-        } label: {
-            Label(freeDriveTitle, systemImage: "scribble.variable")
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
-                .fixedSize()
-                .foregroundStyle(Theme.textPrimary)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .frame(minHeight: 44)
-                .background(Theme.card, in: Capsule())
-                .overlay(Capsule().stroke(Theme.cardStroke, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(freeDriveTitle), no route")
-        .accessibilityHint("Starts timing now without a route. When you stop, it is saved under a matching route or as a new one.")
-        .confirmationDialog("Start a \(freeDriveTitle.lowercased())?", isPresented: $confirmFreeDrive, titleVisibility: .visible) {
-            Button("Start \(freeDriveTitle.lowercased())") {
-                coordinator.requestPermissions()
-                coordinator.startFreeDrive(mode: selectedMode)
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Timing starts now, with no route. When you stop, it is saved under the route it started and ended on, or you can save it as a new route.")
-        }
-    }
-
     private var idleScroll: some View {
         ScrollView {
             VStack(spacing: Theme.Spacing.lg) {
@@ -223,36 +197,14 @@ struct DriveView: View {
                 ForEach(coordinator.issues, id: \.self) { issue in
                     issueCard(issue)
                 }
-                if selectedMode == .track {
-                    trackIdleSection
-                } else if commuteRoutes.isEmpty {
-                    EmptyStateView(
-                        systemImage: "map",
-                        title: "No route yet",
-                        message: "Add your commute. Every drive gets timed, and your fastest becomes the ghost to beat.",
-                        actionTitle: "Add your commute") {
-                            showingNewRoute = true
-                        }
-                        .ghostCard()
-                    // The mode picker stays reachable with no route, so Track can still be chosen.
-                    ModeStartButton(modeRaw: $modeRaw) { _ in showingNewRoute = true }
-                    HStack {
-                        Text("Or just go: a free run becomes a route when you stop.")
-                            .font(.footnote)
-                            .foregroundStyle(Theme.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 8)
-                        freeDriveChip
-                    }
-                } else {
-                    // The route tabs scroll; "Free drive" stays pinned beside them.
-                    HStack(spacing: 8) {
-                        RoutePickerBar(routes: commuteRoutes, selectedID: $selectedRouteID)
-                        freeDriveChip
-                    }
-                    if let route {
-                        idleCard(route)
-                    }
+                RoutePickerBar(routes: modeRoutes, selectedID: $selectedRouteID,
+                               freeTitle: appMode.freeTitle, isFreeSelected: freeSelected,
+                               onSelectFree: { freeSelected = true },
+                               onSelectRoute: { freeSelected = false })
+                if freeSelected || modeRoutes.isEmpty {
+                    freeIdleCard
+                } else if let route {
+                    if appMode == .track { trackIdleCard(route) } else { idleCard(route) }
                 }
                 ForEach(coordinator.warnings) { warning in
                     warningCard(warning)
@@ -517,6 +469,45 @@ struct DriveView: View {
     }
 
 
+    /// Same big Start button the route cards use, with no mode menu (the center tab picks the mode).
+    private func startButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: appMode.systemImage)
+                .font(.headline)
+                .foregroundStyle(Theme.onAccent)
+                .frame(maxWidth: .infinity, minHeight: 60)
+                .background(Theme.accent, in: RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+    }
+
+    /// Ready card when the Free chip is selected (or there are no routes in this mode).
+    private var freeIdleCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionTitle("Ready")
+            Text("No route. When you stop, it's filed under a matching route or saved as a new one.")
+                .font(.subheadline)
+                .foregroundStyle(Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            startButton("Start \(appMode.noun(count: 1))") {
+                coordinator.requestPermissions()
+                coordinator.startFreeDrive(mode: selectedMode)
+            }
+            if appMode == .track {
+                Button("Set up a track") { showingTrackEditor = true }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44)
+            } else {
+                Button("Add a route") { showingNewRoute = true }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44)
+            }
+        }
+        .ghostCard()
+    }
+
     private var header: some View {
         HStack(spacing: 10) {
             GhostShape()
@@ -552,37 +543,6 @@ struct DriveView: View {
             .ghostCard(tint: Theme.warning.opacity(0.5))
     }
 
-    // MARK: Track mode idle
-
-    /// Track mode with no session running: pick a track (or set one up), see its best lap, start.
-    @ViewBuilder
-    private var trackIdleSection: some View {
-        if tracks.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                SectionTitle("Track mode")
-                Text("Set up a track first: tap its start/finish line on a map, add up to 3 sector lines, and name it.")
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button {
-                    showingTrackEditor = true
-                } label: {
-                    Label("Set up a track", systemImage: ActivityMode.track.systemImage)
-                        .font(.headline)
-                        .frame(maxWidth: .infinity, minHeight: 50)
-                }
-                .buttonStyle(.bordered)
-                ModeStartButton(modeRaw: $modeRaw) { _ in showingTrackEditor = true }
-            }
-            .ghostCard()
-        } else {
-            RoutePickerBar(routes: tracks, selectedID: $selectedRouteID)
-            if let track = route {
-                trackIdleCard(track)
-            }
-        }
-    }
-
     private func trackIdleCard(_ track: SavedRoute) -> some View {
         let sessions = track.drives(for: .track)
         let best = ModeFiltering.bestTrackLap(sessions)?.lap.duration
@@ -606,9 +566,9 @@ struct DriveView: View {
                     .foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            ModeStartButton(modeRaw: $modeRaw) { chosen in
+            startButton("Start session") {
                 coordinator.requestPermissions()
-                coordinator.startDrive(route: track, auto: false, mode: chosen)
+                coordinator.startDrive(route: track, auto: false, mode: selectedMode)
             }
             Toggle("Speak each lap and the gap to best", isOn: $speakLaps)
                 .font(.subheadline)
@@ -643,13 +603,13 @@ struct DriveView: View {
                         .foregroundStyle(Theme.ghost)
                 }
             } else {
-                Text("No \(mode.noun(count: 2)) yet. Start one to set your first ghost.")
+                Text("No \(appMode.noun(count: 2)) yet. Start one to set your first ghost.")
                     .font(.subheadline)
                     .foregroundStyle(Theme.textSecondary)
             }
-            ModeStartButton(modeRaw: $modeRaw) { chosen in
+            startButton("Start \(appMode.noun(count: 1))") {
                 coordinator.requestPermissions()
-                coordinator.startDrive(route: route, auto: false, mode: chosen)
+                coordinator.startDrive(route: route, auto: false, mode: selectedMode)
             }
             if route.autoDetect {
                 Text("Auto-detect is on: timing starts when you leave \(route.startLabel.isEmpty ? "the start area" : route.startLabel), as long as Ghost Lap is open.")

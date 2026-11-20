@@ -482,10 +482,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         applyModeTuning()
     }
 
-    /// The mode the Drive button starts (`@AppStorage(ActivityMode.storageKey)` in the views).
-    private var selectedMode: ActivityMode {
-        ActivityMode.selected(raw: UserDefaults.standard.string(forKey: ActivityMode.storageKey))
-    }
+    /// The mode the center-tab picker starts (`@AppStorage(AppMode.storageKey)`, falling back to the pre-merge key).
+    private var selectedMode: ActivityMode { AppMode.stored().activity }
 
     /// The run in progress decides; with none, the selected mode.
     var sessionMode: ActivityMode {

@@ -1,14 +1,14 @@
 import Foundation
 
-/// How a run was done. Routes are shared by every mode, but the ghost, best times, stats, charts, Plan predictions,
-/// segments and stretch rankings only ever compare runs of the SAME mode (see `countsTowardGhost` / `matches`).
-/// Stored on `Drive.activityRaw`: `nil` (every run before schema V5) and any unknown value mean `.drive`.
-/// Pure Foundation (unit tested). See docs/modes.md.
+/// How a run was done. The user picks three app modes (`AppMode`: Drive, Walk/Run, Track). Walk and run are one
+/// on-foot mode: `matches` treats `"walk"` and `"run"` as the same, and new on-foot sessions store `"walk"`.
+/// Ghost, best times, stats, charts, Plan predictions, segments and stretch rankings only ever compare runs of the
+/// same app mode (see `countsTowardGhost` / `matches`). Stored on `Drive.activityRaw`: `nil` (every run before
+/// schema V5) and any unknown value mean `.drive`. Pure Foundation (unit tested). See docs/modes.md.
 enum ActivityMode: String, CaseIterable, Identifiable, Codable {
     case drive
     case walk
     case run
-    /// Shown greyed out with "Soon" in the picker. Not selectable yet.
     case track
 
     var id: String { rawValue }
@@ -23,7 +23,7 @@ enum ActivityMode: String, CaseIterable, Identifiable, Codable {
         self == .drive ? nil : rawValue
     }
 
-    /// UserDefaults / `@AppStorage` key of the mode the Drive button starts.
+    /// Pre-merge UserDefaults key. The live picker writes `AppMode.storageKey` (`ghostlane.appMode`).
     static let storageKey = "activityMode"
 
     /// The mode the Drive button starts, from a stored raw value (unknown or not selectable = drive).
@@ -38,6 +38,8 @@ enum ActivityMode: String, CaseIterable, Identifiable, Codable {
     var isSelectable: Bool { true }
 
     var isTrack: Bool { self == .track }
+
+    var appMode: AppMode { AppMode(activity: self) }
 
     var title: String {
         switch self {
@@ -72,9 +74,12 @@ enum ActivityMode: String, CaseIterable, Identifiable, Codable {
 
     // MARK: The shared predicate
 
-    /// True when a stored run (`activityRaw`) belongs to `mode`.
+    /// True when a stored run (`activityRaw`) belongs to `mode`. Walk and run are the same on-foot mode:
+    /// a run stored as `"run"` matches `.walk`, and a walk matches `.run`.
     static func matches(_ activityRaw: String?, _ mode: ActivityMode) -> Bool {
-        ActivityMode(raw: activityRaw) == mode
+        let stored = ActivityMode(raw: activityRaw)
+        if mode.isOnFoot { return stored.isOnFoot }
+        return stored == mode
     }
 
     /// THE predicate for "does this run count toward the ghost / best / stats / predictions of `mode`":
@@ -284,23 +289,6 @@ enum AutoPause {
     }
 }
 
-// MARK: - Picker hit test
-
-/// Which chip a finger is over while sliding across the long-press mode chips. Pure, unit tested.
-enum ModePickerHitTest {
-    /// Extra touch slop around each chip (points).
-    static let slop: CGFloat = 6
-
-    /// The selectable mode whose chip frame (plus `slop`) contains `point`, or nil (lifting there cancels).
-    /// Track is never returned: it is shown greyed out with "Soon".
-    static func mode(at point: CGPoint, frames: [ActivityMode: CGRect]) -> ActivityMode? {
-        ActivityMode.allCases.first { mode in
-            guard mode.isSelectable, let frame = frames[mode], !frame.isNull, !frame.isEmpty else { return false }
-            return frame.insetBy(dx: -slop, dy: -slop).contains(point)
-        }
-    }
-}
-
 // MARK: - Live on-foot captions
 
 /// Captions for the live screen during a walk or run: auto-pause state, moving time and average pace.
@@ -339,47 +327,6 @@ struct OnFootLive: Equatable {
 
     var paceSpoken: String {
         PaceFormat.spoken(metersPerSecond: averageSpeed)
-    }
-}
-
-// MARK: - History filter
-
-/// History's mode filter. "All" lists every run; its stats, chart and paths use the selected mode, because stats
-/// never mix modes. Pure, unit tested.
-enum HistoryModeFilter: String, CaseIterable, Identifiable {
-    case all, drive, walk, run, track
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .all: return "All"
-        case .drive: return "Drive"
-        case .walk: return "Walk"
-        case .run: return "Run"
-        case .track: return "Track"
-        }
-    }
-
-    /// The single mode this filter shows, nil for All.
-    var mode: ActivityMode? {
-        switch self {
-        case .all: return nil
-        case .drive: return .drive
-        case .walk: return .walk
-        case .run: return .run
-        case .track: return .track
-        }
-    }
-
-    func includes(_ activityRaw: String?) -> Bool {
-        guard let mode else { return true }
-        return ActivityMode.matches(activityRaw, mode)
-    }
-
-    /// The mode whose stats are shown: the filter's, or the selected mode for All.
-    func statsMode(selected: ActivityMode) -> ActivityMode {
-        mode ?? selected
     }
 }
 

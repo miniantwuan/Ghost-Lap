@@ -303,7 +303,7 @@ final class TrackModeTests: XCTestCase {
         XCTAssertTrue(ActivityMode.drive.allowsMarkers)
         XCTAssertFalse(ActivityMode.track.isOnFoot)
         XCTAssertEqual(ActivityMode.track.breadcrumbSpacing, 2)
-        XCTAssertEqual(HistoryModeFilter.track.mode, .track)
+        XCTAssertEqual(AppMode(activity: .track), .track)
     }
 }
 

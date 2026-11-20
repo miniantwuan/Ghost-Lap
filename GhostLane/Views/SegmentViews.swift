@@ -216,9 +216,11 @@ struct SegmentDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var confirmDelete = false
     /// Rankings are for the selected mode (the start button's), never mixed.
-    @AppStorage(ActivityMode.storageKey) private var modeRaw: String = ActivityMode.drive.rawValue
+    @AppStorage(AppMode.storageKey) private var modeRaw: String = ""
 
-    private var mode: ActivityMode { ActivityMode.selected(raw: modeRaw) }
+    private var mode: ActivityMode {
+        AppMode.selected(raw: modeRaw, legacy: UserDefaults.standard.string(forKey: AppMode.legacyStorageKey)).activity
+    }
 
     private var rankings: [SegmentRanking] {
         SegmentMatching.rankings(

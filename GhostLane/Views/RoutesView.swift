@@ -15,9 +15,13 @@ struct RoutesView: View {
     @State private var editorClosedByDrive = false
     @State private var pendingDelete: SavedRoute?
     /// Counts, ghosts, distances and segment bests are for the selected mode (the start button's).
-    @AppStorage(ActivityMode.storageKey) private var modeRaw: String = ActivityMode.drive.rawValue
+    @AppStorage(AppMode.storageKey) private var modeRaw: String = ""
 
-    private var mode: ActivityMode { ActivityMode.selected(raw: modeRaw) }
+    private var appMode: AppMode {
+        AppMode.selected(raw: modeRaw, legacy: UserDefaults.standard.string(forKey: AppMode.legacyStorageKey))
+    }
+    private var mode: ActivityMode { appMode.activity }
+    private var modeRoutes: [SavedRoute] { routes.filter { $0.isVisible(in: appMode) } }
 
     /// No adding, editing, deleting or copying routes while a drive is being timed (typing while driving).
     private var locked: Bool { !DriveSafety.canEditRoutes(driveActive: coordinator.active != nil) }
@@ -25,17 +29,19 @@ struct RoutesView: View {
     var body: some View {
         NavigationStack {
             List {
-                if routes.isEmpty {
+                if modeRoutes.isEmpty {
                     EmptyStateView(systemImage: "point.3.connected.trianglepath.dotted",
-                                   title: "Add your commute",
-                                   message: "Pick a start and destination. Ghost Lap times every run between them.",
-                                   actionTitle: "Add your commute",
+                                   title: appMode == .track ? "Add a track" : "Add your commute",
+                                   message: appMode == .track
+                                     ? "Tap its start/finish line on a map, add up to 3 sector lines, and name it."
+                                     : "Pick a start and destination. Ghost Lap times every run between them.",
+                                   actionTitle: appMode == .track ? "Set up a track" : "Add your commute",
                                    actionEnabled: !locked) {
-                        showingNew = true
+                        if appMode == .track { showingNewTrack = true } else { showingNew = true }
                     }
                         .listRowBackground(Color.clear)
                 }
-                ForEach(routes, id: \.id) { route in
+                ForEach(modeRoutes, id: \.id) { route in
                     Button {
                         editing = route
                     } label: {

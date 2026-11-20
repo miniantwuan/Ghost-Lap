@@ -10,9 +10,8 @@ struct HistoryView: View {
     @State private var chartMode: ChartMode = .timeOfDay
     @State private var showingNewRoute = false
     @State private var pendingDelete: Drive?
-    /// All / Drive / Walk / Run / Track. Stats never mix modes (see `HistoryModeFilter.statsMode`).
-    @State private var modeFilter: HistoryModeFilter = .all
-    @AppStorage(ActivityMode.storageKey) private var modeRaw: String = ActivityMode.drive.rawValue
+    @AppStorage(AppMode.storageKey) private var modeRaw: String = ""
+    @AppStorage(HistorySort.storageKey) private var sortRaw: String = HistorySort.newest.rawValue
 
     enum ChartMode: String, CaseIterable, Identifiable {
         case timeOfDay = "By departure time"
@@ -20,7 +19,13 @@ struct HistoryView: View {
         var id: String { rawValue }
     }
 
-    private var route: SavedRoute? { routes.selected(selectedRouteID) }
+    private var appMode: AppMode {
+        AppMode.selected(raw: modeRaw, legacy: UserDefaults.standard.string(forKey: AppMode.legacyStorageKey))
+    }
+    private var sort: HistorySort { HistorySort(rawValue: sortRaw) ?? .newest }
+    /// Routes that belong to the current app mode (`RouteOwnership`).
+    private var modeRoutes: [SavedRoute] { routes.filter { $0.isVisible(in: appMode) } }
+    private var route: SavedRoute? { modeRoutes.selected(selectedRouteID) }
 
     var body: some View {
         NavigationStack {
@@ -30,9 +35,11 @@ struct HistoryView: View {
                 } else {
                     ScrollView {
                         EmptyStateView(systemImage: "chart.xyaxis.line",
-                                       title: "No route yet",
-                                       message: "Add a route to start building history.",
-                                       actionTitle: "Add your commute") {
+                                       title: appMode == .track ? "No track yet" : "No route yet",
+                                       message: appMode == .track
+                                         ? "Set up a track on the Routes tab to see lap history."
+                                         : "Add a route to start building history.",
+                                       actionTitle: appMode == .track ? nil : "Add your commute") {
                             showingNewRoute = true
                         }
                             .ghostCard()
@@ -41,6 +48,7 @@ struct HistoryView: View {
                 }
             }
             .ghostChrome(title: "History")
+            .toolbar { sortMenu }
             .adBanner(.history)
             .sheet(isPresented: $showingNewRoute) {
                 RouteEditorView(route: nil)
@@ -50,13 +58,13 @@ struct HistoryView: View {
 
     @ViewBuilder
     private func historyContent(_ route: SavedRoute) -> some View {
-        let allDrives = route.drives.sorted { $0.departure > $1.departure }
-        let drives = allDrives.filter { modeFilter.includes($0.activityRaw) }
-        // A track's stats are always its laps (laps compare only within track mode on the same track).
-        let statsMode: ActivityMode = route.isTrack ? ActivityMode.track : modeFilter.statsMode(selected: ActivityMode.selected(raw: modeRaw))
-        let modeDrives = allDrives.filter { ActivityMode.matches($0.activityRaw, statsMode) }
+        // Current app mode only (the All / Drive / Walk / Run / Track row is gone). A track route is only
+        // listed in Track mode, so its stats stay lap-based.
+        let statsMode = appMode.activity
+        let modeDrives = route.drives.filter { ActivityMode.matches($0.activityRaw, statsMode) }
+        let drives = sort.sorted(modeDrives, departure: \.departure, duration: \.duration)
         let stats = route.stats(for: statsMode)
-        let bestIDs = Self.bestIDs(route)
+        let bestID = stats?.bestID
         let pathSummaries = AlternateRoutes.pathSummaries(modeDrives.map {
             AlternateRoutes.PathDrive(id: $0.id,
                                       duration: $0.duration,
@@ -66,18 +74,10 @@ struct HistoryView: View {
                                       rejoinMeters: $0.rejoinMeters)
         })
         VStack(spacing: 0) {
-            RoutePickerBar(routes: routes, selectedID: $selectedRouteID)
+            RoutePickerBar(routes: modeRoutes, selectedID: $selectedRouteID)
                 .padding(.horizontal, 16)
                 .padding(.top, 6)
                 .padding(.bottom, 8)
-            Picker("Mode", selection: $modeFilter) {
-                ForEach(HistoryModeFilter.allCases) { filter in
-                    Text(filter.title).tag(filter)
-                }
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 16)
-            .padding(.bottom, 8)
             List {
             if let stats {
                 Section {
@@ -135,9 +135,7 @@ struct HistoryView: View {
             }
             Section {
                 if drives.isEmpty {
-                    Text(modeFilter == .all || modeFilter == .drive
-                         ? "No drives yet. Start one from the Drive tab, or leave your start area with auto-detect on."
-                         : "No \(statsMode.noun(count: 2)) yet. Long-press Start on the Drive tab to pick \(statsMode.title).")
+                    Text(emptyListCopy(statsMode))
                         .font(.subheadline)
                         .foregroundStyle(Theme.textSecondary)
                         .listRowBackground(Color.clear)
@@ -146,7 +144,7 @@ struct HistoryView: View {
                     NavigationLink {
                         DriveDetailView(drive: drive)
                     } label: {
-                        DriveRow(drive: drive, isBest: drive.id == bestIDs[drive.activity])
+                        DriveRow(drive: drive, isBest: drive.id == bestID)
                     }
                     .listRowBackground(Theme.card)
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -156,7 +154,7 @@ struct HistoryView: View {
                     }
                 }
             } header: {
-                SectionTitle(modeFilter == .all ? "All drives" : "All \(statsMode.noun(count: 2))")
+                SectionTitle("All \(appMode.noun(count: 2))")
             }
         }
         .ghostList()
@@ -176,13 +174,30 @@ struct HistoryView: View {
             }
     }
 
-    /// The ghost of each mode, so every row is compared only with its own mode.
-    private static func bestIDs(_ route: SavedRoute) -> [ActivityMode: UUID] {
-        var result: [ActivityMode: UUID] = [:]
-        for mode in ActivityMode.allCases {
-            if let id = route.stats(for: mode)?.bestID { result[mode] = id }
+    private var sortMenu: some View {
+        Menu {
+            Picker("Sort", selection: $sortRaw) {
+                ForEach(HistorySort.allCases) { option in
+                    Text(option.title).tag(option.rawValue)
+                }
+            }
+        } label: {
+            Label("Sort", systemImage: "arrow.up.arrow.down")
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
         }
-        return result
+        .accessibilityLabel("Sort, \(sort.title)")
+        .accessibilityHint("Newest, oldest, fastest, slowest, or earliest leave time of day")
+    }
+
+    private func emptyListCopy(_ mode: ActivityMode) -> String {
+        if mode.isTrack {
+            return "No sessions yet. Start one from the Track tab."
+        }
+        if appMode == .drive {
+            return "No drives yet. Start one from the Drive tab, or leave your start area with auto-detect on."
+        }
+        return "No \(appMode.noun(count: 2)) yet. Start one from the Drive tab."
     }
 
     /// Track stats are per lap (best / average / worst lap, tenths); every other mode is per run.
@@ -203,7 +218,7 @@ struct HistoryView: View {
         if mode.isTrack {
             return "\(stats.count) lap\(stats.count == 1 ? "" : "s") counted (out-laps and in-laps are never counted)"
         }
-        return "\(stats.count) \(mode.noun(count: stats.count)) counted"
+        return "\(stats.count) \(appMode.noun(count: stats.count)) counted"
     }
 }
 
@@ -213,11 +228,11 @@ struct DriveRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: drive.activity.systemImage)
+            Image(systemName: drive.activity.appMode.systemImage)
                 .font(.body.weight(.semibold))
                 .foregroundStyle(Theme.textSecondary)
                 .frame(width: 24)
-                .accessibilityLabel(drive.activity.title)
+                .accessibilityLabel(drive.activity.appMode.title)
             VStack(alignment: .leading, spacing: 3) {
                 Text(drive.departure.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
                     .font(.subheadline.weight(.semibold))

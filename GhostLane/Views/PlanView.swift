@@ -8,16 +8,19 @@ struct PlanView: View {
     @Query(sort: \SavedRoute.createdAt) private var routes: [SavedRoute]
     @AppStorage("selectedRouteID") private var selectedRouteID: String = ""
     /// Predictions use only runs of the selected mode (the start button's): a walk never predicts a drive.
-    @AppStorage(ActivityMode.storageKey) private var modeRaw: String = ActivityMode.drive.rawValue
+    @AppStorage(AppMode.storageKey) private var modeRaw: String = ""
     @State private var now = Date()
     @State private var showingNewRoute = false
     @ScaledMetric(relativeTo: .body) private var chartHeight: CGFloat = 220
     private let clock = Timer.publish(every: 20, on: .main, in: .common).autoconnect()
 
-    /// Leave-time predictions are for commutes: tracks are not offered here.
-    private var commuteRoutes: [SavedRoute] { routes.filter { !$0.isTrack } }
+    private var appMode: AppMode {
+        AppMode.selected(raw: modeRaw, legacy: UserDefaults.standard.string(forKey: AppMode.legacyStorageKey))
+    }
+    /// Leave-time predictions are for commutes of the current mode: tracks are not offered here.
+    private var commuteRoutes: [SavedRoute] { routes.filter { appMode != .track && $0.isVisible(in: appMode) } }
     private var route: SavedRoute? { commuteRoutes.selected(selectedRouteID) }
-    private var mode: ActivityMode { ActivityMode.selected(raw: modeRaw) }
+    private var mode: ActivityMode { appMode.activity }
     private let calendar = Calendar.current
 
     var body: some View {
@@ -27,7 +30,7 @@ struct PlanView: View {
                     if mode == .track {
                         EmptyStateView(systemImage: ActivityMode.track.systemImage,
                                        title: "No leave times on a track",
-                                       message: "Track sessions are timed by lap. See them in History, or switch the start button back to Drive, Walk or Run for leave-time predictions.")
+                                       message: "Track sessions are timed by lap. See them in History, or hold the center tab and switch to Drive or Walk/Run for leave-time predictions.")
                             .ghostCard()
                     } else {
                         RoutePickerBar(routes: commuteRoutes, selectedID: $selectedRouteID)
@@ -73,14 +76,14 @@ struct PlanView: View {
         } else {
             EmptyStateView(systemImage: "chart.xyaxis.line",
                            title: "Not enough data",
-                           message: "No \(DayType.of(now, calendar: calendar).label) \(mode.noun(count: 2)) on this route yet. Log a few and predictions will show up here.")
+                           message: "No \(DayType.of(now, calendar: calendar).label) \(appMode.noun(count: 2)) on this route yet. Log a few and predictions will show up here.")
                 .ghostCard()
         }
     }
 
     private func nowCard(prediction: DurationPrediction, arrival: Date) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            SectionTitle(mode == .drive ? "If you leave now" : "If you leave now · \(mode.title)")
+            SectionTitle(appMode == .drive ? "If you leave now" : "If you leave now · \(appMode.title)")
             Text("It usually takes \(TimeUtils.durationString(prediction.duration))")
                 .font(.title2.weight(.bold))
                 .foregroundStyle(Theme.textPrimary)
@@ -97,7 +100,6 @@ struct PlanView: View {
     private func detail(_ p: DurationPrediction) -> String {
         let type = DayType.of(now, calendar: calendar).label
         if p.isLowConfidence {
-            return "Rough guess: average of \(p.sampleCount) \(type) drives, none near this time."
         }
         return "Usually ±\(TimeUtils.durationString(p.spread)). From \(p.sampleCount) \(type) drives near this time."
     }

@@ -14,12 +14,14 @@ The same circles that time a run on that route:
 Tracks are never candidates (a track session belongs to its track). When several routes match, the one whose start
 and destination are closest (summed) wins. Direction matters: a reverse trip matches the return route, not this one.
 
-## Free drive (or free walk / free run)
+## Free drive (or free walk/run / free session)
 
-- **Drive tab:** a dashed **Free drive** chip sits beside the route tabs (and under "No route yet" when there are
-  none). Tapping it asks to confirm from the bottom, then timing starts at once: no start gate, no destination, no
+- **Drive tab:** a dashed **Free drive** (or **Free walk/run** / **Free session**) chip is the first chip in the route
+  row. Tapping it selects it like a route: the card below changes in place to "No route. When you stop, it's filed
+  under a matching route or saved as a new one." and the same big Start button (no confirmation popup). With no
+  routes in this mode, the chip is selected by default. Start begins timing at once: no start gate, no destination, no
   ghost ("Free run, no route yet"), no runaway guard. Background timing and the 5-minute GPS rule work as for any
-  session.
+  session. A Free session started in Track mode is timed as a free drive (laps need a track layout).
 - **Stop** saves it straight away (no "Save anyway?" question; there is no destination). A free run is dropped, with a
   message, if it has no track, is under the drive rules' 20 s floor, covers under 300 m (100 m on foot), or is
   impossibly fast.

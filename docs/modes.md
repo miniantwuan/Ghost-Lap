@@ -1,41 +1,49 @@
 # Walk, run and track modes
 
-Ghost Lap times drives, walks and runs on the same saved routes. The route (start, destination, radius, checkpoints)
-is shared. Everything that compares runs only compares runs of the **same mode**. **Track** mode (6.0) times laps of a
-closed loop on its own kind of route, a *track*; see `docs/track-mode.md`.
+Ghost Lap times **Drive**, **Walk/Run** and **Track** sessions. Walk and run are one on-foot mode (older `"walk"` and
+`"run"` runs share a ghost). Routes belong to the mode they were created in (`RouteOwnership`: inferred from their
+runs, no schema change). Everything that compares runs only compares runs of the **same app mode**. **Track** mode
+(6.0) times laps of a closed loop on its own kind of route, a *track*; see `docs/track-mode.md`.
 
 ## Choosing a mode
 
-- **Tap** the start button on the Drive tab to start the selected mode, exactly like the old **Start drive** button.
-  The label and icon show the mode: **Start drive** (`car.fill`), **Start walk** (`figure.walk`), **Start run**
-  (`figure.run`), **Start track** (`flag.checkered`).
-- **Long-press** the start button (0.35 s). Chips fan out in a row just above it, inside the Ready card (never under
-  the tab bar, never clipped): Drive, Walk, Run and Track. Without lifting, slide onto a chip. Each newly highlighted
-  chip plays a light selection haptic. Lift on a chip to pick it. Lifting anywhere else (on the button, between chips)
-  cancels and keeps the current mode. A long press never starts a run.
-- Implementation: `LongPressGesture(minimumDuration: 0.35).sequenced(before: DragGesture(minimumDistance: 0,
-  coordinateSpace: .named(...)))`, combined with a `TapGesture` through `exclusively(before:)`, so a quick tap still
-  starts and a long press only picks. Chip frames come from a `GeometryReader` in each chip's background, reported
-  with a `PreferenceKey` in the same named coordinate space (`onGeometryChange` is iOS 18). The chips are always laid
-  out (invisible and not hit-testable until the long press fires), so their frames are known before the finger moves.
-  The frame hit test is `ModePickerHitTest` (6 pt slop; empty frames never match), unit tested. The haptic is
-  `.sensoryFeedback(.selection, trigger:condition:)`, firing only when a chip becomes highlighted.
-- **Accessible alternative:** the small mode chip to the right of the start button opens a Menu (Drive, Walk, Run,
-  Track). VoiceOver users also get named actions on the start button: "Drive mode", "Walk mode", "Run mode",
-  "Track mode". The button's default action starts the selected mode.
-- The mode is stored in `@AppStorage("activityMode")` (`ActivityMode.storageKey`). `"track"` is a valid stored value
-  since 6.0; unknown values read as Drive. Plan, History, Routes and Segments use the same stored mode.
-- In Track mode the Drive tab offers only tracks (and a **Set up a track** card when there are none); the other modes
-  offer only commute routes. Starting Track mode always needs a track; a track route is always timed as a track session.
-- Auto-start (leaving the start circle with auto-detect on) starts the selected mode. Tracks never auto-start, and an
-  auto-start on a commute while Track is selected is timed as a drive.
+There are three app modes: **Drive**, **Walk/Run**, and **Track**. Walk and run are one on-foot mode.
+
+- A **plain tap** on the center tab bar item opens the Drive tab, as before. The tab's icon and label show the current
+  mode (`car.fill` / `figure.walk` / `flag.checkered`).
+- **Hold** the center tab (~0.4 s). Drive / Walk/Run / Track chips appear just above the bar (inside the custom tab
+  bar's inset, never under the home indicator, never clipped). Slide onto a chip (a light selection haptic on each new
+  chip) and lift to pick it, or lift and then tap a chip. A long press never opens the tab by itself and never starts
+  a run. The mode cannot be changed while a session is running.
+- Implementation: a custom tab bar (`ModeTabBar`) in a bottom `safeAreaInset`, with the system tab bar hidden
+  (`.toolbar(.hidden, for: .tabBar)`). The gesture is `LongPressGesture(minimumDuration: 0.4).sequenced(before:
+  DragGesture(minimumDistance: 0, coordinateSpace: .named(...)))`, combined with a `TapGesture` through
+  `exclusively(before:)`. Chip frames come from a `GeometryReader` + `PreferenceKey` (`onGeometryChange` is iOS 18).
+  The hit test is `ModePickerHitTest` (6 pt slop), unit tested. Haptics are `.sensoryFeedback(.selection)` /
+  `.impact`.
+- **VoiceOver:** the center tab exposes actions named "Switch to Drive", "Switch to Walk/Run", "Switch to Track".
+  The default action opens the tab.
+- The mode is stored in `@AppStorage("ghostlane.appMode")` (`AppMode.storageKey`), default Drive. A missing value
+  falls back to the older `activityMode` key (walk and run both become Walk/Run). It applies to the whole app: Drive,
+  History, Routes, Plan, ghosts and comparisons. The mode menu beside Start is gone.
+- **Walk/Run storage:** no schema change. `ActivityMode.matches` treats `"walk"` and `"run"` as the same mode, so
+  existing walks and runs share a ghost, best times and History. New on-foot sessions are stored as `"walk"`
+  (`AppMode.onFoot.activity.storedRaw`).
+- **Routes belong to a mode** (`RouteOwnership`, inferred, no stored field): a track (it has a layout) is Track only;
+  otherwise the route's modes are the modes of its runs; a route with no runs yet is shown in Drive and Walk/Run (its
+  first run assigns it); a historically mixed route is shown in both, and each mode only sees its own runs.
+- In Track mode the Drive tab offers only tracks plus a **Free session** chip; **Set up a track** is on the free
+  card when there are none. A free session started in Track mode is timed as a free drive (laps need a track layout)
+  and filed like any free drive. Auto-start starts the selected mode. Tracks never auto-start, and an auto-start on a
+  commute while Track is selected is timed as a drive.
 - Siri intents are unchanged (none start a run).
 
 ## Stored data: schema V5
 
 - `Drive.activityRaw: String? = nil` is new in `GhostLaneSchemaV5` (`Schema.Version(5, 0, 0)`), reached from V4 by a
   lightweight stage. `nil` and any unknown value mean **drive**, so every existing run stays a drive. A new drive is also
-  stored as `nil`; walks and runs store `"walk"` / `"run"`.
+  stored as `nil`. Older walks and runs store `"walk"` / `"run"`; both now count as Walk/Run. New on-foot sessions
+  store `"walk"`.
 - V4 is frozen at `870043b` in `Models/V4/*V4.swift`, checked by `ci/check-schema-v4.py` (also run by
   `SchemaFreezeTests.testV4ModelsMatchShipped870043b` and the Codemagic step "Check frozen schema V4").
   `ci/check-schema-v3.py` now compares V3 against the V4 snapshot instead of the live files.
@@ -68,7 +76,9 @@ Applied in:
 | `DriveSegmentsSheet` | checkpoint splits vs ghost, segment rankings | the run's mode |
 | `SegmentDetailView` | rankings, best | selected mode |
 
-History has a segmented **All / Drive / Walk / Run / Track** filter, and every row shows the mode icon.
+History shows only the current app mode (the All / Drive / Walk / Run / Track row is gone). A sort menu (Newest,
+Oldest, Fastest, Slowest, Departure time) is in the top-right toolbar (`HistorySort`, persisted). The ghost badge
+is computed from `RouteStats.bestID`, not from the list order.
 
 **Track** compares laps, not whole sessions: `ModeFiltering` returns, for `.track`, one record per counted lap
 (`lapRecords`), lap-based best / average / worst (`stats`), and as the "ghost" the session holding the best lap

@@ -7,6 +7,9 @@ struct RootView: View {
     @Environment(\.modelContext) private var modelContext
     /// Landing tab stays Drive, even though Drive is now the center (third) tab.
     @State private var tab: RootTab = .drive
+    /// App-wide mode (Drive / Walk/Run / Track). Empty default so a missing key falls back to the pre-merge
+    /// `activityMode` value (`AppMode.selected`).
+    @AppStorage(AppMode.storageKey) private var modeRaw: String = ""
 
     var body: some View {
         TabView(selection: $tab) {
@@ -17,7 +20,7 @@ struct RootView: View {
                 .tabItem { Label("Plan", systemImage: "clock.arrow.circlepath") }
                 .tag(RootTab.plan)
             DriveView()
-                .tabItem { driveTabLabel }
+                .tabItem { Label("Drive", systemImage: "car.fill") }
                 .tag(RootTab.drive)
             MarkersView()
                 .tabItem { Label("Markers", systemImage: "mappin.and.ellipse") }
@@ -25,6 +28,13 @@ struct RootView: View {
             RoutesView()
                 .tabItem { Label("Routes", systemImage: "map.fill") }
                 .tag(RootTab.routes)
+        }
+        .toolbar(.hidden, for: .tabBar)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            ModeTabBar(tab: $tab,
+                       modeRaw: $modeRaw,
+                       sessionActive: coordinator.active != nil,
+                       sessionMode: coordinator.sessionMode.appMode)
         }
         .onAppear {
             SegmentCleanup.run(in: modelContext)
@@ -37,18 +47,8 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, newPhase in
             coordinator.setPresence(Self.presence(newPhase))
         }
-    }
-
-    /// Filled, larger car symbol so Drive reads as the primary, center tab. Standard TabView, not a custom bar.
-    private var driveTabLabel: some View {
-        Label {
-            Text("Drive")
-        } icon: {
-            Image(systemName: "car.fill")
-                .imageScale(.large)
-                .font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(Theme.accent)
-                .symbolRenderingMode(.hierarchical)
+        .onChange(of: modeRaw) {
+            coordinator.selectedModeChanged()
         }
     }
 
@@ -63,11 +63,6 @@ struct RootView: View {
     }
 }
 
-/// Tab tags for `TabView(selection:)`. Internal names stay independent of the user-facing labels (Plan, Markers).
-private enum RootTab: Hashable {
-    case history, plan, drive, markers, routes
-}
-
 /// Horizontal chips for the currently selected route, shared by Drive, Plan and History.
 ///
 /// On first appearance (and again when the first GPS fix arrives) the chip whose start is nearest
@@ -76,15 +71,23 @@ private enum RootTab: Hashable {
 struct RoutePickerBar: View {
     let routes: [SavedRoute]
     @Binding var selectedID: String
+    /// When set, a dashed free-drive chip is the first chip (Drive tab only).
+    var freeTitle: String? = nil
+    var isFreeSelected: Bool = false
+    var onSelectFree: (() -> Void)? = nil
+    var onSelectRoute: (() -> Void)? = nil
     @Environment(DriveCoordinator.self) private var coordinator
     @SceneStorage("ghostlane.userPickedRoute") private var userPickedRoute = false
 
     var body: some View {
-        if routes.isEmpty {
+        if routes.isEmpty && freeTitle == nil {
             EmptyView()
         } else {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
+                    if let freeTitle {
+                        freeChip(freeTitle)
+                    }
                     ForEach(routes, id: \.id) { route in
                         chip(route)
                     }
@@ -98,11 +101,35 @@ struct RoutePickerBar: View {
         }
     }
 
+    private func freeChip(_ title: String) -> some View {
+        Button {
+            onSelectFree?()
+        } label: {
+            Text(title)
+                .font(.subheadline.weight(isFreeSelected ? .semibold : .regular))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .foregroundStyle(isFreeSelected ? Theme.accent : Theme.textPrimary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .frame(minWidth: 44, minHeight: 44)
+                .background(isFreeSelected ? Theme.accent.opacity(0.22) : Theme.card, in: Capsule())
+                .overlay(Capsule().stroke(isFreeSelected ? Theme.accent : Theme.cardStroke,
+                                          style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(title), no route")
+        .accessibilityHint("Times a run with no route. When you stop, it is saved under a matching route or as a new one.")
+        .accessibilityAddTraits(isFreeSelected ? .isSelected : [])
+    }
+
     private func chip(_ route: SavedRoute) -> some View {
-        let isSelected = route.id == routes.selected(selectedID)?.id
+        let isSelected = !isFreeSelected && route.id == routes.selected(selectedID)?.id
         return Button {
             selectedID = route.id.uuidString
             userPickedRoute = true
+            onSelectRoute?()
         } label: {
             Text(route.name)
                 .font(.subheadline.weight(isSelected ? .semibold : .regular))
@@ -121,6 +148,8 @@ struct RoutePickerBar: View {
     }
 
     private func applyAutoSelect() {
+        // A selected free chip must not be stolen by the nearest-route rule.
+        guard !isFreeSelected else { return }
         let candidates = routes.map { RouteAutoSelect.Candidate(id: $0.id, start: $0.start) }
         let current = UUID(uuidString: selectedID)
         let here = coordinator.lastLocation.map { GeoPoint($0.coordinate) }

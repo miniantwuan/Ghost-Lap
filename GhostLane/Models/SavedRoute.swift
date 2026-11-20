@@ -77,6 +77,11 @@ extension GhostLaneSchemaV6 {
 
         var isTrack: Bool { trackLayout != nil }
 
+        /// Inferred app mode(s) for this route (`RouteOwnership`; no stored mode, no schema change).
+        func isVisible(in mode: AppMode) -> Bool {
+            RouteOwnership.isVisible(isTrack: isTrack, activityRaws: drives.map(\.activityRaw), in: mode)
+        }
+
         func drives(for mode: ActivityMode) -> [Drive] {
             ModeFiltering.runs(drives, mode: mode)
         }

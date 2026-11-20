@@ -41,6 +41,8 @@ final class ActivityModeTests: XCTestCase {
         XCTAssertTrue(ActivityMode.matches(nil, .drive))
         XCTAssertTrue(ActivityMode.matches("drive", .drive))
         XCTAssertFalse(ActivityMode.matches(nil, .walk))
+        XCTAssertTrue(ActivityMode.matches("walk", .run), "walk and run are one on-foot mode")
+        XCTAssertTrue(ActivityMode.matches("run", .walk))
     }
 
     func testSelectedModeAcceptsTrackButNotUnknown() {
@@ -48,6 +50,7 @@ final class ActivityModeTests: XCTestCase {
         XCTAssertEqual(ActivityMode.selected(raw: "track"), .track, "Track is a valid stored value since 6.0")
         XCTAssertEqual(ActivityMode.selected(raw: "bogus"), .drive)
         XCTAssertEqual(ActivityMode.selected(raw: "run"), .run)
+        XCTAssertEqual(AppMode.selected(raw: nil, legacy: "run"), .onFoot)
         XCTAssertTrue(ActivityMode.track.isSelectable)
         XCTAssertEqual(ActivityMode.allCases.filter(\.isSelectable), [.drive, .walk, .run, .track])
         XCTAssertEqual(ActivityMode.track.storedRaw, "track")
@@ -83,7 +86,8 @@ final class ActivityModeTests: XCTestCase {
         XCTAssertTrue(ActivityMode.countsTowardGhost(eligible: true, groupId: nil, activityRaw: nil, mode: .drive))
         XCTAssertFalse(ActivityMode.countsTowardGhost(eligible: true, groupId: nil, activityRaw: nil, mode: .walk))
         XCTAssertTrue(ActivityMode.countsTowardGhost(eligible: true, groupId: nil, activityRaw: "walk", mode: .walk))
-        XCTAssertFalse(ActivityMode.countsTowardGhost(eligible: true, groupId: nil, activityRaw: "walk", mode: .run))
+        XCTAssertTrue(ActivityMode.countsTowardGhost(eligible: true, groupId: nil, activityRaw: "walk", mode: .run),
+                       "walk and run share a ghost")
         // The existing exclusions still apply inside a mode.
         XCTAssertFalse(ActivityMode.countsTowardGhost(eligible: false, groupId: nil, activityRaw: "walk", mode: .walk))
         XCTAssertFalse(ActivityMode.countsTowardGhost(eligible: true, groupId: group, activityRaw: "walk", mode: .walk))
@@ -99,8 +103,8 @@ final class ActivityModeTests: XCTestCase {
         let runs = [drive, walk, fastWalk, run]
 
         XCTAssertEqual(ModeFiltering.ghost(runs, mode: .drive)?.id, drive.id)
-        XCTAssertEqual(ModeFiltering.ghost(runs, mode: .walk)?.id, fastWalk.id,
-                       "a 10-minute drive must never become a walk's ghost")
+        XCTAssertEqual(ModeFiltering.ghost(runs, mode: .walk)?.id, run.id,
+                       "walk and run share a ghost; a 10-minute drive must never become it")
         XCTAssertEqual(ModeFiltering.ghost(runs, mode: .run)?.id, run.id)
         XCTAssertNil(ModeFiltering.ghost(runs, mode: .track))
     }
@@ -129,7 +133,8 @@ final class ActivityModeTests: XCTestCase {
         XCTAssertEqual(walk.average, 2_300)
         XCTAssertEqual(walk.count, 2)
 
-        XCTAssertNil(ModeFiltering.stats(runs, mode: .run))
+        XCTAssertEqual(ModeFiltering.stats(runs, mode: .run)?.best, 2_000,
+                       "run stats are the same on-foot set as walk")
     }
 
     func testPredictionRecordsArePerMode() {
@@ -137,7 +142,7 @@ final class ActivityModeTests: XCTestCase {
         XCTAssertEqual(ModeFiltering.records(runs, mode: .walk).map(\.duration).sorted(), [2_000, 2_200])
         XCTAssertEqual(ModeFiltering.records(runs, mode: .drive).map(\.duration), [600])
         XCTAssertEqual(ModeFiltering.runs(runs, mode: .walk).count, 2)
-        XCTAssertEqual(ModeFiltering.usualPath(runs, mode: .run).count, 0)
+        XCTAssertEqual(ModeFiltering.usualPath(runs, mode: .run).count, 2, "run sees the walks too")
     }
 
     // MARK: Segments
@@ -165,34 +170,5 @@ final class ActivityModeTests: XCTestCase {
         XCTAssertEqual(walkRanks.map(\.driveID), [walk.id])
         XCTAssertEqual(walkRanks.first?.duration ?? 0, 600 / 1.4, accuracy: 15)
         XCTAssertEqual(ranks(.drive).map(\.driveID), [drive.id])
-    }
-
-    // MARK: History filter and picker hit test
-
-    func testHistoryFilter() {
-        XCTAssertTrue(HistoryModeFilter.all.includes(nil))
-        XCTAssertTrue(HistoryModeFilter.all.includes("run"))
-        XCTAssertTrue(HistoryModeFilter.drive.includes(nil))
-        XCTAssertFalse(HistoryModeFilter.drive.includes("walk"))
-        XCTAssertTrue(HistoryModeFilter.walk.includes("walk"))
-        XCTAssertFalse(HistoryModeFilter.run.includes(nil))
-        XCTAssertEqual(HistoryModeFilter.all.statsMode(selected: .run), .run)
-        XCTAssertEqual(HistoryModeFilter.walk.statsMode(selected: .run), .walk)
-        XCTAssertEqual(HistoryModeFilter.allCases.map(\.title), ["All", "Drive", "Walk", "Run", "Track"])
-    }
-
-    func testPickerHitTest() {
-        let frames: [ActivityMode: CGRect] = [
-            .drive: CGRect(x: 0, y: -70, width: 70, height: 58),
-            .walk: CGRect(x: 76, y: -70, width: 70, height: 58),
-            .run: CGRect(x: 152, y: -70, width: 70, height: 58),
-            .track: CGRect(x: 228, y: -70, width: 70, height: 58),
-        ]
-        XCTAssertEqual(ModePickerHitTest.mode(at: CGPoint(x: 30, y: -40), frames: frames), .drive)
-        XCTAssertEqual(ModePickerHitTest.mode(at: CGPoint(x: 100, y: -40), frames: frames), .walk)
-        XCTAssertEqual(ModePickerHitTest.mode(at: CGPoint(x: 190, y: -15), frames: frames), .run, "within the slop")
-        XCTAssertEqual(ModePickerHitTest.mode(at: CGPoint(x: 250, y: -40), frames: frames), .track)
-        XCTAssertNil(ModePickerHitTest.mode(at: CGPoint(x: 100, y: 30), frames: frames), "on the button: cancel")
-        XCTAssertNil(ModePickerHitTest.mode(at: CGPoint(x: 100, y: -40), frames: [:]), "no frames yet: cancel")
     }
 }

@@ -1066,13 +1066,11 @@ struct DriveDetailView: View {
                 ? draftHighlightVertices(draft.highlight)
                 : []
         }
-        let now = Date()
-        let path = points.map(\.geo)
-        let start = path.first
-        let end = path.last
-        for sighting in sightings {
-            guard MarkerExpiry.isVisible(pinned: sighting.isPinned, timestamp: sighting.timestamp, now: now) else { continue }
-            guard LiveMapPins.isAlongRoute(sighting.location, start: start, end: end, usualPath: path) else { continue }
+        // Only markers created during this drive (inclusive of the start and end instants). Pattern spots
+        // and older markers stay off the summary.
+        let sessionMarks = SessionMarkers.filter(sightings, timestamp: \.timestamp,
+                                                 start: drive.departure, end: drive.arrival)
+        for sighting in sessionMarks {
             let tag = sighting.markerTag
             let rgb = tag.tintRGB
             pins.append(HeatmapMapPin(id: "marker-\(sighting.id.uuidString)",
@@ -1081,9 +1079,7 @@ struct DriveDetailView: View {
                                       latitude: sighting.location.latitude,
                                       longitude: sighting.location.longitude,
                                       tintR: rgb.r, tintG: rgb.g, tintB: rgb.b,
-                                      opacity: MarkerExpiry.opacity(pinned: sighting.isPinned,
-                                                                    timestamp: sighting.timestamp,
-                                                                    now: now)))
+                                      opacity: 1))
         }
         mapPins = pins
     }
