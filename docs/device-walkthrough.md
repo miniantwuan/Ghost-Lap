@@ -84,7 +84,7 @@ A short hands-on checklist for a new TestFlight build on Anthony’s iPhone. The
 
 ## Map orientation
 
-- On the live Drive map (drive, walk, run), the north-arrow button under **More** toggles north-up and heading-up. Heading-up turns the map as you turn (filled arrow, accent tint); north-up keeps north at the top. The choice is kept after relaunch; a fresh install starts north-up. VoiceOver reads "Map north up. Switch to heading up" (or the reverse). The track live screen has no map, so no button there.
+- On the live Drive map (drive, walk, run), the north-arrow button under **More** toggles north-up (plain north arrow) and heading-up (filled arrow with a line, accent tint). Both keep the map centered on you. Heading-up turns the map as you turn; north-up keeps north at the top, and the camera is re-applied at heading 0 on every fix, so it never drifts or switches by itself. The choice is kept after relaunch; a fresh install starts north-up. VoiceOver reads "Map north up. Switch to heading up" (or the reverse). The track live screen has no map, so no button there.
 
 ## Drop a marker
 

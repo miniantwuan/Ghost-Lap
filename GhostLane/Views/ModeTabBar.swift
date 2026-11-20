@@ -1,4 +1,16 @@
 import SwiftUI
+import UIKit
+
+/// Bottom safe-area inset of the key window (home indicator), read from UIKit so it does not depend on where
+/// the SwiftUI view sits. 0 before a window exists or on a phone with a home button.
+enum DeviceSafeArea {
+    @MainActor static var bottom: CGFloat {
+        let windows = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+        return (windows.first(where: \.isKeyWindow) ?? windows.first)?.safeAreaInsets.bottom ?? 0
+    }
+}
 
 /// Layout of the docked tab band and the floating glass pill inside it.
 ///
@@ -10,23 +22,28 @@ import SwiftUI
 /// scrolls under or around it:
 /// - `sideMargin` 24 pt
 /// - `topGap` 8 pt between ads / Drop a marker and the top of the band
-/// - `bottomFloat` 8 pt between the pill and the home-indicator inset
+/// - `bottomPadding` = `TabBarPlacement.bottomPadding` (pill ends 18 pt above the screen edge, inside the
+///   home-indicator safe area, like the native iOS 26 floating bar)
 /// - capsule height 66 pt (`itemHeight` 54 + `verticalInset` 6 × 2)
 /// - one `Capsule` for glass/material, stroke, and clipping (uniform corners)
 /// - selected highlight is concentric: inner radius = pillHeight/2 − verticalInset
 /// - center-tab Walk/Run label is "Walk" (`AppMode.tabTitle`); see `TabBarLabelLayout`
 enum ModeTabBarMetrics {
-    static let sideMargin: CGFloat = 24
-    static let bottomFloat: CGFloat = 8
+    static let sideMargin = CGFloat(DriveControlMetrics.sideMargin)
     static let topGap: CGFloat = 8
     static let itemHeight: CGFloat = 54
     static let verticalInset: CGFloat = 6
     static var pillHeight: CGFloat { itemHeight + verticalInset * 2 }
     static var cornerRadius: CGFloat { pillHeight / 2 }
     static var innerCornerRadius: CGFloat { cornerRadius - verticalInset }
-    /// Height of the band above the home indicator (pill + gaps). The home indicator is
-    /// covered by `Theme.background.ignoresSafeArea(edges: .bottom)`.
-    static var insetHeight: CGFloat { pillHeight + bottomFloat + topGap }
+    /// Bottom padding under the pill inside the inset. Negative on a phone with a home indicator: the pill
+    /// reaches down into that safe area so it ends `TabBarPlacement.gapFromScreenEdge` above the screen edge
+    /// (no ~50 pt empty band). The band's `Theme.background` still extends to the screen edge.
+    @MainActor static var bottomPadding: CGFloat {
+        CGFloat(TabBarPlacement.bottomPadding(safeAreaBottom: Double(DeviceSafeArea.bottom)))
+    }
+    /// Height of the inset above the home indicator (pill + gaps, less the part inside the safe area).
+    @MainActor static var insetHeight: CGFloat { pillHeight + topGap + bottomPadding }
 }
 
 /// Chip frames in the tab bar's named coordinate space, for the long-press slide-to-pick gesture.
@@ -68,7 +85,7 @@ struct ModeTabBar: View {
         pill
             .padding(.horizontal, ModeTabBarMetrics.sideMargin)
             .padding(.top, ModeTabBarMetrics.topGap)
-            .padding(.bottom, ModeTabBarMetrics.bottomFloat)
+            .padding(.bottom, ModeTabBarMetrics.bottomPadding)
             .frame(maxWidth: .infinity)
             .background(Theme.background.ignoresSafeArea(edges: .bottom))
             // Picker is overlaid on the unclipped band, not the Capsule, so it is not clipped

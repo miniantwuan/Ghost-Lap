@@ -3,12 +3,19 @@ import Foundation
 /// When the Drop a marker control is visible. The button lives in DriveView, but the rule is
 /// shared so a second floating control cannot come back on another tab.
 ///
-/// Shown only during an active session that allows markers (Drive), and only on the Drive tab.
+/// Shown only during an active session that allows markers (Drive), and only on the Drive tab. A free drive
+/// (no route) is a Drive-mode session like any other, so it shows the button too.
 /// Hidden on the idle Drive screen, on every other tab, and during a walk/run or track session
 /// (`ActivityMode.allowsMarkers` is Drive only).
 enum MarkerDropVisibility {
     static func showsButton(sessionActive: Bool, allowsMarkers: Bool, tab: RootTab) -> Bool {
         sessionActive && allowsMarkers && tab == .drive
+    }
+
+    /// Same rule from the running session itself (`ActiveDriveState.mode`), so the view cannot pass a stale
+    /// idle mode: `nil` = no session. Route or free drive makes no difference; only the session's mode does.
+    static func showsButton(session: ActiveDriveState?, tab: RootTab) -> Bool {
+        showsButton(sessionActive: session != nil, allowsMarkers: session?.mode.allowsMarkers ?? false, tab: tab)
     }
 }
 

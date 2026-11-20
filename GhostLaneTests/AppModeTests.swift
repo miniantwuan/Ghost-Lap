@@ -205,6 +205,26 @@ final class AppModeTests: XCTestCase {
         XCTAssertFalse(ActivityMode.track.allowsMarkers)
     }
 
+    func testMarkerDropShowsOnFreeDriveAndRouteDriveButNotWalkTrackOrIdle() {
+        func state(_ mode: ActivityMode, free: Bool) -> ActiveDriveState {
+            ActiveDriveState(routeID: UUID(), routeName: free ? "Free drive" : "A to B", startedAt: Date(timeIntervalSince1970: 0),
+                             autoStarted: false, activityRaw: mode.storedRaw, isFreeDrive: free)
+        }
+        XCTAssertTrue(MarkerDropVisibility.showsButton(session: state(.drive, free: true), tab: .drive), "free drive")
+        XCTAssertTrue(MarkerDropVisibility.showsButton(session: state(.drive, free: false), tab: .drive), "route drive")
+        XCTAssertFalse(MarkerDropVisibility.showsButton(session: state(.walk, free: true), tab: .drive))
+        XCTAssertFalse(MarkerDropVisibility.showsButton(session: state(.walk, free: false), tab: .drive))
+        XCTAssertFalse(MarkerDropVisibility.showsButton(session: state(.run, free: false), tab: .drive))
+        XCTAssertFalse(MarkerDropVisibility.showsButton(session: state(.track, free: false), tab: .drive))
+        XCTAssertFalse(MarkerDropVisibility.showsButton(session: nil, tab: .drive), "no session")
+        XCTAssertFalse(MarkerDropVisibility.showsButton(session: state(.drive, free: true), tab: .history), "other tab")
+        XCTAssertFalse(MarkerDropVisibility.showsButton(session: state(.drive, free: false), tab: .routes))
+        // An old snapshot with no activity is a drive.
+        let legacy = ActiveDriveState(routeID: UUID(), routeName: "Free drive", startedAt: Date(timeIntervalSince1970: 0),
+                                      autoStarted: false, activityRaw: nil, isFreeDrive: true)
+        XCTAssertTrue(MarkerDropVisibility.showsButton(session: legacy, tab: .drive))
+    }
+
     func testWalkRunTabLabelDoesNotFitCapsuleSoTabTitleIsWalk() {
         XCTAssertEqual(TabBarLabelLayout.itemSlotWidth, 66.8, accuracy: 0.001)
         XCTAssertEqual(TabBarLabelLayout.capsuleWidth(label: "Walk/Run"), 80)

@@ -3,7 +3,9 @@ import SwiftData
 import Foundation
 
 /// After-drive summary and History detail: speed heatmap, time, distance, speeds, vs ghost.
-/// Fits on one 6.1" screen (no ScrollView): the map flexes and the times live in the nav title.
+/// Fits on one 6.1" screen when it can: the map flexes and the times live in the nav title. When the content is
+/// taller than the space above the tab band (stretch chips plus Segments), the whole screen scrolls inside the
+/// band's safe area, so the last row (Segments) is always reachable and never sits under the bar.
 struct DriveDetailView: View {
     let drive: Drive
     @State private var points: [BreadcrumbPoint] = []
@@ -75,6 +77,36 @@ struct DriveDetailView: View {
     }
 
     var body: some View {
+        GeometryReader { geo in
+            ScrollView(.vertical) {
+                content
+                    // At least the visible height, so the map still flexes to fill a tall screen; taller
+                    // content scrolls. The ScrollView sits inside the tab band's safe area, so its end is
+                    // the top of the band.
+                    .frame(maxWidth: .infinity, minHeight: geo.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollIndicators(.hidden)
+            .contentMargins(.bottom, CGFloat(DriveDetailLayout.scrollBottomMargin), for: .scrollContent)
+        }
+        .ghostChrome(title: TimeUtils.driveSummaryTitle(departure: drive.departure, arrival: drive.arrival))
+        .adBanner(AdPlacementPolicy.summaryScreen(for: mode), height: $adBannerHeight)
+        .task { loadTrack(resetCamera: true) }
+        .onChange(of: sightings.map(\.id)) { _, _ in
+            refreshMapPins()
+        }
+        .sheet(isPresented: $showingSegments) {
+            DriveSegmentsSheet(drive: drive, points: points)
+        }
+        .modifier(DriveEditing(drive: drive) { loadTrack(resetCamera: false) })
+        .alert("Name this segment", isPresented: $showingNameAlert) {
+            TextField("Name", text: $draftName)
+            Button("Save") { saveDraft() }
+            Button("Cancel", role: .cancel) { cancelDraft() }
+        }
+    }
+
+    private var content: some View {
         VStack(spacing: 8) {
             summaryMap
 
@@ -132,22 +164,6 @@ struct DriveDetailView: View {
         .padding(.horizontal, 16)
         .padding(.top, 6)
         .padding(.bottom, 4)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .ghostChrome(title: TimeUtils.driveSummaryTitle(departure: drive.departure, arrival: drive.arrival))
-        .adBanner(AdPlacementPolicy.summaryScreen(for: mode), height: $adBannerHeight)
-        .task { loadTrack(resetCamera: true) }
-        .onChange(of: sightings.map(\.id)) { _, _ in
-            refreshMapPins()
-        }
-        .sheet(isPresented: $showingSegments) {
-            DriveSegmentsSheet(drive: drive, points: points)
-        }
-        .modifier(DriveEditing(drive: drive) { loadTrack(resetCamera: false) })
-        .alert("Name this segment", isPresented: $showingNameAlert) {
-            TextField("Name", text: $draftName)
-            Button("Save") { saveDraft() }
-            Button("Cancel", role: .cancel) { cancelDraft() }
-        }
     }
 
     private var speedLegend: some View {
@@ -614,21 +630,13 @@ struct DriveDetailView: View {
         .accessibilityAction(named: "Cancel") { cancelDraft() }
     }
 
+    /// "Segments" header (opens the list) with two small controls right next to it: add a segment (the existing
+    /// two-tap placement on the map) and edit the saved segments (the Segments sheet: open, rank, swipe to delete).
     private var idleSegmentsBar: some View {
-        HStack(spacing: 8) {
-            Button(action: startPlacement) {
-                Text("Make a segment")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Theme.accent)
-                    .frame(minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint(SegmentCopy.placementHint)
-
+        HStack(spacing: 4) {
             Button { showingSegments = true } label: {
                 HStack(spacing: 6) {
-                    VStack(alignment: .trailing, spacing: 1) {
+                    VStack(alignment: .leading, spacing: 1) {
                         Text("Segments")
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(Theme.textPrimary)
@@ -638,16 +646,28 @@ struct DriveDetailView: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                     }
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Theme.textSecondary)
+                    Spacer(minLength: 0)
                 }
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .trailing)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Segments, \(segmentsRowSubtitle)")
             .accessibilityHint("Opens every saved segment and checkpoint splits.")
+
+            Button(action: startPlacement) {
+                ToolbarCircleIcon(systemName: "plus")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Make a segment")
+            .accessibilityHint(SegmentCopy.placementHint)
+
+            Button { showingSegments = true } label: {
+                ToolbarCircleIcon(systemName: "pencil")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Edit segments")
+            .accessibilityHint("Opens the saved segments so you can open, rank or delete them.")
         }
     }
 

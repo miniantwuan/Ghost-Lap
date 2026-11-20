@@ -20,6 +20,7 @@ struct DriveView: View {
     @State private var now = Date()
     @State private var driveCamera: MapCameraPosition = .userLocation(followsHeading: false, fallback: .automatic)
     /// North-up (default) or heading-up for the live map (`MapOrientation`, persisted).
+    /// Saved choice (the existing bool key). Only the orientation button writes it; recentering never does.
     @AppStorage(MapOrientation.storageKey) private var mapHeadingUp = false
     /// The course camera's last heading (no compass), kept while stopped so the map does not spin.
     @State private var lastCourseHeading: Double?
@@ -58,11 +59,10 @@ struct DriveView: View {
     /// The run in progress decides; idle, the selected mode.
     private var sessionMode: ActivityMode { coordinator.active?.mode ?? selectedMode }
 
-    /// Drop a marker is only on the Drive tab, during an active session that allows markers.
+    /// Drop a marker is only on the Drive tab, during an active Drive-mode session (a route drive or a free
+    /// drive alike). It is judged from the running session itself, not the idle mode.
     private var showsReportButton: Bool {
-        MarkerDropVisibility.showsButton(sessionActive: coordinator.active != nil,
-                                         allowsMarkers: sessionMode.allowsMarkers,
-                                         tab: rootTab)
+        MarkerDropVisibility.showsButton(session: coordinator.active, tab: rootTab)
     }
 
     var body: some View {
@@ -79,6 +79,12 @@ struct DriveView: View {
                 }
             }
             .ghostChrome(title: "Drive")
+            // The inline nav bar reserved ~44 pt around a one-word title. Hide it and use a compact title row
+            // in its place so the map and the cards start higher (rule 6.17).
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                compactTitle
+            }
             .sheet(isPresented: $showingNewRoute) {
                 RouteEditorView(route: nil)
             }
@@ -123,11 +129,11 @@ struct DriveView: View {
                     coordinator.dismissStopOffer()
                 }
             }
-            // The report button is a bottom safeAreaInset inside NavigationStack. RootView now puts the
-            // real tab band in its own safeAreaInset, which NavigationStack inherits, so this stacks
-            // directly above the band (no extra pill-height spacer, which would double the gap).
+            // Drop a marker and Stop are laid out inside `drivingScreen` (one stack above the tab band, same width
+            // as the pill), so they cannot be lost to an inset that does not propagate. Only a track session,
+            // which has no marker button, keeps a notice inset.
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                bottomInset
+                trackNoticeInset
             }
             .onChange(of: coordinator.reportNotice) { _, notice in
                 announce(notice)
@@ -139,23 +145,24 @@ struct DriveView: View {
         }
     }
 
-    @ViewBuilder
-    private var bottomInset: some View {
-        let showNotice = coordinator.reportNotice != nil && coordinator.active != nil && rootTab == .drive
-        if showsReportButton || showNotice {
-            VStack(spacing: Theme.Spacing.sm) {
-                if let notice = coordinator.reportNotice {
-                    reportSnackbar(notice)
-                }
-                if showsReportButton {
-                    reportButton
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 6)
+    /// Compact "Drive" title: small type and 2 pt of padding instead of a 44 pt navigation bar.
+    private var compactTitle: some View {
+        Text("Drive")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(Theme.textSecondary)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, DriveControlMetrics.titleVerticalPadding)
             .background(Theme.background)
-            // 6.1" live drive (844 pt): status/title ~86, home ~34, tab band ~82 + indicator,
-            // this inset ~80, top stats ~100, Stop ~72 leaves ~390 pt for the map (rule 6.17).
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder
+    private var trackNoticeInset: some View {
+        if let notice = coordinator.reportNotice, coordinator.active?.mode.isTrack == true, rootTab == .drive {
+            reportSnackbar(notice)
+                .padding(.horizontal, ModeTabBarMetrics.sideMargin)
+                .padding(.vertical, 6)
+                .background(Theme.background)
         }
     }
 
@@ -271,37 +278,52 @@ struct DriveView: View {
             .accessibilityLabel("Live drive map")
             .allowsHitTesting(false)
 
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .top, spacing: 8) {
-                    if state.waitingForStart {
-                        waitingCard
-                    } else {
-                        liveStats(state)
-                    }
-                    VStack(spacing: 4) {
-                        if state.autoStarted {
-                            Text("Auto")
-                                .font(.caption2.weight(.heavy))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(Theme.accent.opacity(0.22), in: Capsule())
-                                .foregroundStyle(Theme.accent)
-                                .accessibilityLabel("Started automatically")
+            VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .top, spacing: 8) {
+                        if state.waitingForStart {
+                            waitingCard
+                        } else {
+                            liveStats(state)
                         }
-                        discardMenu
-                        orientationButton
+                        VStack(spacing: 4) {
+                            if state.autoStarted {
+                                Text("Auto")
+                                    .font(.caption2.weight(.heavy))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(Theme.accent.opacity(0.22), in: Capsule())
+                                    .foregroundStyle(Theme.accent)
+                                    .accessibilityLabel("Started automatically")
+                            }
+                            discardMenu
+                            orientationButton
+                        }
+                    }
+                    ForEach(coordinator.issues, id: \.self) { issue in
+                        issueCard(issue)
+                    }
+                    ForEach(coordinator.warnings) { warning in
+                        warningCard(warning)
                     }
                 }
-                ForEach(coordinator.issues, id: \.self) { issue in
-                    issueCard(issue)
-                }
-                ForEach(coordinator.warnings) { warning in
-                    warningCard(warning)
-                }
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
                 Spacer(minLength: 8)
-                stopButton
+                // Drop a marker above Stop, both the width of the tab pill (same side margins), directly above the
+                // opaque band. Marker 56 + gap 8 + Stop 56 = `DriveControlMetrics.bottomStackHeight`.
+                VStack(spacing: CGFloat(DriveControlMetrics.stackSpacing)) {
+                    if let notice = coordinator.reportNotice, rootTab == .drive {
+                        reportSnackbar(notice)
+                    }
+                    if showsReportButton {
+                        reportButton
+                    }
+                    stopButton
+                }
+                .padding(.horizontal, ModeTabBarMetrics.sideMargin)
+                .padding(.bottom, CGFloat(DriveControlMetrics.stackSpacing))
             }
-            .padding(16)
         }
         .onAppear {
             updateLiveCamera()
@@ -315,8 +337,11 @@ struct DriveView: View {
             if active { updateLiveCamera() }
         }
         .onChange(of: coordinator.lastLocation?.timestamp) {
-            // Only the no-compass heading-up camera needs moving by hand; `.userLocation` follows on its own.
-            if mapHeadingUp, !CLLocationManager.headingAvailable() { updateLiveCamera() }
+            // North-up re-applies its heading-0 camera on every fix, and the no-compass heading-up camera is moved
+            // by hand; the compass heading-up `.userLocation` camera follows on its own.
+            if LiveMapCamera.reappliesOnFix(mapOrientation, headingAvailable: CLLocationManager.headingAvailable()) {
+                updateLiveCamera()
+            }
         }
         .onChange(of: coordinator.ghostVoiceOver?.sequence) {
             if let text = coordinator.ghostVoiceOver?.text {
@@ -373,7 +398,7 @@ struct DriveView: View {
         .background(Theme.card.opacity(0.94), in: RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous)
-                .stroke(Theme.cardStroke, lineWidth: 1)
+                .stroke(Theme.cardStroke, lineWidth: Theme.cardStrokeWidth)
         )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Waiting for start point. Timing starts when you reach the start.")
@@ -420,7 +445,7 @@ struct DriveView: View {
             .background(Theme.card.opacity(0.94), in: RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous)
-                    .stroke(Theme.cardStroke, lineWidth: 1)
+                    .stroke(Theme.cardStroke, lineWidth: Theme.cardStrokeWidth)
             )
         }
     }
@@ -468,19 +493,24 @@ struct DriveView: View {
         }
     }
 
+    /// Normal-height Stop (56 pt) as wide as the tab pill: the parent stack has the pill's side margins.
+    /// (`.borderedProminent` + `.large` + minHeight 72 rendered about 120 pt tall.)
     private var stopButton: some View {
         Button {
             coordinator.requestStop()
         } label: {
             Label("Stop", systemImage: "stop.fill")
-                .font(.title2.weight(.bold))
-                .frame(maxWidth: .infinity, minHeight: 72)
+                .font(.title3.weight(.bold))
+                .foregroundStyle(Theme.onAccent)
+                .frame(maxWidth: .infinity)
+                .frame(height: CGFloat(DriveControlMetrics.stopHeight))
+                .background(Theme.accent, in: Capsule())
+                .contentShape(Capsule())
         }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
-        .foregroundStyle(Theme.onAccent)
+        .buttonStyle(.plain)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .accessibilityLabel("Stop")
     }
-
 
     /// Same big Start button the route cards use, with no mode menu (the center tab picks the mode).
     private func startButton(_ title: String, action: @escaping () -> Void) -> some View {
@@ -677,19 +707,18 @@ struct DriveView: View {
     /// `moving` is refreshed every 2 s by a timer outside the menu (a `Menu` rebuilt by a TimelineView could close while open).
     private var mapOrientation: MapOrientation { MapOrientation(headingUp: mapHeadingUp) }
 
-    /// North-up / heading-up toggle for the live map (persisted). 44 pt target, same look as the More button.
+    /// North-up / heading-up toggle for the live map (persisted). Both keep the map centered on you. 44 pt
+    /// target and the same circle and stroke as the More button and the stats card.
     private var orientationButton: some View {
         Button {
-            mapHeadingUp.toggle()
+            mapHeadingUp = mapOrientation.toggled.isHeadingUp
             lastCourseHeading = nil
             updateLiveCamera()
         } label: {
             Image(systemName: mapOrientation.systemImage)
                 .font(.title3)
                 .foregroundStyle(mapOrientation.isHeadingUp ? Theme.accent : Theme.textPrimary)
-                .frame(minWidth: 44, minHeight: 44)
-                .background(Theme.card.opacity(0.94), in: Circle())
-                .contentShape(Circle())
+                .mapRoundButtonChrome()
         }
         .buttonStyle(.plain)
         .accessibilityLabel(mapOrientation.accessibilityLabel)
@@ -711,6 +740,12 @@ struct DriveView: View {
         switch choice {
         case .followUser(let followsHeading):
             driveCamera = .userLocation(followsHeading: followsHeading, fallback: .automatic)
+        case .north(let center, let distance):
+            // Heading 0 on the user, every time: a recenter re-applies north-up, it never drops to a free camera.
+            lastCourseHeading = nil
+            driveCamera = .camera(MapCamera(centerCoordinate: CLLocationCoordinate2D(latitude: center.latitude,
+                                                                                     longitude: center.longitude),
+                                            distance: distance, heading: 0, pitch: 0))
         case .course(let center, let heading, let distance):
             lastCourseHeading = heading
             driveCamera = .camera(MapCamera(centerCoordinate: CLLocationCoordinate2D(latitude: center.latitude,
@@ -726,8 +761,7 @@ struct DriveView: View {
             Image(systemName: "ellipsis.circle")
                 .font(.title3)
                 .foregroundStyle(Theme.textPrimary)
-                .frame(minWidth: 44, minHeight: 44)
-                .background(Theme.card.opacity(0.94), in: Circle())
+                .mapRoundButtonChrome()
         }
         .accessibilityLabel("More")
         .disabled(moving)
@@ -767,13 +801,14 @@ struct DriveView: View {
             customDraft = ""
             coordinator.dropMarker(tag: nil)
         } label: {
-            // Compact on purpose (about 68 pt tall): shown only during a drive, so Stop stays above the fold.
+            // 56 pt tall (`DriveControlMetrics.markerHeight`): shown only during a drive, above Stop, at the
+            // pill's width, so Stop stays above the fold and the two never overlap.
             HStack(spacing: 14) {
                 Image(systemName: tag.systemImage)
-                    .font(.system(size: 30))
+                    .font(.system(size: 26))
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Drop a marker")
-                        .font(.title3.weight(.bold))
+                        .font(.headline.weight(.bold))
                     Text(tag.displayName)
                         .font(.caption)
                 }
@@ -781,7 +816,8 @@ struct DriveView: View {
             }
             .foregroundStyle(tag == .police ? Theme.onAccent : tag.onColor)
             .padding(.horizontal, 18)
-            .frame(maxWidth: .infinity, minHeight: 68)
+            .frame(maxWidth: .infinity)
+            .frame(height: CGFloat(DriveControlMetrics.markerHeight))
             // Larger accessibility text sizes would make the pinned area eat the screen: cap it here.
             .dynamicTypeSize(...DynamicTypeSize.xLarge)
             .background(

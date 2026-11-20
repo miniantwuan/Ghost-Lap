@@ -5,6 +5,8 @@ enum Theme {
     static let background = Color(red: 0.04, green: 0.05, blue: 0.08)
     static let card = Color(red: 0.08, green: 0.10, blue: 0.15)
     static let cardStroke = Color.white.opacity(0.15)   // stronger than 0.07 so cards separate in glare
+    /// Width of the light outer stroke on the live stats card and the round map buttons.
+    static let cardStrokeWidth = CGFloat(DriveControlMetrics.chromeStrokeWidth)
     static let accent = Color(red: 0.49, green: 0.96, blue: 0.88)      // ghost mint — keep in sync with ColorContrast.accent
     /// Dark label on `accent` (same RGB as `background`). Contrast vs mint is 14.81:1 (docs/ui-audit-fixes.md).
     static let onAccent = Color(red: 0.04, green: 0.05, blue: 0.08)
@@ -52,6 +54,17 @@ struct GhostCard: ViewModifier {
 }
 
 extension View {
+    /// Round 44 pt map button: card fill plus the same light stroke (`Theme.cardStroke`, `cardStrokeWidth`) as the
+    /// live stats card, so the buttons and the card line up. Used by the More and orientation buttons.
+    func mapRoundButtonChrome() -> some View {
+        let size = CGFloat(DriveControlMetrics.roundButtonSize)
+        return self
+            .frame(width: size, height: size)
+            .background(Theme.card.opacity(0.94), in: Circle())
+            .overlay(Circle().stroke(Theme.cardStroke, lineWidth: Theme.cardStrokeWidth))
+            .contentShape(Circle())
+    }
+
     func ghostCard(tint: Color = Theme.cardStroke, padding: CGFloat = Theme.Spacing.lg) -> some View {
         modifier(GhostCard(tint: tint, padding: padding))
     }
@@ -250,5 +263,22 @@ extension MarkerTag {
         let rgb = tintRGB
         let luminance = 0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b
         return luminance > 0.55 ? Color(red: 0.07, green: 0.09, blue: 0.10) : Color.white
+    }
+}
+
+/// A round-button glyph centered in a square 44 pt frame with a circular hit shape. The toolbar edit (pencil)
+/// button and the Segments add/edit buttons use this one component. (The old label used
+/// `frame(minWidth: 44, minHeight: 44)` and a Rectangle contentShape, which let the glyph sit high and right.)
+struct ToolbarCircleIcon: View {
+    let systemName: String
+
+    var body: some View {
+        Image(systemName: systemName)
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(Theme.accent)
+            .frame(width: CGFloat(DriveControlMetrics.roundButtonSize),
+                   height: CGFloat(DriveControlMetrics.roundButtonSize),
+                   alignment: .center)
+            .contentShape(Circle())
     }
 }

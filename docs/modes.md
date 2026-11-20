@@ -148,10 +148,11 @@ breadcrumb spacing.
 
 ## Off on foot and on a track
 
-- **Drop a marker** is shown only during an active Drive session on the Drive tab (`MarkerDropVisibility`: session
-  active + `allowsMarkers` + Drive tab). It is hidden on the idle Drive screen, on every other tab, and during a
-  walk/run or track session. The button is a `safeAreaInset` inside DriveView's `NavigationStack`, which now inherits
-  RootView's real tab-band inset, so it sits directly above the band with the same spacing as ads.
+- **Drop a marker** is shown only during an active Drive-mode session on the Drive tab, whether it is a route drive
+  or a free drive (`MarkerDropVisibility.showsButton(session:tab:)`, judged from the running session's mode). It is
+  hidden on the idle Drive screen, on every other tab, and during a walk/run or track session. It is drawn inside
+  DriveView's live screen, in one stack above Stop (56 pt each, 8 pt apart, the tab pill's 24 pt side margins), directly
+  above the opaque tab band, so the two buttons cannot overlap and no inset has to propagate.
 - Spoken marker warnings and the warning cards are off during a walk or run (and when Walk or Run is selected).
 - Siri marker intents stay available. During a walk or run in progress they refuse to drop and say "Markers are off
   during a walk or run." Outside a run they work as before, even with Walk selected. Markers placed by hand on the

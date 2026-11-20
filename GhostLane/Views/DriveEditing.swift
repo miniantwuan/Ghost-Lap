@@ -116,9 +116,9 @@ struct DriveEditing: ViewModifier {
                 }
             }
         } label: {
-            Image(systemName: "square.and.pencil")
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
+            // Same 44 pt circle frame and contentShape as every round icon (`ToolbarCircleIcon`), so the glyph is
+            // centered in the toolbar circle instead of riding high and right.
+            ToolbarCircleIcon(systemName: "square.and.pencil")
         }
         .disabled(!canEdit)
         .accessibilityLabel("Edit this \(noun)")
