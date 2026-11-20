@@ -28,6 +28,16 @@ enum AppMode: String, CaseIterable, Identifiable, Codable {
         }
     }
 
+    /// Short label for the center tab item only. "Walk/Run" does not fit the selected
+    /// capsule on a 6.1" pill (`TabBarLabelLayout`); the picker and VoiceOver still use `title`.
+    var tabTitle: String {
+        switch self {
+        case .drive: return "Drive"
+        case .onFoot: return "Walk"
+        case .track: return "Track"
+        }
+    }
+
     /// VoiceOver: "Switch to Drive", "Switch to Walk/Run", "Switch to Track".
     var switchActionName: String { "Switch to \(title)" }
 

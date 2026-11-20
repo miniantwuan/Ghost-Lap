@@ -8,6 +8,7 @@ import MapKit
 struct DriveView: View {
     @Environment(DriveCoordinator.self) private var coordinator
     @Environment(\.rootTabIsActive) private var rootTabIsActive
+    @Environment(\.rootTab) private var rootTab
     @Query(sort: \SavedRoute.createdAt) private var routes: [SavedRoute]
     @Query(sort: \PoliceSighting.timestamp, order: .reverse) private var sightings: [PoliceSighting]
     @Query(sort: \SavedSegment.createdAt) private var segments: [SavedSegment]
@@ -57,8 +58,12 @@ struct DriveView: View {
     /// The run in progress decides; idle, the selected mode.
     private var sessionMode: ActivityMode { coordinator.active?.mode ?? selectedMode }
 
-    /// The drop-a-marker button is drive-only (docs/modes.md).
-    private var showsReportButton: Bool { sessionMode.allowsMarkers }
+    /// Drop a marker is only on the Drive tab, during an active session that allows markers.
+    private var showsReportButton: Bool {
+        MarkerDropVisibility.showsButton(sessionActive: coordinator.active != nil,
+                                         allowsMarkers: sessionMode.allowsMarkers,
+                                         tab: rootTab)
+    }
 
     var body: some View {
         NavigationStack {
@@ -118,8 +123,10 @@ struct DriveView: View {
                     coordinator.dismissStopOffer()
                 }
             }
-            // The report button never moves: it is pinned above the tab bar, with its snackbar right above it.
-            // On foot there is no button; the inset then only exists while a notice shows (no blank band).
+            // The report button is a bottom safeAreaInset inside NavigationStack. That inset pins to the
+            // home indicator and does not compose with RootView's clear pill inset, which is why the button
+            // previously sat under the glass. bottomInset includes a spacer of ModeTabBarMetrics.insetHeight
+            // so the control occupies the same content area ads use, above the pill. Hidden when idle.
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 bottomInset
             }
@@ -135,18 +142,28 @@ struct DriveView: View {
 
     @ViewBuilder
     private var bottomInset: some View {
-        if showsReportButton || coordinator.reportNotice != nil {
-            VStack(spacing: Theme.Spacing.sm) {
-                if let notice = coordinator.reportNotice {
-                    reportSnackbar(notice)
+        // Notices without the button (a refused drop on foot) still need the same lift above the pill.
+        let showNotice = coordinator.reportNotice != nil && coordinator.active != nil && rootTab == .drive
+        if showsReportButton || showNotice {
+            VStack(spacing: 0) {
+                VStack(spacing: Theme.Spacing.sm) {
+                    if let notice = coordinator.reportNotice {
+                        reportSnackbar(notice)
+                    }
+                    if showsReportButton {
+                        reportButton
+                    }
                 }
-                if showsReportButton {
-                    reportButton
-                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+                .background(Theme.background)
+                // Lifts the control above the overlaid pill. 6.1" live drive (844 pt): status/title
+                // ~86, home indicator ~34, this inset (button ~80 + pill reserve 78), top stats ~100,
+                // Stop ~72 leaves ~390 pt for the map — no clipping (rule 6.17).
+                Color.clear
+                    .frame(height: ModeTabBarMetrics.insetHeight)
+                    .accessibilityHidden(true)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 6)
-            .background(Theme.background)
         }
     }
 
@@ -758,7 +775,7 @@ struct DriveView: View {
             customDraft = ""
             coordinator.dropMarker(tag: nil)
         } label: {
-            // Compact on purpose (about 68 pt tall): this is pinned on every Drive screen, so Stop stays above the fold.
+            // Compact on purpose (about 68 pt tall): shown only during a drive, so Stop stays above the fold.
             HStack(spacing: 14) {
                 Image(systemName: tag.systemImage)
                     .font(.system(size: 30))
@@ -790,7 +807,7 @@ struct DriveView: View {
     }
 
     /// Bottom snackbar above the drop button: Undo, tag chips, and why nothing was logged.
-    /// Stays in the existing safe-area inset (already above the tab bar). No modal.
+    /// Stays in the Drive inset, which is lifted above the floating pill. No modal.
     private func reportSnackbar(_ notice: ReportNotice) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             if notice.canUndo {

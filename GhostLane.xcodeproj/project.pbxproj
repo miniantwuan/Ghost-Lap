@@ -20,6 +20,7 @@
 		1B46B674DC7AB357B3DFD54B /* DriveTrack.swift in Sources */ = {isa = PBXBuildFile; fileRef = D239C2D16CA434D5986348D6 /* DriveTrack.swift */;};
 		1BF8284A3C05382C19F16E1D /* SessionMarkers.swift in Sources */ = {isa = PBXBuildFile; fileRef = B22EAA632B2AEA5830F7F10A /* SessionMarkers.swift */;};
 		1D5831391A8BA8EDDBA2ACCD /* DrivePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BD306B119E82E6CF98F8719 /* DrivePolicy.swift */;};
+		1D89EBC6DFD851C0C6CC038F /* MarkerDropVisibility.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BBB657174163E15F81D0958 /* MarkerDropVisibility.swift */;};
 		1DB769C95AD4086A49CBE68E /* AdBannerSlot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 079656DF270A551A2E614078 /* AdBannerSlot.swift */;};
 		2106D81D35693981F65B1591 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C0656C1F096F7449EE4CE12 /* RootView.swift */;};
 		2274B113B8CB65A2362AD3DE /* PoliceSightingV4.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89387E13949811DCD347184F /* PoliceSightingV4.swift */;};
@@ -268,6 +269,7 @@
 		968E015B7BC53080C064AFE6 /* TestFlightFixes2Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestFlightFixes2Tests.swift; sourceTree = "<group>";};
 		978F83B6A7FB2B3AD4EC20A7 /* FixFilterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FixFilterTests.swift; sourceTree = "<group>";};
 		98D659F26C4D33136B0983D7 /* AdPlacementPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdPlacementPolicyTests.swift; sourceTree = "<group>";};
+		9BBB657174163E15F81D0958 /* MarkerDropVisibility.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkerDropVisibility.swift; sourceTree = "<group>";};
 		9D0C056EEEA8253AACF65E90 /* KalmanTrackTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KalmanTrackTests.swift; sourceTree = "<group>";};
 		9EE3367376478BAFB0DEEE90 /* GPSQualityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GPSQualityTests.swift; sourceTree = "<group>";};
 		A0E8F0A3B1E5AC529F2A69B6 /* UIAuditFixesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIAuditFixesTests.swift; sourceTree = "<group>";};
@@ -533,6 +535,7 @@
 				40B2C3035D1F9861B92C6ECC /* LocationAccessPolicy.swift */,
 				740E5511393BDD540ED696BC /* LocationSource.swift */,
 				B63ED29D9CD30CE598B48E25 /* MapOrientation.swift */,
+				9BBB657174163E15F81D0958 /* MarkerDropVisibility.swift */,
 				8989FD3E66D334B25189FC2D /* MarkerTag.swift */,
 				27F68BF3C419906986B0F90B /* PendingFinish.swift */,
 				D81A095E0B802EB21726E516 /* PredictionEngine.swift */,
@@ -756,6 +759,7 @@
 				56D5BF99BC8A2D5B63741996 /* LocationAccessPolicy.swift in Sources */,
 				58DAB9593E551E0140F9F416 /* LocationSource.swift in Sources */,
 				65EBF6DAB8701E385C5A5A17 /* MapOrientation.swift in Sources */,
+				1D89EBC6DFD851C0C6CC038F /* MarkerDropVisibility.swift in Sources */,
 				27B0925AA170948EB03CC5B2 /* MarkerTag.swift in Sources */,
 				5295D0A4828ABB9088D1467D /* PendingFinish.swift in Sources */,
 				5E7BC6BF7521B1E17F17BE8A /* PredictionEngine.swift in Sources */,

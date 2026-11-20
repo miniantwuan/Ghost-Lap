@@ -6,7 +6,9 @@ import SwiftUI
 /// - `bottomFloat` 8 pt above the home-indicator inset
 /// - `topGap` 8 pt between ads / Drop a marker and the top of the pill
 /// - capsule height 62 pt (`itemHeight` 52 + `verticalInset` 5 × 2)
-/// - SF Symbols 20 pt (22 pt on the center item), labels 10 pt medium
+/// - SF Symbols 20 pt (22 pt on the center item), labels 10 pt medium.
+///   The selected inner capsule is sized to its content with 12 pt side padding.
+///   The center-tab Walk/Run label is shortened to "Walk" (`AppMode.tabTitle`); see `TabBarLabelLayout`.
 enum ModeTabBarMetrics {
     static let sideMargin: CGFloat = 24
     static let bottomFloat: CGFloat = 8
@@ -105,7 +107,7 @@ struct ModeTabBar: View {
             if hold.consumeTapSuppression() { return }
             tab = .drive
         } label: {
-            tabLabel(title: mode.title, systemImage: mode.systemImage, selected: selected, emphasized: true)
+            tabLabel(title: mode.tabTitle, systemImage: mode.systemImage, selected: selected, emphasized: true)
                 .opacity(hold.phase == .pressing ? 0.85 : 1)
         }
         .buttonStyle(.plain)
@@ -135,21 +137,22 @@ struct ModeTabBar: View {
                 .font(.system(size: emphasized ? 22 : 20, weight: selected || emphasized ? .semibold : .regular))
                 .symbolRenderingMode(.hierarchical)
             Text(title)
-                .font(.system(size: 10, weight: selected ? .semibold : .medium))
+                .font(.system(size: CGFloat(TabBarLabelLayout.fontSize), weight: selected ? .semibold : .medium))
                 .lineLimit(1)
-                .minimumScaleFactor(0.6)
+                .minimumScaleFactor(CGFloat(TabBarLabelLayout.minimumScale))
         }
         .foregroundStyle(selected ? Theme.accent : Theme.textSecondary)
-        .frame(maxWidth: .infinity, minHeight: ModeTabBarMetrics.itemHeight)
+        // Content-sized capsule with even 12 pt side padding, then centered in the equal-width slot.
+        .padding(.horizontal, CGFloat(TabBarLabelLayout.capsuleHorizontalPadding))
+        .padding(.vertical, 2)
         .background {
             if selected {
                 Capsule()
                     .fill(Color.black.opacity(0.42))
-                    .padding(.vertical, 2)
-                    .padding(.horizontal, 2)
                     .matchedGeometryEffect(id: "selected-tab", in: tabNS)
             }
         }
+        .frame(maxWidth: .infinity, minHeight: ModeTabBarMetrics.itemHeight)
         .contentShape(Capsule())
     }
 

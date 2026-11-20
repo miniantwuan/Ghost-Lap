@@ -15,6 +15,9 @@ final class AppModeTests: XCTestCase {
         XCTAssertEqual(AppMode.drive.systemImage, "car.fill")
         XCTAssertEqual(AppMode.onFoot.systemImage, "figure.walk")
         XCTAssertEqual(AppMode.track.systemImage, "flag.checkered")
+        XCTAssertEqual(AppMode.onFoot.tabTitle, "Walk")
+        XCTAssertEqual(AppMode.drive.tabTitle, "Drive")
+        XCTAssertEqual(AppMode.track.tabTitle, "Track")
         XCTAssertEqual(AppMode.onFoot.switchActionName, "Switch to Walk/Run")
         XCTAssertEqual(AppMode.track.freeTitle, "Free session")
         XCTAssertEqual(AppMode.drive.freeTitle, "Free drive")
@@ -181,5 +184,41 @@ final class AppModeTests: XCTestCase {
         XCTAssertEqual(ModePickerHitTest.mode(at: CGPoint(x: 200, y: -15), frames: frames), .track, "within the slop")
         XCTAssertNil(ModePickerHitTest.mode(at: CGPoint(x: 100, y: 30), frames: frames), "on the tab: cancel")
         XCTAssertNil(ModePickerHitTest.mode(at: CGPoint(x: 100, y: -40), frames: [:]), "no frames yet: cancel")
+    }
+
+    // MARK: Marker drop visibility and tab label fit
+
+    func testMarkerDropButtonOnlyDuringActiveDriveOnDriveTab() {
+        XCTAssertTrue(MarkerDropVisibility.showsButton(sessionActive: true, allowsMarkers: true, tab: .drive))
+        XCTAssertFalse(MarkerDropVisibility.showsButton(sessionActive: false, allowsMarkers: true, tab: .drive),
+                       "hidden on the idle Drive screen")
+        XCTAssertFalse(MarkerDropVisibility.showsButton(sessionActive: true, allowsMarkers: false, tab: .drive),
+                       "hidden when the session mode does not allow markers")
+        XCTAssertFalse(MarkerDropVisibility.showsButton(sessionActive: true, allowsMarkers: true, tab: .history))
+        XCTAssertFalse(MarkerDropVisibility.showsButton(sessionActive: true, allowsMarkers: true, tab: .plan))
+        XCTAssertFalse(MarkerDropVisibility.showsButton(sessionActive: true, allowsMarkers: true, tab: .markers))
+        XCTAssertFalse(MarkerDropVisibility.showsButton(sessionActive: true, allowsMarkers: true, tab: .routes))
+        XCTAssertFalse(MarkerDropVisibility.showsButton(sessionActive: false, allowsMarkers: false, tab: .history))
+        XCTAssertTrue(ActivityMode.drive.allowsMarkers)
+        XCTAssertFalse(ActivityMode.walk.allowsMarkers)
+        XCTAssertFalse(ActivityMode.run.allowsMarkers)
+        XCTAssertFalse(ActivityMode.track.allowsMarkers)
+    }
+
+    func testWalkRunTabLabelDoesNotFitCapsuleSoTabTitleIsWalk() {
+        XCTAssertEqual(TabBarLabelLayout.itemSlotWidth, 66.8, accuracy: 0.001)
+        XCTAssertEqual(TabBarLabelLayout.capsuleWidth(label: "Walk/Run"), 80)
+        XCTAssertFalse(TabBarLabelLayout.fitsComfortably("Walk/Run"),
+                       "Walk/Run at 10 pt plus 12 pt padding each side overflows the 66.8 pt slot")
+        XCTAssertGreaterThan(TabBarLabelLayout.capsuleWidth(label: "Walk/Run", scale: TabBarLabelLayout.minimumScale),
+                             TabBarLabelLayout.itemSlotWidth,
+                             "still overflows at the 0.85 minimum scale")
+        XCTAssertTrue(TabBarLabelLayout.fitsComfortably("Walk"))
+        XCTAssertTrue(TabBarLabelLayout.fitsComfortably("Drive"))
+        XCTAssertTrue(TabBarLabelLayout.fitsComfortably("Track"))
+        // Even padding: all three center-tab labels sit in a capsule of the same 12 pt inset.
+        let widths = ["Drive", "Walk", "Track"].map { TabBarLabelLayout.capsuleWidth(label: $0) }
+        XCTAssertEqual(widths, [59, 52, 59])
+        XCTAssertTrue(widths.allSatisfy { $0 <= TabBarLabelLayout.itemSlotWidth })
     }
 }

@@ -7,10 +7,20 @@ private struct RootTabIsActiveKey: EnvironmentKey {
     static let defaultValue = true
 }
 
+private struct SelectedRootTabKey: EnvironmentKey {
+    static let defaultValue: RootTab = .drive
+}
+
 extension EnvironmentValues {
     var rootTabIsActive: Bool {
         get { self[RootTabIsActiveKey.self] }
         set { self[RootTabIsActiveKey.self] = newValue }
+    }
+
+    /// The currently selected root tab (for controls that must not appear on hidden tabs).
+    var rootTab: RootTab {
+        get { self[SelectedRootTabKey.self] }
+        set { self[SelectedRootTabKey.self] = newValue }
     }
 }
 
@@ -36,6 +46,7 @@ struct RootView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.background)
+        .environment(\.rootTab, tab)
         // Clear spacer so list/scroll content, ads, and Drop a marker sit fully above the floating pill
         // (the pill itself is an overlay, so the mode picker can sit above it without a layout jump).
         .safeAreaInset(edge: .bottom, spacing: 0) {

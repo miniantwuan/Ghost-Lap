@@ -10,7 +10,9 @@ runs, no schema change). Everything that compares runs only compares runs of the
 There are three app modes: **Drive**, **Walk/Run**, and **Track**. Walk and run are one on-foot mode.
 
 - A **plain tap** on the center tab bar item opens the Drive tab, as before. The tab's icon and label show the current
-  mode (`car.fill` / `figure.walk` / `flag.checkered`). All five tabs are real Buttons.
+  mode (`car.fill` / `figure.walk` / `flag.checkered`). The center-tab label for Walk/Run is **Walk** (`AppMode.tabTitle`)
+  so it fits the selected inner capsule on a 6.1" pill; the picker and VoiceOver still say Walk/Run. All five tabs are
+  real Buttons.
 - **Hold** the center tab (~0.4 s). Drive / Walk/Run / Track chips appear as a small floating capsule just above the
   pill (an overlay, so the bar does not jump). Slide onto a chip (a light selection haptic on each new chip) and lift
   to pick it. The picker disappears the moment you let go. A long press never opens the tab by itself and never starts
@@ -143,8 +145,11 @@ breadcrumb spacing.
 
 ## Off on foot and on a track
 
-- **Drop a marker** is hidden during a walk or run, and when Walk or Run is selected on the Drive tab. The bottom inset
-  then only appears while a notice is showing (no blank band).
+- **Drop a marker** is shown only during an active Drive session on the Drive tab (`MarkerDropVisibility`: session
+  active + `allowsMarkers` + Drive tab). It is hidden on the idle Drive screen, on every other tab, and during a
+  walk/run or track session. The button is a `safeAreaInset` inside DriveView's `NavigationStack`, which pins to the
+  home indicator and does not compose with RootView's clear pill inset, so the inset includes a spacer of
+  `ModeTabBarMetrics.insetHeight` and sits in the content area above the pill (the same reserved band ads use).
 - Spoken marker warnings and the warning cards are off during a walk or run (and when Walk or Run is selected).
 - Siri marker intents stay available. During a walk or run in progress they refuse to drop and say "Markers are off
   during a walk or run." Outside a run they work as before, even with Walk selected. Markers placed by hand on the
