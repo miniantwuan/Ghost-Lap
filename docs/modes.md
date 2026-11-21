@@ -154,10 +154,10 @@ breadcrumb spacing.
   hidden on the idle Drive screen, on every other tab, and during a walk/run or track session. It sits in one stack
   above Stop (56 pt each, 8 pt apart, the tab pill's 24 pt side margins), a bottom `safeAreaInset` of DriveView's live
   screen with no background: the live map is full bleed behind them, down to the top of the band (only the map
-  ignores the bottom container safe area). `.safeAreaPadding` on the Map shrank its frame (the 08413a1 run), and
-  ignoring the safe area gives MapKit no inset, so the map keeps its full height and Stop ends
-  `DriveControlMetrics.attributionClearance` (34 pt) above the band: the Apple Maps logo and Legal link show in that
-  strip under Stop. DEBUG experiment `-uitest-map-variant M1` tries `.contentMargins` on the Map with Stop at 8 pt. RootView stacks the tab content and the tab band in a VStack, so the band has a real, positive height
+  ignores the bottom container safe area). Stop sits the normal 8 pt above the band. `.contentMargins(.bottom,
+  DriveControlMetrics.controlsHeight(...))` on the Map keeps its frame full height and tells MapKit to draw the Apple
+  Maps logo and Legal link above Drop a marker (or above Stop when the marker is hidden). `.safeAreaPadding` is not
+  used: it shrank the map's frame (the 08413a1 run). RootView stacks the tab content and the tab band in a VStack, so the band has a real, positive height
   (8 pt gap + 66 pt pill + 20 pt to the screen edge, 12 pt without a home indicator) and every tab ends above it;
   there is no negative padding and no manual offset. The hold picker (Drive / Walk/Run / Track) is a RootView
   overlay with a zIndex, above all content and the band; it is in the view tree only while the center tab is held
@@ -178,10 +178,11 @@ breadcrumb spacing.
   `debugBarState` (what ModeTabBar's body last rendered) are attached to the tab and mode tests. The 08413a1 probes showed
   RootView re-rendering while ModeTabBar's body never ran again, so the tab, mode, hold machine and chip frames live in
   one `@Observable AppShellModel` (logic in the unit-tested `AppShellState`), injected with `.environment` and read by
-  the bar, the content and the picker directly (variant A, shipped). DEBUG experiments `-uitest-bar-variant B` (the bar
-  as a bottom `safeAreaInset` of the tab ZStack) and `C` (no `@GestureState`, no `.sensoryFeedback`) each have a UI test
-  (test11/12/13 `BarTracksSelection*`) asserting `bar.tab` follows `root.tab` after switching to History. Every scrolling tab root has a bottom content margin (`.tabRootScrollMargin()`), and a UI
-  test scrolls History to the end and checks the last row is above the tab bar.
+  the bar, the content and the picker directly. test11 `BarTracksSelectionA` asserts `bar.tab` follows `root.tab` after
+  switching to History, and attaches the `debugState` / `debugBarState` probes. Every scrolling tab root has a bottom
+  content margin (`.tabRootScrollMargin()`), and a UI test scrolls History to the end (scoped to `root.history`, so it
+  does not swipe a parked inactive root) and checks the last row is above the tab bar. Inactive roots are
+  `.accessibilityHidden(true)` and `.allowsHitTesting(false)`.
   Codemagic workflow `ios-ui-screenshots` runs it on a 6.1-inch simulator (no signing); the PNGs, screenshots.zip
   and UITestResults.xcresult are on the build page under Artifacts.
 - Spoken marker warnings and the warning cards are off during a walk or run (and when Walk or Run is selected).

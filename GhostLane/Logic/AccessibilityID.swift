@@ -20,8 +20,12 @@ enum AccessibilityID {
     /// One per tab button: "tab.history", "tab.plan", "tab.drive", "tab.markers", "tab.routes".
     static func tab(_ tab: RootTab) -> String { "tab." + tab.rawValue }
 
+    /// One per tab root: "root.history", "root.plan", "root.drive", "root.markers", "root.routes". UI tests scope
+    /// list queries to the on-screen root so they do not swipe a parked (10,000 pt off-screen) sibling.
+    static func tabRoot(_ tab: RootTab) -> String { "root." + tab.rawValue }
+
     static var all: [String] {
         [tabBar, driveStopButton, dropMarkerButton, liveMap, modeHoldOverlay, driveStartButton, historyDriveRow,
-         driveDetailSegments] + RootTab.allCases.map(tab)
+         driveDetailSegments] + RootTab.allCases.map(tab) + RootTab.allCases.map(tabRoot)
     }
 }

@@ -16,6 +16,11 @@ enum UIID {
     static let tabDrive = "tab.drive"
     static let tabMarkers = "tab.markers"
     static let tabRoutes = "tab.routes"
+    static let rootHistory = "root.history"
+    static let rootPlan = "root.plan"
+    static let rootDrive = "root.drive"
+    static let rootMarkers = "root.markers"
+    static let rootRoutes = "root.routes"
 }
 
 /// Visual gate for the ios-ui-screenshots Codemagic workflow: launches the app on a 6.1" iPhone simulator with
@@ -69,27 +74,9 @@ final class GhostLaneScreenshotTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(map.frame.maxY, bar.frame.minY - 1,
                                     "map reaches the top of the tab band \(bar.frame)")
         XCTAssertLessThanOrEqual(map.frame.maxY, bar.frame.minY + 1, "map does not go behind the tab band")
-        // Apple requires the Maps logo and Legal link to stay visible. Shipped layout: they sit at the map's bottom edge,
-        // in the clearance under Stop, so the Legal link must not touch Stop or the marker and must be above the band.
-        checkLegal(app, marker: marker, stop: stop, bar: bar, expectAboveMarker: false, name: "02")
-    }
-
-    /// DEBUG experiment M1: `.contentMargins` on the full-bleed map, Stop at the normal 8 pt. Passes only if MapKit
-    /// moves its logo and Legal link above Drop a marker while the map still runs behind the controls.
-    func test02bMapAttributionExperimentM1ContentMargins() throws {
-        let app = launch(["-uitest-free-drive", "-uitest-map-variant", "M1"])
-        tap(app, UIID.tabDrive)
-        let stop = element(app, UIID.driveStopButton)
-        let marker = element(app, UIID.dropMarkerButton)
-        let bar = element(app, UIID.tabBar)
-        XCTAssertTrue(stop.waitForExistence(timeout: 15))
-        XCTAssertTrue(marker.waitForExistence(timeout: 5))
-        sleep(2)
-        snap("02b-map-experiment-M1")
-        let map = element(app, UIID.liveMap)
-        XCTAssertTrue(map.waitForExistence(timeout: 5), "live map exists")
-        XCTAssertGreaterThanOrEqual(map.frame.maxY, marker.frame.maxY, "M1 map \(map.frame) runs behind the marker")
-        checkLegal(app, marker: marker, stop: stop, bar: bar, expectAboveMarker: true, name: "02b-M1")
+        // Apple requires the Maps logo and Legal link to stay visible. `.contentMargins` on the full-bleed map
+        // should place Legal above Drop a marker (soft: MapKit does not always expose the link).
+        checkLegal(app, marker: marker, stop: stop, bar: bar, name: "02")
     }
 
     /// A plain tap on the center tab must NOT show the hold picker (only a real hold, 0.4 s, does).
@@ -165,7 +152,8 @@ final class GhostLaneScreenshotTests: XCTestCase {
     func test05History() throws {
         let app = launch()
         showTab(app, UIID.tabHistory, title: "History")
-        let row = element(app, UIID.historyDriveRow)
+        let root = tabRoot(app, UIID.rootHistory)
+        let row = inRoot(root, UIID.historyDriveRow, of: app)
         XCTAssertTrue(row.waitForExistence(timeout: 10), "demo drives listed")
         snap("05-history")
         scrollUntilHittable(app, row, avoiding: element(app, UIID.tabBar))
@@ -175,12 +163,13 @@ final class GhostLaneScreenshotTests: XCTestCase {
     func test06DriveDetailScrolledToSegments() throws {
         let app = launch()
         showTab(app, UIID.tabHistory, title: "History")
-        let row = element(app, UIID.historyDriveRow)
+        let root = tabRoot(app, UIID.rootHistory)
+        let row = inRoot(root, UIID.historyDriveRow, of: app)
         XCTAssertTrue(row.waitForExistence(timeout: 10), "demo drives listed")
         scrollUntilHittable(app, row, avoiding: element(app, UIID.tabBar))
         XCTAssertTrue(row.isHittable, "a drive row can be tapped")
         row.tap()
-        let segments = element(app, UIID.driveDetailSegments)
+        let segments = inRoot(root, UIID.driveDetailSegments, of: app)
         XCTAssertTrue(segments.waitForExistence(timeout: 10), "drive detail shows the Segments row")
         let bar = element(app, UIID.tabBar)
         scrollUntilHittable(app, segments, avoiding: bar)
@@ -208,18 +197,22 @@ final class GhostLaneScreenshotTests: XCTestCase {
     }
 
     /// History scrolled to the very end: the last drive row is fully above the tab bar (Anthony saw it under the bar).
+    /// Queries are scoped to `root.history` and to frames on the screen: inactive roots stay in the tree, offset
+    /// 10,000 pt, and `app.collectionViews.firstMatch` once swiped one of those (visible frame empty).
     func test10HistoryScrolledToTheEnd() throws {
         let app = launch()
         showTab(app, UIID.tabHistory, title: "History")
         let bar = element(app, UIID.tabBar)
-        XCTAssertTrue(element(app, UIID.historyDriveRow).waitForExistence(timeout: 10), "demo drives listed")
-        let list = app.collectionViews.firstMatch
+        let root = tabRoot(app, UIID.rootHistory)
+        let row = inRoot(root, UIID.historyDriveRow, of: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "demo drives listed")
+        let screen = app.windows.firstMatch.frame
+        let list = visibleScroll(in: root, screen: screen)
         for _ in 0..<6 {
-            if list.exists { list.swipeUp(velocity: .fast) } else { app.swipeUp(velocity: .fast) }
+            if list.exists { list.swipeUp(velocity: .fast) } else { root.swipeUp(velocity: .fast) }
         }
         sleep(1)  // let the scroll settle
-        let rows = app.descendants(matching: .any).matching(identifier: UIID.historyDriveRow).allElementsBoundByIndex
-            .filter { $0.exists && $0.frame.height > 0 }
+        let rows = onScreen(in: root, identifier: UIID.historyDriveRow, screen: screen)
         XCTAssertFalse(rows.isEmpty, "drive rows are on screen at the end of History")
         snap("10-history-end")
         guard let last = rows.max(by: { $0.frame.maxY < $1.frame.maxY }) else { return }
@@ -228,61 +221,71 @@ final class GhostLaneScreenshotTests: XCTestCase {
         XCTAssertTrue(last.isHittable, "the last drive row can be tapped")
     }
 
-    // MARK: Tab bar experiments (one CI run shows which layout keeps the bar in step with the selection)
-
-    /// A (shipped): the bar reads the shared @Observable AppShellModel from the environment, stacked in a VStack.
+    /// The shipped bar (AppShellModel in the environment, stacked in a VStack) re-renders when the tab changes.
     func test11BarTracksSelectionA_ObservableModel() throws {
-        assertBarTracksHistory(launch(), variant: "A")
-    }
-
-    /// B (DEBUG experiment): the same bar placed as a bottom safeAreaInset of the tab-root ZStack.
-    func test12BarTracksSelectionB_SafeAreaInset() throws {
-        assertBarTracksHistory(launch(["-uitest-bar-variant", "B"]), variant: "B")
-    }
-
-    /// C (DEBUG experiment): the bar without @GestureState hold tracking and without .sensoryFeedback.
-    func test13BarTracksSelectionC_NoGestureState() throws {
-        assertBarTracksHistory(launch(["-uitest-bar-variant", "C"]), variant: "C")
-    }
-
-    // MARK: Helpers
-
-    private func assertBarTracksHistory(_ app: XCUIApplication, variant: String,
-                                        file: StaticString = #filePath, line: UInt = #line) {
+        let app = launch()
         tap(app, UIID.tabHistory)
         let history = element(app, UIID.tabHistory)
         let selected = waitSelected(history)
         sleep(1)
-        let state = attachDebugState(app, "bar-variant-\(variant)")
-        snap("11-bar-variant-\(variant)")
-        XCTAssertTrue(state.contains("root.tab=history"), "variant \(variant): RootView switched (\(state))",
-                      file: file, line: line)
-        XCTAssertTrue(state.contains("bar.tab=history"), "variant \(variant): the bar re-rendered with History (\(state))",
-                      file: file, line: line)
-        XCTAssertTrue(selected, "variant \(variant): tab.history has the selected trait (\(state))", file: file, line: line)
-        XCTAssertFalse(element(app, UIID.tabDrive).isSelected, "variant \(variant): tab.drive is not selected (\(state))",
-                       file: file, line: line)
+        let state = attachDebugState(app, "bar-tracks-history")
+        snap("11-bar-tracks-history")
+        XCTAssertTrue(state.contains("root.tab=history"), "RootView switched (\(state))")
+        XCTAssertTrue(state.contains("bar.tab=history"), "the bar re-rendered with History (\(state))")
+        XCTAssertTrue(selected, "tab.history has the selected trait (\(state))")
+        XCTAssertFalse(element(app, UIID.tabDrive).isSelected, "tab.drive is not selected (\(state))")
+    }
+
+    // MARK: Helpers
+
+    /// The on-screen tab root (`root.history`, and so on). Inactive roots are parked 10,000 pt off screen.
+    private func tabRoot(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        let root = element(app, id)
+        XCTAssertTrue(root.waitForExistence(timeout: 10), "\(id) exists")
+        let screen = app.windows.firstMatch.frame
+        XCTAssertTrue(screen.insetBy(dx: -1, dy: -1).intersects(root.frame) && root.frame.minX < 1_000,
+                      "\(id) is the on-screen root (frame \(root.frame), screen \(screen))")
+        return root
+    }
+
+    /// An identifier inside a tab root, preferring a descendant whose frame sits on the screen.
+    private func inRoot(_ root: XCUIElement, _ id: String, of app: XCUIApplication) -> XCUIElement {
+        let screen = app.windows.firstMatch.frame
+        let on = onScreen(in: root, identifier: id, screen: screen)
+        return on.first ?? root.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    private func onScreen(in root: XCUIElement, identifier: String, screen: CGRect) -> [XCUIElement] {
+        root.descendants(matching: .any).matching(identifier: identifier).allElementsBoundByIndex
+            .filter { $0.exists && $0.frame.width > 0 && $0.frame.height > 0
+                && screen.insetBy(dx: -1, dy: -1).intersects($0.frame) }
+    }
+
+    /// The collection or scroll view of a tab root whose frame is on the screen (not a parked sibling).
+    private func visibleScroll(in root: XCUIElement, screen: CGRect) -> XCUIElement {
+        let candidates = root.collectionViews.allElementsBoundByIndex + root.scrollViews.allElementsBoundByIndex
+        if let list = candidates.first(where: { $0.exists && $0.frame.width > 0
+            && screen.insetBy(dx: -1, dy: -1).intersects($0.frame) }) {
+            return list
+        }
+        return root
     }
 
     /// The Apple Maps Legal link (soft: MapKit does not always expose it; a missing link is reported, not failed).
+    /// When the link is queryable it must sit above Drop a marker, or above Stop when the marker is not on screen.
     private func checkLegal(_ app: XCUIApplication, marker: XCUIElement, stop: XCUIElement, bar: XCUIElement,
-                            expectAboveMarker: Bool, name: String,
+                            name: String,
                             file: StaticString = #filePath, line: UInt = #line) {
         let legal = app.links["Legal"].firstMatch
         let note: String
         if legal.waitForExistence(timeout: 3) {
             note = "Legal \(legal.frame), marker \(marker.frame), Stop \(stop.frame), bar \(bar.frame)"
-            if expectAboveMarker {
-                XCTAssertLessThanOrEqual(legal.frame.maxY, marker.frame.minY + 0.5,
-                                         "\(name): Legal must sit above Drop a marker (\(note))", file: file, line: line)
-            } else {
-                XCTAssertFalse(legal.frame.intersects(stop.frame), "\(name): Stop covers Legal (\(note))",
-                               file: file, line: line)
-                XCTAssertFalse(legal.frame.intersects(marker.frame), "\(name): the marker covers Legal (\(note))",
-                               file: file, line: line)
-                XCTAssertLessThanOrEqual(legal.frame.maxY, bar.frame.minY + 0.5, "\(name): Legal above the band (\(note))",
-                                         file: file, line: line)
-            }
+            let ceiling = marker.exists && marker.frame.height > 0 ? marker.frame.minY : stop.frame.minY
+            let above = marker.exists && marker.frame.height > 0 ? "Drop a marker" : "Stop"
+            XCTAssertLessThanOrEqual(legal.frame.maxY, ceiling + 0.5,
+                                     "\(name): Legal must sit above \(above) (\(note))", file: file, line: line)
+            XCTAssertFalse(legal.frame.intersects(stop.frame), "\(name): Stop covers Legal (\(note))",
+                           file: file, line: line)
         } else {
             note = "Legal link not exposed to accessibility; check the \(name) screenshot by eye."
         }

@@ -66,7 +66,10 @@ struct RootView: View {
         // Stop and marker stack, the drive detail's scroll view) depends on an inset propagating through a
         // NavigationStack. The bottom container safe area is ignored on the whole stack, so the band is laid out
         // down to the screen edge with a real, positive height (`TabBarPlacement.bandHeight`).
-        shellLayout
+        VStack(spacing: 0) {
+            tabRoots
+            ModeTabBar()
+        }
         .background(Theme.background)
         // The hold picker is a top-level overlay above everything (tabs and band), bottom-aligned just above the
         // band. Nothing clips it; it is invisible until the hold fires and hidden again on release.
@@ -129,32 +132,6 @@ struct RootView: View {
         #endif
     }
 
-    /// The shipped layout (experiment A): the tab roots and the bar stacked in a VStack; the bar reads the shared
-    /// `AppShellModel` itself. DEBUG `-uitest-bar-variant B` puts the same bar in a bottom safeAreaInset instead, and
-    /// `C` uses a bar without `@GestureState`/haptics, so one CI run shows which of them tracks the selection.
-    @ViewBuilder private var shellLayout: some View {
-        #if DEBUG
-        switch UITestLaunch.barVariantNow {
-        case .observable:
-            stackedShell(plainHold: false)
-        case .noGestureState:
-            stackedShell(plainHold: true)
-        case .safeAreaInset:
-            tabRoots
-                .safeAreaInset(edge: .bottom, spacing: 0) { ModeTabBar() }
-        }
-        #else
-        stackedShell(plainHold: false)
-        #endif
-    }
-
-    private func stackedShell(plainHold: Bool) -> some View {
-        VStack(spacing: 0) {
-            tabRoots
-            ModeTabBar(plainHold: plainHold)
-        }
-    }
-
     private var tabRoots: some View {
         ZStack {
             tabRoot(.history) { HistoryView() }
@@ -196,13 +173,17 @@ struct RootView: View {
     private func tabRoot<Content: View>(_ item: RootTab, @ViewBuilder content: () -> Content) -> some View {
         let tab = shell.tab
         let active = RootTabPresentation.isVisible(item, selected: tab)
+        // Identifier and accessibilityHidden sit on the outermost wrapper (after the 10,000 pt offset) so a UI test
+        // can query `root.history` and VoiceOver / XCUI skip the parked roots (test10 swiped a CollectionView at x=10000).
         return content()
             .opacity(active ? 1 : 0)
-            .allowsHitTesting(active)
-            .accessibilityHidden(!active)
             .environment(\.rootTabIsActive, active)
             .offset(x: CGFloat(RootTabPresentation.xOffset(for: item, selected: tab)))
             .zIndex(active ? 1 : 0)
+            .allowsHitTesting(active)
+            .accessibilityElement(children: active ? .contain : .ignore)
+            .accessibilityIdentifier(AccessibilityID.tabRoot(item))
+            .accessibilityHidden(!active)
     }
 
     /// `.inactive` is still on screen and must not be reported as away.

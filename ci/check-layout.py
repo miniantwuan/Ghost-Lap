@@ -204,10 +204,10 @@ def check_root(path: str, src: str) -> list[str]:
     stack = block(rel, "VStack(spacing: 0)")
     if stack is None or "tabRoots" not in stack and "tabRoot(" not in stack or "ModeTabBar(" not in stack:
         errs.append(f"{path}: RootView must stack the tab roots and ModeTabBar in a VStack (honest band height)")
-    for m in re.finditer(r"\.safeAreaInset\(edge: \.bottom", rel):
-        sai = block(rel[m.start():], ".safeAreaInset(edge: .bottom")
+    for m in re.finditer(r"\.safeAreaInset\(edge: \.bottom", c):
+        sai = block(c[m.start():], ".safeAreaInset(edge: .bottom")
         if sai is not None and "ModeTabBar" in sai:
-            errs.append(f"{path}: the shipped bar must not be a bottom safeAreaInset (only the DEBUG experiment B may)")
+            errs.append(f"{path}: the bar must not be a bottom safeAreaInset; it is stacked in the VStack")
     if "@State private var shell = AppShellModel(" not in c or ".environment(shell)" not in body:
         errs.append(f"{path}: RootView owns one AppShellModel (@State) and injects it with .environment(shell)")
     if ".ignoresSafeArea(.container, edges: .bottom)" not in body:
@@ -232,6 +232,10 @@ def check_root(path: str, src: str) -> list[str]:
         for needle in (".opacity(", ".allowsHitTesting(", ".accessibilityHidden("):
             if needle not in root:
                 errs.append(f"{path}: tabRoot must also use {needle}...) for inactive roots")
+        if "AccessibilityID.tabRoot(" not in root:
+            errs.append(f"{path}: each tab root needs AccessibilityID.tabRoot(_:) (UI tests scope lists to root.history)")
+        if ".accessibilityElement(children:" not in root:
+            errs.append(f"{path}: inactive tab roots must use .accessibilityElement(children:) so parked lists leave the tree")
     return errs
 
 
@@ -278,12 +282,14 @@ def check_drive_view(path: str, src: str) -> list[str]:
                         "carry AccessibilityID.liveMap")
     if screen is not None and ".safeAreaPadding(" in release_only(screen):
         errs.append(f"{path}: no .safeAreaPadding on the live map: it shrank the map's frame (08413a1)")
+    if screen is not None and ("contentMargins(.bottom" not in screen or "controlsHeight(" not in screen):
+        errs.append(f"{path}: the live map must use .contentMargins(.bottom, DriveControlMetrics.controlsHeight(...)) "
+                    "so the Apple Maps logo and Legal link sit above Drop a marker, without shrinking the map frame")
     stack_b = block(c, "private var driveBottomStack")
-    if stack_b is not None and ".padding(.bottom, CGFloat(stackBottomPadding))" not in stack_b:
-        errs.append(f"{path}: the Stop stack's bottom padding must be stackBottomPadding (attribution clearance)")
-    if "DriveControlMetrics.stackBottomPadding(attributionBelowStop: true)" not in release_only(c):
-        errs.append(f"{path}: the shipped Stop stack keeps DriveControlMetrics.attributionClearance under Stop so the "
-                    "Apple Maps logo and Legal link stay visible")
+    if stack_b is not None and ".padding(.bottom, CGFloat(DriveControlMetrics.stackSpacing))" not in stack_b:
+        errs.append(f"{path}: the Stop stack sits the normal 8 pt (DriveControlMetrics.stackSpacing) above the band")
+    if "attributionClearance" in release_only(c) or "attributionBelowStop: true" in c:
+        errs.append(f"{path}: do not lift Stop by attributionClearance; MapKit attribution is inset with contentMargins")
     if ".tabRootScrollMargin()" not in c:
         errs.append(f"{path}: the idle Drive scroll needs .tabRootScrollMargin()")
     if len(re.findall(r"ignoresSafeArea", c)) != 1:
@@ -385,9 +391,13 @@ def check_ids(ids_src: str, ui_src: str, views: dict[str, str]) -> list[str]:
     for name, value in app_ids.items():
         if value not in ui_values:
             errs.append(f"GhostLaneUITests is missing identifier \"{value}\" (AccessibilityID.{name})")
+    if "AccessibilityID.tabRoot(" not in used:
+        errs.append("tab roots must set AccessibilityID.tabRoot(_:)")
     for tab in ("history", "plan", "drive", "markers", "routes"):
         if f"tab.{tab}" not in ui_values:
             errs.append(f"GhostLaneUITests is missing identifier \"tab.{tab}\"")
+        if f"root.{tab}" not in ui_values:
+            errs.append(f"GhostLaneUITests is missing identifier \"root.{tab}\"")
     return errs
 
 
@@ -412,8 +422,8 @@ def check_ui_tests(ui_src: str) -> list[str]:
         ("debugState", "attach the DEBUG state probe to the tab and mode tests"),
         ("links[\"Legal\"]", "check the Apple Maps Legal link sits above Drop a marker"),
         ("HistoryScrolledToTheEnd", "scroll History to the end and check the last row clears the tab bar"),
-        ("-uitest-bar-variant", "run the tab-bar experiments B and C"),
-        ("BarTracksSelectionA", "assert the shipped bar (A) tracks the selection"),
+        ("BarTracksSelectionA", "assert the shipped bar tracks the selection"),
+        ("root.history", "scope History list queries to the on-screen root"),
     ):
         if needle not in ui_src:
             errs.append(f"GhostLaneUITests: {why} ({needle})")
@@ -549,6 +559,7 @@ struct DriveView: View {
     private func drivingScreen(_ s: Int) -> some View {
         ZStack { Map(position: $cam) { }
             .accessibilityIdentifier(AccessibilityID.liveMap)
+            .contentMargins(.bottom, CGFloat(DriveControlMetrics.controlsHeight(markerVisible: showsReportButton)), for: .automatic)
             .ignoresSafeArea(.container, edges: .bottom) }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             driveBottomStack
@@ -561,9 +572,8 @@ struct DriveView: View {
             stopButton
         }
         .padding(.horizontal, ModeTabBarMetrics.sideMargin)
-        .padding(.bottom, CGFloat(stackBottomPadding))
+        .padding(.bottom, CGFloat(DriveControlMetrics.stackSpacing))
     }
-    private var stackBottomPadding: Double { DriveControlMetrics.stackBottomPadding(attributionBelowStop: true) }
     private var stopButton: some View {
         Button { } label: { Text("Stop").frame(height: CGFloat(DriveControlMetrics.stopHeight)) }
             .accessibilityIdentifier(AccessibilityID.driveStopButton)
@@ -624,10 +634,12 @@ struct RootView: View {
         let active = RootTabPresentation.isVisible(item, selected: tab)
         return content()
             .opacity(active ? 1 : 0)
-            .allowsHitTesting(active)
-            .accessibilityHidden(!active)
             .offset(x: CGFloat(RootTabPresentation.xOffset(for: item, selected: tab)))
             .zIndex(active ? 1 : 0)
+            .allowsHitTesting(active)
+            .accessibilityElement(children: active ? .contain : .ignore)
+            .accessibilityIdentifier(AccessibilityID.tabRoot(item))
+            .accessibilityHidden(!active)
     }
 }
 """
@@ -718,6 +730,8 @@ def self_test() -> int:
         ".offset(x: CGFloat(RootTabPresentation.xOffset(for: item, selected: tab)))", "")), "off screen")
     expect("tab root plain equality", check_root("RootView.swift", GOOD_ROOT.replace(
         "RootTabPresentation.isVisible(item, selected: tab)", "tab == item")), "isVisible")
+    expect("tab root no identifier", check_root("RootView.swift", GOOD_ROOT.replace(
+        ".accessibilityIdentifier(AccessibilityID.tabRoot(item))", "")), "tabRoot")
     expect("tab root no hit testing", check_root("RootView.swift", GOOD_ROOT.replace(".allowsHitTesting(active)", "")),
            "allowsHitTesting")
     expect("no edge ignore", check_root("RootView.swift", GOOD_ROOT.replace(
@@ -753,10 +767,12 @@ struct DriveDetailView {
     ui = ('enum UIID {\n static let tabBar = "tabBar"\n static let driveStopButton = "driveStopButton"\n'
           ' static let dropMarkerButton = "dropMarkerButton"\n static let modeHoldOverlay = "modeHoldOverlay"\n'
           ' static let driveStartButton = "driveStartButton"\n static let liveMap = "liveMap"\n static let a = "tab.history"\n static let b = "tab.plan"\n static let c = "tab.drive"\n'
-          ' static let d = "tab.markers"\n static let e = "tab.routes"\n}')
+          ' static let d = "tab.markers"\n static let e = "tab.routes"\n'
+          ' static let rh = "root.history"\n static let rp = "root.plan"\n static let rd = "root.drive"\n'
+          ' static let rm = "root.markers"\n static let rr = "root.routes"\n}')
     views = {"V.swift": "AccessibilityID.tabBar AccessibilityID.driveStopButton AccessibilityID.dropMarkerButton "
                         "AccessibilityID.modeHoldOverlay AccessibilityID.tab(item) AccessibilityID.driveStartButton "
-                        "AccessibilityID.liveMap"}
+                        "AccessibilityID.liveMap AccessibilityID.tabRoot(item)"}
     expect("good ids", check_ids(ids, ui, views), None)
     expect("unused id", check_ids(ids, ui, {"V.swift": views["V.swift"].replace("AccessibilityID.dropMarkerButton", "")}),
            "dropMarkerButton is declared but no view sets it")
@@ -796,12 +812,12 @@ struct DriveDetailView {
     expect("ui tests complete", check_ui_tests(
         "frame.intersects isHittable modeHoldOverlay .keepAlways pngRepresentation -uitest-demo -uitest-free-drive "
         "UIID.driveStartButton navigationBars[title] isSelected press(forDuration thenDragTo "
-        "-uitest-hold-linger-ms UIID.liveMap debugState links[\"Legal\"] HistoryScrolledToTheEnd -uitest-bar-variant BarTracksSelectionA "
+        "-uitest-hold-linger-ms UIID.liveMap debugState links[\"Legal\"] HistoryScrolledToTheEnd BarTracksSelectionA root.history "
         "drive-idle free-drive mode-hold-overlay history drive-detail-segments routes plan markers"), None)
     expect("ui tests no frame check", check_ui_tests("isHittable modeHoldOverlay"), "intersect")
     ui_ok = ("frame.intersects isHittable modeHoldOverlay .keepAlways pngRepresentation -uitest-demo -uitest-free-drive "
              "UIID.driveStartButton navigationBars[title] isSelected press(forDuration thenDragTo "
-             "-uitest-hold-linger-ms UIID.liveMap debugState links[\"Legal\"] HistoryScrolledToTheEnd -uitest-bar-variant BarTracksSelectionA "
+             "-uitest-hold-linger-ms UIID.liveMap debugState links[\"Legal\"] HistoryScrolledToTheEnd BarTracksSelectionA root.history "
              "drive-idle free-drive mode-hold-overlay history drive-detail-segments routes plan markers")
     expect("ui tests background thread", check_ui_tests(ui_ok + " DispatchQueue.global().async { }"), "main thread")
     expect("ui tests no selected assert", check_ui_tests(ui_ok.replace("isSelected", "")), "selected trait")
@@ -823,15 +839,19 @@ struct DriveDetailView {
         "        .ignoresSafeArea(.container, edges: .bottom)\n        .environment(shell)",
         "        .safeAreaInset(edge: .bottom) { ModeTabBar() }\n        .ignoresSafeArea(.container, edges: .bottom)\n"
         "        .environment(shell)")), "safeAreaInset")
-    expect("root debug inset ok", check_root("RootView.swift", GOOD_ROOT.replace(
+    expect("root debug inset forbidden", check_root("RootView.swift", GOOD_ROOT.replace(
         "        .ignoresSafeArea(.container, edges: .bottom)\n        .environment(shell)",
         "        #if DEBUG\n        .safeAreaInset(edge: .bottom) { ModeTabBar() }\n        #endif\n"
-        "        .ignoresSafeArea(.container, edges: .bottom)\n        .environment(shell)")), None)
+        "        .ignoresSafeArea(.container, edges: .bottom)\n        .environment(shell)")), "safeAreaInset")
     expect("map padding shrinks", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
         ".ignoresSafeArea(.container, edges: .bottom) }",
         ".safeAreaPadding(.bottom, 140)\n            .ignoresSafeArea(.container, edges: .bottom) }")), "shrank")
-    expect("no attribution clearance", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
-        "attributionBelowStop: true", "attributionBelowStop: false")), "attributionClearance")
+    expect("no map content margins", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
+        ".contentMargins(.bottom, CGFloat(DriveControlMetrics.controlsHeight(markerVisible: showsReportButton)), for: .automatic)\n            ",
+        "")), "contentMargins")
+    expect("stop lifted for attribution", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
+        ".padding(.bottom, CGFloat(DriveControlMetrics.stackSpacing))",
+        ".padding(.bottom, CGFloat(DriveControlMetrics.attributionClearance))")), "attributionClearance")
     expect("idle drive no margin", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(".tabRootScrollMargin()", "")),
            "tabRootScrollMargin")
     expect("scroll root margin", check_scroll_root("HistoryView.swift", "List { }.ghostList().tabRootScrollMargin()"), None)
@@ -840,8 +860,8 @@ struct DriveDetailView {
            "TabBarHighlight")
     expect("no selected trait", check_tabbar("ModeTabBar.swift", GOOD_BAR.replace(".isSelected", ".isHeader")), ".isSelected")
     expect("stack has background", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
-        "        .padding(.bottom, CGFloat(stackBottomPadding))\n    }",
-        "        .padding(.bottom, CGFloat(stackBottomPadding))\n        .background(Theme.background)\n    }")),
+        "        .padding(.bottom, CGFloat(DriveControlMetrics.stackSpacing))\n    }",
+        "        .padding(.bottom, CGFloat(DriveControlMetrics.stackSpacing))\n        .background(Theme.background)\n    }")),
            "no background")
     expect("map not full bleed", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
         ".ignoresSafeArea(.container, edges: .bottom)", "")), "full bleed")

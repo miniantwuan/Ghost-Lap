@@ -69,9 +69,6 @@ enum ModeTabBarMetrics {
 struct ModeTabBar: View {
     @Environment(AppShellModel.self) private var shell
     @Environment(DriveCoordinator.self) private var coordinator
-    /// DEBUG experiment C only (`-uitest-bar-variant C`): no `@GestureState` hold tracking and no `.sensoryFeedback`.
-    var plainHold = false
-
     /// Coordinate space shared by the hold gesture and the picker chips. RootView declares it.
     static let space = "modeTabBar"
 
@@ -96,8 +93,7 @@ struct ModeTabBar: View {
             .padding(.bottom, ModeTabBarMetrics.bottomPadding)
             .frame(maxWidth: .infinity)
             .background(Theme.background.ignoresSafeArea(edges: .bottom))
-            .modifier(TabBarHaptics(enabled: !plainHold, highlighted: shell.hold.highlighted,
-                                    pickerVisible: shell.hold.pickerVisible))
+            .modifier(TabBarHaptics(highlighted: shell.hold.highlighted, pickerVisible: shell.hold.pickerVisible))
             .animation(.easeOut(duration: 0.18), value: shell.hold.pickerVisible)
             .accessibilityElement(children: .contain)
             #if DEBUG
@@ -112,7 +108,6 @@ struct ModeTabBar: View {
             UITestDebugProbe.element(
                 id: UITestDebugProbe.barID,
                 label: "bar.tab=\(selected.rawValue) bar.mode=\(mode.rawValue) bar.hold=\(holdPhase) "
-                    + "bar.variant=\(UITestLaunch.barVariantNow.rawValue) "
                     + "bar.renders=\(UITestDebugProbe.countBarRender())")
         }
     }
@@ -158,7 +153,7 @@ struct ModeTabBar: View {
                 .opacity(holdPhase == .pressing ? 0.85 : 1)
         }
         .buttonStyle(.plain)
-        .modifier(CenterHoldGesture(plain: plainHold, onEvent: holdEvent, onTrackingEnded: { shell.holdTrackingEnded() }))
+        .modifier(CenterHoldGesture(onEvent: holdEvent, onTrackingEnded: { shell.holdTrackingEnded() }))
         .accessibilityElement(children: .ignore)
         .accessibilityIdentifier(AccessibilityID.tab(.drive))
         .accessibilityLabel(mode.title)
@@ -247,51 +242,36 @@ enum CenterHoldGestureBuilder {
     }
 }
 
-/// Attaches the hold gesture to the center tab. The shipped path tracks the long press with `@GestureState` so a short
-/// tap clears `.pressing`; `plain` (DEBUG experiment C) attaches the same gesture without it.
+/// Attaches the hold gesture to the center tab. `@GestureState` tracks the long press so a short tap clears `.pressing`.
 private struct CenterHoldGesture: ViewModifier {
-    let plain: Bool
     let onEvent: (TabHoldMachine.Event) -> Void
     let onTrackingEnded: () -> Void
     @GestureState private var tracking = false
 
     func body(content: Content) -> some View {
-        let base = CenterHoldGestureBuilder.gesture()
-        if plain {
-            content.simultaneousGesture(
-                base
+        content
+            .simultaneousGesture(
+                CenterHoldGestureBuilder.gesture()
                     .onChanged { CenterHoldGestureBuilder.onChanged($0, onEvent: onEvent) }
+                    .updating($tracking) { _, state, _ in state = true }
                     .onEnded { CenterHoldGestureBuilder.onEnded($0, onEvent: onEvent) })
-        } else {
-            content
-                .simultaneousGesture(
-                    base
-                        .onChanged { CenterHoldGestureBuilder.onChanged($0, onEvent: onEvent) }
-                        .updating($tracking) { _, state, _ in state = true }
-                        .onEnded { CenterHoldGestureBuilder.onEnded($0, onEvent: onEvent) })
-                .onChange(of: tracking) { _, isTracking in
-                    // Long-press cancelled before the sequence ended (a short tap): clear .pressing so the next
-                    // gesture starts clean. A completed hold already went back to .idle on release.
-                    if !isTracking { onTrackingEnded() }
-                }
-        }
+            .onChange(of: tracking) { _, isTracking in
+                // Long-press cancelled before the sequence ended (a short tap): clear .pressing so the next
+                // gesture starts clean. A completed hold already went back to .idle on release.
+                if !isTracking { onTrackingEnded() }
+            }
     }
 }
 
-/// Selection tick per chip and a light impact when the picker appears; off in DEBUG experiment C.
+/// Selection tick per chip and a light impact when the picker appears.
 private struct TabBarHaptics: ViewModifier {
-    let enabled: Bool
     let highlighted: AppMode?
     let pickerVisible: Bool
 
     func body(content: Content) -> some View {
-        if enabled {
-            content
-                .sensoryFeedback(.selection, trigger: highlighted) { _, new in new != nil }
-                .sensoryFeedback(.impact(weight: .light), trigger: pickerVisible)
-        } else {
-            content
-        }
+        content
+            .sensoryFeedback(.selection, trigger: highlighted) { _, new in new != nil }
+            .sensoryFeedback(.impact(weight: .light), trigger: pickerVisible)
     }
 }
 

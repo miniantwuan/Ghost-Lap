@@ -24,6 +24,14 @@ final class VisualGateTests: XCTestCase {
         XCTAssertEqual(AccessibilityID.tab(.drive), "tab.drive")
     }
 
+    func testEveryTabRootHasItsOwnIdentifier() {
+        let roots = RootTab.allCases.map(AccessibilityID.tabRoot)
+        XCTAssertEqual(Set(roots).count, RootTab.allCases.count)
+        XCTAssertTrue(roots.allSatisfy { $0.hasPrefix("root.") })
+        XCTAssertEqual(AccessibilityID.tabRoot(.history), "root.history")
+        XCTAssertTrue(AccessibilityID.all.contains("root.history"))
+    }
+
     func testStartButtonHasAStableIdentifier() {
         XCTAssertEqual(AccessibilityID.driveStartButton, "driveStartButton")
         XCTAssertTrue(AccessibilityID.all.contains(AccessibilityID.driveStartButton))
@@ -45,16 +53,15 @@ final class VisualGateTests: XCTestCase {
         XCTAssertTrue(TabBarHighlight.isHighlighted(.drive, selected: .drive))
     }
 
-    /// Shipped map layout: Stop ends `attributionClearance` above the band so MapKit's logo and Legal link (at the
-    /// map's bottom edge) stay visible; the DEBUG M1 experiment keeps the normal 8 pt.
-    func testAttributionClearanceUnderStop() {
-        XCTAssertGreaterThanOrEqual(DriveControlMetrics.attributionClearance, 28)
-        XCTAssertEqual(DriveControlMetrics.stackBottomPadding(attributionBelowStop: true),
-                       DriveControlMetrics.attributionClearance)
-        XCTAssertEqual(DriveControlMetrics.stackBottomPadding(attributionBelowStop: false), DriveControlMetrics.stackSpacing)
-        XCTAssertEqual(DriveControlMetrics.controlsHeight(markerVisible: true, bottomPadding: 8)
-                       - DriveControlMetrics.controlsHeight(markerVisible: false, bottomPadding: 8),
+    /// Shipped map layout: Stop sits the normal 8 pt above the band; `.contentMargins` on the Map, sized to the
+    /// control stack, places the Apple Maps logo and Legal link above Drop a marker.
+    func testControlStackSitsEightPointsAboveTheBand() {
+        XCTAssertEqual(DriveControlMetrics.stackSpacing, 8)
+        XCTAssertEqual(DriveControlMetrics.controlsHeight(markerVisible: true)
+                       - DriveControlMetrics.controlsHeight(markerVisible: false),
                        DriveControlMetrics.markerHeight + DriveControlMetrics.stackSpacing, accuracy: 1e-9)
+        XCTAssertEqual(DriveControlMetrics.controlsHeight(markerVisible: false),
+                       DriveControlMetrics.stopHeight + DriveControlMetrics.stackSpacing * 2, accuracy: 1e-9)
         XCTAssertGreaterThan(DriveScreenBudget.mapHeight, 250, "the live map still has room on a 6.1-inch phone")
         XCTAssertGreaterThan(TabRootScrollMetrics.bottomMargin, 0)
     }
@@ -189,18 +196,6 @@ final class VisualGateTests: XCTestCase {
         XCTAssertNil(UITestLaunch.holdLingerMilliseconds(["-uitest-demo", arg, "0"]))
         XCTAssertNil(UITestLaunch.holdLingerMilliseconds(["-uitest-demo", arg, "-5"]))
         XCTAssertEqual(UITestLaunch.holdLingerMilliseconds(["-uitest-demo", arg, "999999"]), 10_000, "capped")
-    }
-
-    func testBarAndMapExperimentsAreDemoOnlyArguments() {
-        XCTAssertEqual(UITestLaunch.barVariant([]), .observable)
-        XCTAssertEqual(UITestLaunch.barVariant(["-uitest-bar-variant", "B"]), .observable, "needs -uitest-demo")
-        XCTAssertEqual(UITestLaunch.barVariant(["-uitest-demo", "-uitest-bar-variant", "B"]), .safeAreaInset)
-        XCTAssertEqual(UITestLaunch.barVariant(["-uitest-demo", "-uitest-bar-variant", "c"]), .noGestureState)
-        XCTAssertEqual(UITestLaunch.barVariant(["-uitest-demo", "-uitest-bar-variant", "Z"]), .observable)
-        XCTAssertEqual(UITestLaunch.barVariant(["-uitest-demo", "-uitest-bar-variant"]), .observable)
-        XCTAssertEqual(UITestLaunch.mapVariant(["-uitest-demo"]), .clearanceBelowStop)
-        XCTAssertEqual(UITestLaunch.mapVariant(["-uitest-demo", "-uitest-map-variant", "M1"]), .contentMargins)
-        XCTAssertEqual(UITestLaunch.mapVariant(["-uitest-map-variant", "M1"]), .clearanceBelowStop)
     }
 
     func testDemoFixesMoveEastOncePerSecond() {

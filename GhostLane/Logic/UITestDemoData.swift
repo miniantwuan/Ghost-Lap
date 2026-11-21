@@ -15,11 +15,6 @@ enum UITestLaunch {
     /// many milliseconds, so a UI test can look at it from the main thread. A short tap never shows it.
     static let holdLingerArgument = "-uitest-hold-linger-ms"
 
-    /// `-uitest-bar-variant B|C`: isolating experiments for the tab bar (A, the shipped layout, is the default).
-    static let barVariantArgument = "-uitest-bar-variant"
-    /// `-uitest-map-variant M1`: isolating experiment for the live map's attribution placement.
-    static let mapVariantArgument = "-uitest-map-variant"
-
     static func isDemo(_ arguments: [String]) -> Bool { arguments.contains(demoArgument) }
     static func wantsFreeDrive(_ arguments: [String]) -> Bool { isDemo(arguments) && arguments.contains(freeDriveArgument) }
     static func wantsModePicker(_ arguments: [String]) -> Bool { arguments.contains(showModePickerArgument) }
@@ -32,23 +27,6 @@ enum UITestLaunch {
     }
 
     static var holdLingerMs: Int? { holdLingerMilliseconds(ProcessInfo.processInfo.arguments) }
-
-    static func barVariant(_ arguments: [String]) -> TabBarExperiment {
-        guard isDemo(arguments), let i = arguments.firstIndex(of: barVariantArgument), i + 1 < arguments.count else {
-            return .observable
-        }
-        return TabBarExperiment(rawValue: arguments[i + 1].uppercased()) ?? .observable
-    }
-
-    static func mapVariant(_ arguments: [String]) -> LiveMapAttributionExperiment {
-        guard isDemo(arguments), let i = arguments.firstIndex(of: mapVariantArgument), i + 1 < arguments.count else {
-            return .clearanceBelowStop
-        }
-        return LiveMapAttributionExperiment(rawValue: arguments[i + 1].uppercased()) ?? .clearanceBelowStop
-    }
-
-    static var barVariantNow: TabBarExperiment { barVariant(ProcessInfo.processInfo.arguments) }
-    static var mapVariantNow: LiveMapAttributionExperiment { mapVariant(ProcessInfo.processInfo.arguments) }
 
     static var isUITest: Bool { isDemo(ProcessInfo.processInfo.arguments) }
     static var freeDrive: Bool { wantsFreeDrive(ProcessInfo.processInfo.arguments) }
@@ -94,23 +72,6 @@ enum UITestDemoData {
                            timestamp: now, horizontalAccuracy: 5, speed: speed, course: 90)
     }
 }
-/// DEBUG tab-bar experiments (`-uitest-bar-variant`). A is the shipped layout.
-enum TabBarExperiment: String {
-    /// A: the bar reads `AppShellModel` from the environment (Observation), stacked under the content in a VStack.
-    case observable = "A"
-    /// B: same bar, placed as a bottom `safeAreaInset` of the tab-root ZStack instead of the VStack.
-    case safeAreaInset = "B"
-    /// C: same as A, but the bar has no `@GestureState` hold tracking and no `.sensoryFeedback`.
-    case noGestureState = "C"
-}
-
-/// DEBUG live-map attribution experiments (`-uitest-map-variant`). The default is the shipped layout.
-enum LiveMapAttributionExperiment: String {
-    /// Shipped: full-bleed map, Stop raised `DriveControlMetrics.attributionClearance` above the band so MapKit's logo
-    /// and Legal link (at the map's bottom edge) show beneath it.
-    case clearanceBelowStop = "DEFAULT"
-    /// M1: full-bleed map with `.contentMargins(.bottom, controls height, for: .automatic)`, Stop at the normal 8 pt.
-    case contentMargins = "M1"
-}
 #endif
+
 

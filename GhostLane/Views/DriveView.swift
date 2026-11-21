@@ -295,16 +295,12 @@ struct DriveView: View {
             .accessibilityLabel("Live drive map")
             .accessibilityIdentifier(AccessibilityID.liveMap)
             .allowsHitTesting(false)
-            #if DEBUG
-            .modifier(LiveMapAttributionExperimentModifier(
-                height: CGFloat(DriveControlMetrics.controlsHeight(markerVisible: showsReportButton,
-                                                                   bottomPadding: stackBottomPadding))))
-            #endif
-            // Full bleed: the map runs down to the top of the tab band, behind Drop a marker and Stop (the stack has
-            // no background). Only the map ignores the bottom container safe area (the stack's inset below). MapKit
-            // draws the Apple Maps logo and Legal link at the map's bottom edge; Stop ends
-            // `DriveControlMetrics.attributionClearance` above the band so they stay visible (Apple requirement).
-            // (08413a1's .safeAreaPadding on the Map lifted them but shrank the map's frame by the same amount.)
+            // Full bleed: the map's frame runs down to the top of the tab band, behind Drop a marker and Stop (the
+            // stack has no background). Only the map ignores the bottom container safe area (the stack's inset below).
+            // `.contentMargins` insets MapKit's logo and Legal link above the controls; `.safeAreaPadding` is not used
+            // because it shrank the map's frame (08413a1). Stop stays the normal 8 pt above the band.
+            .contentMargins(.bottom, CGFloat(DriveControlMetrics.controlsHeight(markerVisible: showsReportButton)),
+                            for: .automatic)
             .ignoresSafeArea(.container, edges: .bottom)
 
             VStack(spacing: 0) {
@@ -529,19 +525,8 @@ struct DriveView: View {
         }
         .padding(.horizontal, ModeTabBarMetrics.sideMargin)
         .padding(.top, CGFloat(DriveControlMetrics.stackSpacing))
-        .padding(.bottom, CGFloat(stackBottomPadding))
+        .padding(.bottom, CGFloat(DriveControlMetrics.stackSpacing))
         .frame(maxWidth: .infinity)
-    }
-
-    /// Room under Stop for the map's attribution (`DriveControlMetrics.attributionClearance`); the DEBUG M1 experiment
-    /// moves the attribution with content margins instead and keeps the normal 8 pt.
-    private var stackBottomPadding: Double {
-        #if DEBUG
-        if UITestLaunch.mapVariantNow == .contentMargins {
-            return DriveControlMetrics.stackBottomPadding(attributionBelowStop: false)
-        }
-        #endif
-        return DriveControlMetrics.stackBottomPadding(attributionBelowStop: true)
     }
 
     /// Normal-height Stop (56 pt) as wide as the tab pill: the parent stack has the pill's side margins.
@@ -1033,18 +1018,3 @@ private struct LiveMarkerPinView: View {
     }
 }
 
-#if DEBUG
-/// DEBUG `-uitest-map-variant M1`: content margins on the full-bleed live map, to see whether MapKit for SwiftUI moves
-/// its logo and Legal link with them. No effect in the shipped layout.
-private struct LiveMapAttributionExperimentModifier: ViewModifier {
-    let height: CGFloat
-
-    func body(content: Content) -> some View {
-        if UITestLaunch.mapVariantNow == .contentMargins {
-            content.contentMargins(.bottom, height, for: .automatic)
-        } else {
-            content
-        }
-    }
-}
-#endif

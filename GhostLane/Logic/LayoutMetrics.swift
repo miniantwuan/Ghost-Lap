@@ -66,20 +66,11 @@ enum DriveControlMetrics {
     /// reach the pill.
     static var bottomStackHeight: Double { markerHeight + stackSpacing + stopHeight }
 
-    /// Space under Stop on the live Drive screen, above the band. The live map is full bleed (it runs behind Drop a
-    /// marker and Stop to the top of the band) and MapKit draws its Apple Maps logo and Legal link at the map's bottom
-    /// edge, so Stop stops this far above the band and the attribution stays visible beneath it (Apple requires it).
-    /// 08413a1's `.safeAreaPadding` on the Map moved the attribution up but shrank the map's frame by the same amount.
-    static let attributionClearance: Double = 34
-
-    /// Bottom padding of the marker + Stop stack.
-    static func stackBottomPadding(attributionBelowStop: Bool) -> Double {
-        attributionBelowStop ? attributionClearance : stackSpacing
-    }
-
-    /// The control stack's laid-out height (Drop a marker when shown, Stop, 8 pt above, `bottomPadding` below). Used by
-    /// the DEBUG M1 attribution experiment as its content margin.
-    static func controlsHeight(markerVisible: Bool, bottomPadding: Double) -> Double {
+    /// Laid-out height of the marker + Stop stack (Drop a marker when shown, Stop, 8 pt above the stack and 8 pt
+    /// between the stack and the band). The live map is full bleed to the band; `.contentMargins(.bottom, this height)`
+    /// on the Map tells MapKit to draw the Apple Maps logo and Legal link above Drop a marker (or above Stop when the
+    /// marker is hidden). `.safeAreaPadding` is not used: it shrank the map's frame (08413a1).
+    static func controlsHeight(markerVisible: Bool, bottomPadding: Double = stackSpacing) -> Double {
         (markerVisible ? markerHeight + stackSpacing : 0) + stopHeight + stackSpacing + bottomPadding
     }
 }
@@ -107,7 +98,7 @@ enum DriveScreenBudget {
     /// Height left for the map between the stats card and the Drop a marker button.
     static var mapHeight: Double {
         screenHeight - safeTop - titleBar - tabBand - statsRow - DriveControlMetrics.bottomStackHeight
-            - DriveControlMetrics.stackSpacing - DriveControlMetrics.attributionClearance
+            - DriveControlMetrics.stackSpacing
     }
 }
 
