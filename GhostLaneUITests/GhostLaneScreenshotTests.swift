@@ -69,6 +69,18 @@ final class GhostLaneScreenshotTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(map.frame.maxY, bar.frame.minY - 1,
                                     "map reaches the top of the tab band \(bar.frame)")
         XCTAssertLessThanOrEqual(map.frame.maxY, bar.frame.minY + 1, "map does not go behind the tab band")
+        // Apple requires the Maps logo and Legal link to stay visible: they must sit above Drop a marker. Soft: MapKit
+        // does not always expose the link to accessibility, so a missing element is reported, not failed.
+        let legal = app.links["Legal"].firstMatch
+        if legal.waitForExistence(timeout: 3) {
+            XCTAssertLessThanOrEqual(legal.frame.maxY, marker.frame.minY + 0.5,
+                                     "Legal link \(legal.frame) must sit above Drop a marker \(marker.frame)")
+        } else {
+            let note = XCTAttachment(string: "Legal link not exposed to accessibility; check 02-drive-free-drive.png by eye.")
+            note.name = "legal-link-not-found"
+            note.lifetime = .keepAlways
+            add(note)
+        }
         XCTAssertTrue(stop.isHittable, "Stop is hittable")
         XCTAssertTrue(marker.isHittable, "Drop a marker is hittable")
     }
@@ -123,15 +135,17 @@ final class GhostLaneScreenshotTests: XCTestCase {
 
         center.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             .press(forDuration: 0.8, thenDragTo: origin.withOffset(chipCenter(1)))
-        XCTAssertTrue(waitForLabel(center, contains: "Walk"),
-                      "holding and sliding onto Walk/Run switches the mode (center tab label \(center.label))")
+        let walked = waitForLabel(center, contains: "Walk")
+        let afterWalk = attachDebugState(app, "03c-after-slide-to-walk")
+        XCTAssertTrue(walked, "holding and sliding onto Walk/Run switches the mode (center tab label \(center.label); \(afterWalk))")
         snap("03-mode-switched-to-walk")
         waitUntilGone(overlay, timeout: 15, "picker goes away after the switch")
 
         center.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             .press(forDuration: 0.8, thenDragTo: origin.withOffset(chipCenter(0)))
-        XCTAssertTrue(waitForLabel(center, contains: "Drive"),
-                      "holding and sliding onto Drive switches back (center tab label \(center.label))")
+        let droveBack = waitForLabel(center, contains: "Drive")
+        let afterDrive = attachDebugState(app, "03c-after-slide-to-drive")
+        XCTAssertTrue(droveBack, "holding and sliding onto Drive switches back (center tab label \(center.label); \(afterDrive))")
     }
 
     /// Still screenshot of the picker (`-uitest-show-mode-picker` keeps it up); the live test above asserts the hold.
@@ -186,7 +200,44 @@ final class GhostLaneScreenshotTests: XCTestCase {
         snap("09-markers")
     }
 
+    /// History scrolled to the very end: the last drive row is fully above the tab bar (Anthony saw it under the bar).
+    func test10HistoryScrolledToTheEnd() throws {
+        let app = launch()
+        showTab(app, UIID.tabHistory, title: "History")
+        let bar = element(app, UIID.tabBar)
+        XCTAssertTrue(element(app, UIID.historyDriveRow).waitForExistence(timeout: 10), "demo drives listed")
+        let list = app.collectionViews.firstMatch
+        for _ in 0..<6 {
+            if list.exists { list.swipeUp(velocity: .fast) } else { app.swipeUp(velocity: .fast) }
+        }
+        sleep(1)  // let the scroll settle
+        let rows = app.descendants(matching: .any).matching(identifier: UIID.historyDriveRow).allElementsBoundByIndex
+            .filter { $0.exists && $0.frame.height > 0 }
+        XCTAssertFalse(rows.isEmpty, "drive rows are on screen at the end of History")
+        snap("10-history-end")
+        guard let last = rows.max(by: { $0.frame.maxY < $1.frame.maxY }) else { return }
+        XCTAssertLessThanOrEqual(last.frame.maxY, bar.frame.minY + 0.5,
+                                 "the last drive row \(last.frame) must end above the tab bar \(bar.frame)")
+        XCTAssertTrue(last.isHittable, "the last drive row can be tapped")
+    }
+
     // MARK: Helpers
+
+    /// Reads the DEBUG probes (`debugState` from RootView, `debugBarState` from ModeTabBar: what each body last
+    /// rendered, render counts, recent tab/mode changes) and attaches them, so a failing run shows the truth.
+    @discardableResult
+    private func attachDebugState(_ app: XCUIApplication, _ name: String) -> String {
+        func read(_ id: String) -> String {
+            let e = element(app, id)
+            return e.waitForExistence(timeout: 2) ? e.label : "\(id) not found"
+        }
+        let text = "debugState: \(read("debugState"))\ndebugBarState: \(read("debugBarState"))"
+        let attachment = XCTAttachment(string: text)
+        attachment.name = "debug-state-" + name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        return text.replacingOccurrences(of: "\n", with: " | ")
+    }
 
     /// How long the DEBUG picker lingers after a real hold, so the main-thread test can look at it.
     private let lingerMs = 5000
@@ -234,8 +285,10 @@ final class GhostLaneScreenshotTests: XCTestCase {
         // selected button has the selected trait and Drive does not, and the pixels agree (accent-colored label).
         let selected = element(app, id)
         let drive = element(app, UIID.tabDrive)
-        XCTAssertTrue(waitSelected(selected), "\(id) is the selected tab button")
-        XCTAssertFalse(drive.isSelected, "tab.drive must not be selected while \(title) is")
+        let isSelected = waitSelected(selected)
+        let state = attachDebugState(app, "after-tapping-\(id)")
+        XCTAssertTrue(isSelected, "\(id) is the selected tab button (\(state))")
+        XCTAssertFalse(drive.isSelected, "tab.drive must not be selected while \(title) is (\(state))")
         sleep(1)  // let the highlight settle before the pixels are read
         let shot = XCUIScreen.main.screenshot()
         let windowWidth = app.windows.firstMatch.frame.width

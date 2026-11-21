@@ -107,6 +107,7 @@ struct RoutesView: View {
                 }
             }
             .ghostList()
+            .tabRootScrollMargin()
             .onAppear { SegmentCleanup.run(in: modelContext) }
             .ghostChrome(title: "Routes")
             .adBanner(.routes)

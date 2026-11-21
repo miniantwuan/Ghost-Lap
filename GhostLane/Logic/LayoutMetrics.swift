@@ -65,6 +65,23 @@ enum DriveControlMetrics {
     /// bottom `safeAreaInset` of the live map, inside a tab root whose frame ends at the band, so it can never
     /// reach the pill.
     static var bottomStackHeight: Double { markerHeight + stackSpacing + stopHeight }
+
+    /// Extra room between the Apple Maps logo / Legal link and the top of the control stack.
+    static let attributionGap: Double = 4
+
+    /// Bottom safe-area padding of the full-bleed live map: the laid-out control stack (Drop a marker when shown,
+    /// Stop, and the stack's 8 pt above and below) plus `attributionGap`, so MapKit places its logo and Legal link
+    /// above Drop a marker instead of under Stop (Apple requires the attribution to stay visible).
+    static func mapBottomPadding(markerVisible: Bool) -> Double {
+        (markerVisible ? markerHeight + stackSpacing : 0) + stopHeight + 2 * stackSpacing + attributionGap
+    }
+}
+
+/// Bottom content margin of every scrolling tab root (History, Plan, Routes, Markers, idle Drive). Their scroll views
+/// already end at the top of the tab band (RootView's VStack); this margin lets the last row scroll fully clear of the
+/// band with a little room, instead of ending flush against it.
+enum TabRootScrollMetrics {
+    static let bottomMargin: Double = 16
 }
 
 /// Vertical budget of the live Drive screen on a 6.1" phone (844 pt tall) with a drive running, so the map

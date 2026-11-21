@@ -1,6 +1,7 @@
 #if DEBUG
 import Foundation
 import SwiftData
+import SwiftUI
 
 /// DEBUG-only seeding and fake location for GhostLaneUITests (`-uitest-demo`, `-uitest-free-drive`).
 ///
@@ -8,6 +9,42 @@ import SwiftData
 /// - The free drive is fed by `DriveCoordinator.ingest(_:)` (the same pipeline a non-phone `LocationSource` uses),
 ///   from a timer here. It never touches `CLLocationManager`, background modes or permissions, so the location
 ///   rules (ci/check-location.py) are unchanged, and none of it exists in a Release build.
+/// UI tests only: accessibility probes that show what RootView and ModeTabBar last rendered (`debugState`,
+/// `debugBarState`), read and attached by GhostLaneUITests, so a failing simulator run shows the truth.
+@MainActor
+enum UITestDebugProbe {
+    static let rootID = "debugState"
+    static let barID = "debugBarState"
+    private static var rootRenders = 0
+    private static var barRenders = 0
+
+    /// Called from RootView's body: how many times it has been evaluated.
+    static func countRootRender() -> Int {
+        rootRenders += 1
+        return rootRenders
+    }
+
+    /// Called from ModeTabBar's body: how many times it has been evaluated.
+    static func countBarRender() -> Int {
+        barRenders += 1
+        return barRenders
+    }
+
+    static func appending(_ entry: String, to log: [String]) -> [String] {
+        Array((log + [entry]).suffix(12))
+    }
+
+    /// A 1 pt, invisible, non-interactive accessibility element whose label is `label`.
+    static func element(id: String, label: String) -> some View {
+        Color.clear
+            .frame(width: 1, height: 1)
+            .allowsHitTesting(false)
+            .accessibilityElement()
+            .accessibilityLabel(Text(label))
+            .accessibilityIdentifier(id)
+    }
+}
+
 @MainActor
 enum UITestHarness {
     private static var timer: Timer?

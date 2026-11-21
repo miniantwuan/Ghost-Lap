@@ -41,6 +41,10 @@ struct RootView: View {
     @State private var chipFrames: [AppMode: CGRect] = [:]
     /// DEBUG UI tests only (`-uitest-hold-linger-ms`): the picker stays up briefly after a real hold ends.
     @State private var lingerPicker = false
+    #if DEBUG
+    /// UI tests only: the last tab/mode changes, shown by the `debugState` probe.
+    @State private var debugLog: [String] = []
+    #endif
 
     private var displayedMode: AppMode {
         ModeTabBar.displayedMode(sessionActive: coordinator.active != nil,
@@ -75,12 +79,16 @@ struct RootView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .environment(\.rootTab, tab)
 
-            ModeTabBar(tab: $tab,
-                       modeRaw: $modeRaw,
+            ModeTabBar(selected: tab,
+                       mode: displayedMode,
                        sessionActive: coordinator.active != nil,
-                       sessionMode: coordinator.sessionMode.appMode,
-                       hold: $hold,
-                       chipFrames: chipFrames)
+                       holdPhase: hold.phase,
+                       highlightedChip: hold.highlighted,
+                       onSelectTab: { tab = $0 },
+                       onCenterTap: { centerTabTapped() },
+                       onHoldEvent: { handleHold($0) },
+                       onHoldTrackingEnded: { holdTrackingEnded() },
+                       onSelectMode: { selectMode($0) })
         }
         .background(Theme.background)
         // The hold picker is a top-level overlay above everything (tabs and band), bottom-aligned just above the
@@ -130,6 +138,55 @@ struct RootView: View {
         .onChange(of: modeRaw) {
             coordinator.selectedModeChanged()
         }
+        #if DEBUG
+        .onChange(of: tab) { old, new in
+            debugLog = UITestDebugProbe.appending("tab \(old.rawValue)->\(new.rawValue)", to: debugLog)
+        }
+        .onChange(of: modeRaw) { old, new in
+            debugLog = UITestDebugProbe.appending("mode \(old)->\(new)", to: debugLog)
+        }
+        .overlay(alignment: .topLeading) { debugProbe }
+        #endif
+    }
+
+    #if DEBUG
+    /// UI tests only (`-uitest-demo`): RootView's own state and the recent tab/mode changes, next to the bar's probe.
+    @ViewBuilder private var debugProbe: some View {
+        if UITestLaunch.isUITest {
+            UITestDebugProbe.element(
+                id: UITestDebugProbe.rootID,
+                label: "root.tab=\(tab.rawValue) root.mode=\(displayedMode.rawValue) root.hold=\(hold.phase) "
+                    + "chipFrames=\(chipFrames.count) root.renders=\(UITestDebugProbe.countRootRender()) "
+                    + "log=\(debugLog.joined(separator: ","))")
+        }
+    }
+    #endif
+
+    // MARK: Tab bar actions (the bar gets plain values and these closures; the state lives here)
+
+    private func centerTabTapped() {
+        if hold.consumeTapSuppression() { return }
+        tab = .drive
+    }
+
+    /// Runs the hold machine with the chip frames as they are NOW (read from state when the event arrives).
+    private func handleHold(_ event: TabHoldMachine.Event) {
+        if case .commit(let mode) = hold.handle(event, frames: chipFrames) {
+            selectMode(mode)
+        }
+    }
+
+    private func holdTrackingEnded() {
+        // Long-press cancelled before the sequence ended (a short tap): clear .pressing so the next gesture starts
+        // clean. A completed hold already went back to .idle on release.
+        if hold.phase == .pressing {
+            hold.handle(.cancelled, frames: chipFrames)
+        }
+    }
+
+    private func selectMode(_ newMode: AppMode) {
+        guard coordinator.active == nil else { return }
+        modeRaw = newMode.rawValue
     }
 
     /// UI tests (DEBUG only) skip the launch permission prompt; the workflow grants location with simctl.

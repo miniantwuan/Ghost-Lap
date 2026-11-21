@@ -45,6 +45,7 @@ struct HistoryView: View {
                             .ghostCard()
                             .padding(16)
                     }
+                    .tabRootScrollMargin()
                 }
             }
             .ghostChrome(title: "History")
@@ -163,6 +164,7 @@ struct HistoryView: View {
             }
         }
         .ghostList()
+        .tabRootScrollMargin()
         .confirmationDialog("Delete this drive?",
                             isPresented: Binding(get: { pendingDelete != nil },
                                                  set: { if !$0 { pendingDelete = nil } }),

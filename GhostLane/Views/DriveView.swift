@@ -257,6 +257,7 @@ struct DriveView: View {
                 coordinator.clearStatusMessage()
             }
         }
+        .tabRootScrollMargin()
     }
 
     private func drivingScreen(_ state: ActiveDriveState) -> some View {
@@ -294,9 +295,12 @@ struct DriveView: View {
             .accessibilityLabel("Live drive map")
             .accessibilityIdentifier(AccessibilityID.liveMap)
             .allowsHitTesting(false)
-            // Full bleed: the map runs down to the top of the tab band, behind Drop a marker and Stop. Ignoring the
-            // bottom container safe area extends it under the bottom inset below; the map's own safe-area insets
-            // then still lift the Apple Maps logo and Legal link above the buttons, so the attribution stays readable.
+            // The Apple Maps logo and Legal link must stay visible (Apple requirement): this bottom safe-area padding,
+            // sized from the control stack's shared metrics, makes MapKit place them above Drop a marker. (58fa944
+            // relied on the ignored inset reaching MapKit; it did not, and Stop covered them.)
+            .safeAreaPadding(.bottom, CGFloat(DriveControlMetrics.mapBottomPadding(markerVisible: showsReportButton)))
+            // Full bleed: the map runs down to the top of the tab band, behind Drop a marker and Stop (the stack has
+            // no background). Only the map ignores the bottom container safe area (the stack's inset below).
             .ignoresSafeArea(.container, edges: .bottom)
 
             VStack(spacing: 0) {

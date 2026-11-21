@@ -45,6 +45,40 @@ final class VisualGateTests: XCTestCase {
         XCTAssertTrue(TabBarHighlight.isHighlighted(.drive, selected: .drive))
     }
 
+    /// The Apple Maps logo and Legal link sit above Drop a marker: the map's bottom padding covers the whole stack.
+    func testMapBottomPaddingClearsTheControlStack() {
+        let withMarker = DriveControlMetrics.mapBottomPadding(markerVisible: true)
+        let stopOnly = DriveControlMetrics.mapBottomPadding(markerVisible: false)
+        XCTAssertGreaterThanOrEqual(withMarker,
+                                    DriveControlMetrics.bottomStackHeight + 2 * DriveControlMetrics.stackSpacing)
+        XCTAssertEqual(withMarker - stopOnly, DriveControlMetrics.markerHeight + DriveControlMetrics.stackSpacing,
+                       accuracy: 1e-9)
+        XCTAssertGreaterThan(stopOnly, DriveControlMetrics.stopHeight)
+        XCTAssertGreaterThan(TabRootScrollMetrics.bottomMargin, 0)
+    }
+
+    /// The exact event stream ModeTabBar forwards for a hold and slide onto Walk/Run commits Walk/Run when the machine
+    /// gets the chip frames, and commits nothing with empty frames (what a bar with stale frames produced in 58fa944).
+    func testForwardedHoldAndSlideCommitsWithLiveFrames() {
+        let frames: [AppMode: CGRect] = [
+            .drive: CGRect(x: 40, y: 710, width: 100, height: 52),
+            .onFoot: CGRect(x: 150, y: 710, width: 100, height: 52),
+            .track: CGRect(x: 260, y: 710, width: 100, height: 52),
+        ]
+        func run(_ frames: [AppMode: CGRect]) -> TabHoldMachine.Outcome {
+            var hold = TabHoldMachine()
+            hold.handle(.pressBegan, frames: frames)                       // .first(true)
+            hold.handle(.pressBegan, frames: frames)                       // .second(true, nil)
+            hold.handle(.holdReached, frames: frames)
+            hold.handle(.pressBegan, frames: frames)                       // .second(true, drag)
+            hold.handle(.holdReached, frames: frames)
+            hold.handle(.dragged(to: CGPoint(x: 200, y: 736)), frames: frames)
+            return hold.handle(.released(at: CGPoint(x: 200, y: 736)), frames: frames)
+        }
+        XCTAssertEqual(run(frames), .commit(.onFoot))
+        XCTAssertEqual(run([:]), .hidePicker)
+    }
+
     func testLiveMapHasAStableIdentifier() {
         XCTAssertEqual(AccessibilityID.liveMap, "liveMap")
         XCTAssertTrue(AccessibilityID.all.contains(AccessibilityID.liveMap))

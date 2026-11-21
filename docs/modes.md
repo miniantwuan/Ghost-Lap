@@ -153,7 +153,8 @@ breadcrumb spacing.
   hidden on the idle Drive screen, on every other tab, and during a walk/run or track session. It sits in one stack
   above Stop (56 pt each, 8 pt apart, the tab pill's 24 pt side margins), a bottom `safeAreaInset` of DriveView's live
   screen with no background: the live map is full bleed behind them, down to the top of the band (only the map
-  ignores the bottom container safe area, so the Apple Maps logo and Legal link stay above the buttons). RootView stacks the tab content and the tab band in a VStack, so the band has a real, positive height
+  ignores the bottom container safe area; its `.safeAreaPadding(.bottom, DriveControlMetrics.mapBottomPadding(...))`
+  keeps the Apple Maps logo and Legal link above Drop a marker). RootView stacks the tab content and the tab band in a VStack, so the band has a real, positive height
   (8 pt gap + 66 pt pill + 20 pt to the screen edge, 12 pt without a home indicator) and every tab ends above it;
   there is no negative padding and no manual offset. The hold picker (Drive / Walk/Run / Track) is a RootView
   overlay with a zIndex, above all content and the band; it is in the view tree only while the center tab is held
@@ -170,7 +171,11 @@ breadcrumb spacing.
   Drop a marker and Stop, and saves PNG screenshots of every main screen. All XCUI calls run on the main thread and every
   test launches its own app. The DEBUG-only `-uitest-hold-linger-ms N` keeps the picker visible N ms after a real hold
   ends (so the main-thread test can look at it); each demo launch also resets the saved mode, so Walk never leaks
-  between tests.
+  between tests. DEBUG probes `debugState` (RootView: tab, mode, hold, chip frames, render count, recent changes) and
+  `debugBarState` (what ModeTabBar's body last rendered) are attached to the tab and mode tests. ModeTabBar takes plain
+  values (selected tab, mode, hold phase) and closures; RootView owns the tab, mode and hold machine and runs the hold
+  with its live chip frames. Every scrolling tab root has a bottom content margin (`.tabRootScrollMargin()`), and a UI
+  test scrolls History to the end and checks the last row is above the tab bar.
   Codemagic workflow `ios-ui-screenshots` runs it on a 6.1-inch simulator (no signing); the PNGs, screenshots.zip
   and UITestResults.xcresult are on the build page under Artifacts.
 - Spoken marker warnings and the warning cards are off during a walk or run (and when Walk or Run is selected).

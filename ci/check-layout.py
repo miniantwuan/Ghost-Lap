@@ -106,6 +106,22 @@ def block(cleaned: str, anchor: str) -> str | None:
     return None
 
 
+def call_args(cleaned: str, anchor: str) -> str | None:
+    """Text from `anchor` (ending in `(`) through its matching close paren."""
+    start = cleaned.find(anchor)
+    if start < 0:
+        return None
+    depth = 0
+    for i in range(start + len(anchor) - 1, len(cleaned)):
+        if cleaned[i] == "(":
+            depth += 1
+        elif cleaned[i] == ")":
+            depth -= 1
+            if depth == 0:
+                return cleaned[start : i + 1]
+    return None
+
+
 NEG_BOTTOM = re.compile(r"\.padding\(\s*\.bottom\s*,\s*-")
 
 
@@ -122,8 +138,6 @@ def check_tabbar(path: str, src: str) -> list[str]:
         errs.append(f"{path}: the band's bottom padding must be ModeTabBarMetrics.bottomPadding (bandBottomPadding)")
     if "matchedGeometryEffect" in c:
         errs.append(f"{path}: no matchedGeometryEffect in the pill (the highlight stuck on Drive in the 52333be run)")
-    if ".id(tab)" not in c:
-        errs.append(f"{path}: the pill must be re-created per selection (.id(tab))")
     if "TabBarHighlight.isHighlighted" not in c:
         errs.append(f"{path}: tab buttons must take their highlight from TabBarHighlight.isHighlighted")
     if ".isSelected" not in c:
@@ -133,6 +147,17 @@ def check_tabbar(path: str, src: str) -> list[str]:
         errs.append(f"{path}: struct ModeTabBar not found")
     elif "ModePickerOverlay" in bar or "pickerChip" in bar:
         errs.append(f"{path}: the hold picker must not live inside the band (RootView draws ModePickerOverlay)")
+    if bar is not None:
+        # 52333be/58fa944: the bar showed Drive selected and a hold-and-slide never committed while the content
+        # followed the tab. The bar takes plain values and calls back into RootView, which owns all the state.
+        if "@Binding" in bar:
+            errs.append(f"{path}: ModeTabBar must take plain values and action closures, not @Binding (RootView owns the state)")
+        if not re.search(r"\blet\s+selected\s*:\s*RootTab\b", bar):
+            errs.append(f"{path}: ModeTabBar needs `let selected: RootTab` (the value RootView renders its content from)")
+        if "chipFrames" in bar:
+            errs.append(f"{path}: ModeTabBar must not keep chip frames; RootView runs the hold machine with its live frames")
+        if "onHoldEvent(" not in bar:
+            errs.append(f"{path}: hold-gesture events must go to RootView through onHoldEvent")
     overlay = block(c, "struct ModePickerOverlay")
     if overlay is None or "AccessibilityID.modeHoldOverlay" not in overlay:
         errs.append(f"{path}: ModePickerOverlay with AccessibilityID.modeHoldOverlay is required")
@@ -162,6 +187,12 @@ def check_root(path: str, src: str) -> list[str]:
     elif not re.search(r"\bif\s+[^\n{]*(pickerVisible|pickerShown)", ov) or "pickerVisible" not in c:
         errs.append(f"{path}: the hold picker must be inside an `if pickerShown` built from hold.pickerVisible (not in "
                     "the tree at opacity 0), so it does not exist before the hold or after the release")
+    bar_call = call_args(body, "ModeTabBar(")
+    if bar_call is not None and ("selected: tab" not in bar_call or re.search(r"\$[A-Za-z_]", bar_call)):
+        errs.append(f"{path}: pass ModeTabBar plain values (selected: tab, ...) and closures, no bindings")
+    hold_fn = block(c, "private func handleHold")
+    if hold_fn is None or "hold.handle(" not in hold_fn or "chipFrames" not in hold_fn:
+        errs.append(f"{path}: handleHold must run hold.handle(_, frames: chipFrames) with RootView's live chip frames")
     root = block(c, "private func tabRoot")
     if root is None:
         errs.append(f"{path}: tabRoot not found")
@@ -218,6 +249,12 @@ def check_drive_view(path: str, src: str) -> list[str]:
                 or "AccessibilityID.liveMap" not in screen:
             errs.append(f"{path}: the live map must ignore the bottom container safe area (full bleed to the band) and "
                         "carry AccessibilityID.liveMap")
+    if screen is not None and not re.search(
+            r"\.safeAreaPadding\(\.bottom,\s*CGFloat\(DriveControlMetrics\.mapBottomPadding\(", screen):
+        errs.append(f"{path}: the live map needs .safeAreaPadding(.bottom, DriveControlMetrics.mapBottomPadding(...)) so "
+                    "the Apple Maps logo and Legal link sit above Drop a marker")
+    if ".tabRootScrollMargin()" not in c:
+        errs.append(f"{path}: the idle Drive scroll needs .tabRootScrollMargin()")
     if len(re.findall(r"ignoresSafeArea", c)) != 1:
         errs.append(f"{path}: exactly one ignoresSafeArea (the live map's bottom edge); nothing else may go behind the band")
     if "MarkerDropVisibility.showsButton(session:" not in c:
@@ -272,6 +309,16 @@ def check_editing(path: str, src: str) -> list[str]:
 
 ALLOWED_BOTTOM_IGNORE = ("ModeTabBar.swift", "Theme.swift", "RootView.swift", "DriveView.swift")
 IGNORE = re.compile(r"ignoresSafeArea\s*\(([^)]*)\)")
+
+
+SCROLL_ROOTS = ("HistoryView.swift", "RoutesView.swift", "PlanView.swift", "MarkersView.swift")
+
+
+def check_scroll_root(path: str, src: str) -> list[str]:
+    """Every scrolling tab root keeps a bottom content margin so its last row clears the tab band."""
+    if ".tabRootScrollMargin()" not in blank(src):
+        return [f"{path}: scrolling tab roots need .tabRootScrollMargin() so the last row clears the tab band"]
+    return []
 
 
 def check_ignore(path: str, src: str) -> list[str]:
@@ -331,6 +378,9 @@ def check_ui_tests(ui_src: str) -> list[str]:
         ("thenDragTo", "the hold-and-slide mode switch"),
         ("-uitest-hold-linger-ms", "launch with the DEBUG hold linger"),
         ("UIID.liveMap", "assert the live map runs behind the marker and Stop"),
+        ("debugState", "attach the DEBUG state probe to the tab and mode tests"),
+        ("links[\"Legal\"]", "check the Apple Maps Legal link sits above Drop a marker"),
+        ("HistoryScrolledToTheEnd", "scroll History to the end and check the last row clears the tab bar"),
     ):
         if needle not in ui_src:
             errs.append(f"GhostLaneUITests: {why} ({needle})")
@@ -436,6 +486,8 @@ def scan_repo(repo: Path) -> list[str]:
             errs += check_detail(path, src)
         if path.endswith("DriveEditing.swift"):
             errs += check_editing(path, src)
+        if path.endswith(SCROLL_ROOTS):
+            errs += check_scroll_root(path, src)
         errs += check_ignore(path, src)
     for p in sorted((repo / "GhostLane").rglob("*.swift")):
         errs += check_debug_gate(str(p.relative_to(repo)), p.read_text(encoding="utf-8"))
@@ -464,11 +516,13 @@ struct DriveView: View {
     private func drivingScreen(_ s: Int) -> some View {
         ZStack { Map(position: $cam) { }
             .accessibilityIdentifier(AccessibilityID.liveMap)
+            .safeAreaPadding(.bottom, CGFloat(DriveControlMetrics.mapBottomPadding(markerVisible: showsReportButton)))
             .ignoresSafeArea(.container, edges: .bottom) }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             driveBottomStack
         }
     }
+    private var idleScroll: some View { ScrollView { }.tabRootScrollMargin() }
     private var driveBottomStack: some View {
         VStack(spacing: CGFloat(DriveControlMetrics.stackSpacing)) {
             if showsReportButton { reportButton }
@@ -496,11 +550,14 @@ GOOD_BAR = """
 enum ModeTabBarMetrics { static let sideMargin = CGFloat(DriveControlMetrics.sideMargin)
   static var bottomPadding: CGFloat { CGFloat(TabBarPlacement.bandBottomPadding(safeAreaBottom: 0)) } }
 struct ModeTabBar: View {
+    let selected: RootTab
+    var onHoldEvent: (TabHoldMachine.Event) -> Void
+    private var gesture: some Gesture { LongPressGesture().onEnded { _ in onHoldEvent(.released(at: nil)) } }
     var body: some View { pill.padding(.bottom, ModeTabBarMetrics.bottomPadding)
         .background(Theme.background.ignoresSafeArea(edges: .bottom)) }
-    private var pill: some View { HStack { }.accessibilityIdentifier(AccessibilityID.tabBar).id(tab) }
+    private var pill: some View { HStack { }.accessibilityIdentifier(AccessibilityID.tabBar) }
     private func tabButton() -> some View {
-        let selected = TabBarHighlight.isHighlighted(item, selected: tab)
+        let selected = TabBarHighlight.isHighlighted(item, selected: self.selected)
         return Button { }.accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 }
@@ -515,7 +572,7 @@ struct RootView: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack { tabRoot(.history) { A() } }
-            ModeTabBar(tab: $tab)
+            ModeTabBar(selected: tab, onHoldEvent: handleHold)
         }
         .overlay(alignment: .bottom) {
             ZStack {
@@ -525,6 +582,9 @@ struct RootView: View {
             }
         }
         .ignoresSafeArea(.container, edges: .bottom)
+    }
+    private func handleHold(_ event: TabHoldMachine.Event) {
+        if case .commit(let m) = hold.handle(event, frames: chipFrames) { selectMode(m) }
     }
     private func tabRoot<Content: View>(_ item: RootTab, @ViewBuilder content: () -> Content) -> some View {
         let active = RootTabPresentation.isVisible(item, selected: tab)
@@ -615,7 +675,7 @@ def self_test() -> int:
 
     expect("good root", check_root("RootView.swift", GOOD_ROOT), None)
     expect("inset bar", check_root("RootView.swift", GOOD_ROOT.replace(
-        "VStack(spacing: 0) {\n            ZStack { tabRoot(.history) { A() } }\n            ModeTabBar(tab: $tab)\n        }",
+        "VStack(spacing: 0) {\n            ZStack { tabRoot(.history) { A() } }\n            ModeTabBar(selected: tab, onHoldEvent: handleHold)\n        }",
         "ZStack { tabs }\n        .safeAreaInset(edge: .bottom) { ModeTabBar(tab: $tab) }")), "VStack")
     expect("picker without zIndex", check_root("RootView.swift", GOOD_ROOT.replace(".zIndex(100)", "")), "zIndex")
     expect("picker always in tree", check_root("RootView.swift", GOOD_ROOT.replace(
@@ -702,12 +762,12 @@ struct DriveDetailView {
     expect("ui tests complete", check_ui_tests(
         "frame.intersects isHittable modeHoldOverlay .keepAlways pngRepresentation -uitest-demo -uitest-free-drive "
         "UIID.driveStartButton navigationBars[title] isSelected press(forDuration thenDragTo "
-        "-uitest-hold-linger-ms UIID.liveMap "
+        "-uitest-hold-linger-ms UIID.liveMap debugState links[\"Legal\"] HistoryScrolledToTheEnd "
         "drive-idle free-drive mode-hold-overlay history drive-detail-segments routes plan markers"), None)
     expect("ui tests no frame check", check_ui_tests("isHittable modeHoldOverlay"), "intersect")
     ui_ok = ("frame.intersects isHittable modeHoldOverlay .keepAlways pngRepresentation -uitest-demo -uitest-free-drive "
              "UIID.driveStartButton navigationBars[title] isSelected press(forDuration thenDragTo "
-             "-uitest-hold-linger-ms UIID.liveMap "
+             "-uitest-hold-linger-ms UIID.liveMap debugState links[\"Legal\"] HistoryScrolledToTheEnd "
              "drive-idle free-drive mode-hold-overlay history drive-detail-segments routes plan markers")
     expect("ui tests background thread", check_ui_tests(ui_ok + " DispatchQueue.global().async { }"), "main thread")
     expect("ui tests no selected assert", check_ui_tests(ui_ok.replace("isSelected", "")), "selected trait")
@@ -715,7 +775,23 @@ struct DriveDetailView {
     # The pill: highlight source, no matched-geometry animation, a map behind the controls, no background on the stack.
     expect("matched geometry", check_tabbar("ModeTabBar.swift", GOOD_BAR + "\nx.matchedGeometryEffect(id: 1, in: ns)\n"),
            "matchedGeometryEffect")
-    expect("pill not re-created", check_tabbar("ModeTabBar.swift", GOOD_BAR.replace(".id(tab)", "")), ".id(tab)")
+    expect("bar binding", check_tabbar("ModeTabBar.swift", GOOD_BAR.replace("let selected: RootTab",
+                                                                             "@Binding var tab: RootTab")), "@Binding")
+    expect("bar keeps frames", check_tabbar("ModeTabBar.swift", GOOD_BAR.replace(
+        "let selected: RootTab", "let selected: RootTab\n    var chipFrames: [AppMode: CGRect]")), "chip frames")
+    expect("bar mutates hold", check_tabbar("ModeTabBar.swift", GOOD_BAR.replace("onHoldEvent(.released", "x(.released")),
+           "onHoldEvent")
+    expect("root binds bar", check_root("RootView.swift", GOOD_ROOT.replace("ModeTabBar(selected: tab,",
+                                                                           "ModeTabBar(tab: $tab,")), "plain values")
+    expect("root stale frames", check_root("RootView.swift", GOOD_ROOT.replace("frames: chipFrames", "frames: [:]")),
+           "live chip frames")
+    expect("map covers legal", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
+        ".safeAreaPadding(.bottom, CGFloat(DriveControlMetrics.mapBottomPadding(markerVisible: showsReportButton)))", "")),
+           "Legal")
+    expect("idle drive no margin", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(".tabRootScrollMargin()", "")),
+           "tabRootScrollMargin")
+    expect("scroll root margin", check_scroll_root("HistoryView.swift", "List { }.ghostList().tabRootScrollMargin()"), None)
+    expect("scroll root no margin", check_scroll_root("HistoryView.swift", "List { }.ghostList()"), "clears the tab band")
     expect("highlight bypasses mapping", check_tabbar("ModeTabBar.swift", GOOD_BAR.replace("TabBarHighlight.isHighlighted", "isEq")),
            "TabBarHighlight")
     expect("no selected trait", check_tabbar("ModeTabBar.swift", GOOD_BAR.replace(".isSelected", ".isHeader")), ".isSelected")

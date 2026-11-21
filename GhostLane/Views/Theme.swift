@@ -95,6 +95,12 @@ extension View {
     /// (rule 6.17(a)). An inset-grouped `List` reserves a default top content margin plus
     /// implicit first-section header height — about 35–50 pt — even when there is no section
     /// header view. That empty band showed up on Routes under the inline title and +.
+    /// Bottom content margin for a scrolling TAB ROOT (History, Plan, Routes, Markers, idle Drive): the last row
+    /// scrolls fully clear of the tab band with a little room. Not for sheets.
+    func tabRootScrollMargin() -> some View {
+        contentMargins(.bottom, CGFloat(TabRootScrollMetrics.bottomMargin), for: .scrollContent)
+    }
+
     func ghostList() -> some View {
         self
             .listStyle(.insetGrouped)

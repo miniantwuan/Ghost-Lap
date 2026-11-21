@@ -51,6 +51,7 @@ struct PlanView: View {
                 }
                 .padding(16)
             }
+            .tabRootScrollMargin()
             .ghostChrome(title: "Plan")
             .adBanner(.plan)
             .sheet(isPresented: $showingNewRoute) {

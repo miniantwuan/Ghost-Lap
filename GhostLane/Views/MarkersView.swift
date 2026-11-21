@@ -242,6 +242,7 @@ struct MarkersView: View {
             }
         }
         .ghostList()
+        .tabRootScrollMargin()
     }
 
     private var emptyListCopy: String {
