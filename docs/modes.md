@@ -155,9 +155,13 @@ breadcrumb spacing.
   screen. RootView stacks the tab content and the tab band in a VStack, so the band has a real, positive height
   (8 pt gap + 66 pt pill + 20 pt to the screen edge, 12 pt without a home indicator) and every tab ends above it;
   there is no negative padding and no manual offset. The hold picker (Drive / Walk/Run / Track) is a RootView
-  overlay with a zIndex, above all content and the band, and disappears on release.
+  overlay with a zIndex, above all content and the band; it is in the view tree only while the center tab is held
+  (an `if`, not opacity 0) and is gone on release. Every tab root stays mounted, but an inactive root is also parked
+  10,000 pt off screen (`RootTabPresentation`), because opacity alone left the Drive root drawn over History, Routes,
+  Plan and Markers in the first simulator run (7540dc0).
 - **Visual gate.** `GhostLaneUITests` (XCUITest) launches the app with the DEBUG-only `-uitest-demo` argument
-  (in-memory demo routes, drives, a segment and markers; `-uitest-free-drive` adds a free drive fed by scripted
+  (in-memory demo routes, drives one, two, three and four weeks back at the same time of day so the Drive card has a
+  prediction on any weekday or weekend, a segment and markers; the Allow-location card is hidden; `-uitest-free-drive` adds a free drive fed by scripted
   fixes, no GPS). It asserts Stop and Drop a marker are hittable and clear of the tab bar, and that the hold picker
   exists while the center tab is held and is gone after release, and saves PNG screenshots of every main screen.
   Codemagic workflow `ios-ui-screenshots` runs it on a 6.1-inch simulator (no signing); the PNGs, screenshots.zip

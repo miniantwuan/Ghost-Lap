@@ -32,7 +32,7 @@ enum UITestHarness {
         for (i, extra) in [0, 25, -12, 40].enumerated() {
             let duration = seconds + extra
             let pace = speed * Double(seconds) / Double(duration)
-            let departure = now.addingTimeInterval(-Double(i + 1) * 86_400 - 3_600)
+            let departure = UITestDemoData.departure(now: now, index: i)
             let points = UITestDemoData.breadcrumbs(seconds: duration, speed: pace, lane: Double(i))
             let drive = Drive(departure: departure, arrival: departure.addingTimeInterval(Double(duration)),
                               breadcrumbs: points, distanceMeters: speed * Double(seconds),

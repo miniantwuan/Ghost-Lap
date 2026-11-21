@@ -5,7 +5,9 @@ Anthony's device notes found layout bugs Linux checks kept missing (23af9f5: Sto
 invisible). This check keeps the fixes in place and the visual gate wired (comments and strings are ignored):
 
   * RootView stacks the tab roots and ModeTabBar in a VStack (no bottom safeAreaInset for the bar), ignores only
-    the bottom CONTAINER safe area, and draws ModePickerOverlay as a top-level overlay with a zIndex.
+    the bottom CONTAINER safe area, and draws ModePickerOverlay as a top-level overlay with a zIndex, inside an
+    `if` (in the tree only while held, never at opacity 0). Every inactive tab root is parked off screen
+    (RootTabPresentation) as well as hidden, so the Drive root cannot stay drawn over the other tabs (7540dc0).
   * ModeTabBar: no negative bottom padding; the band's padding is TabBarPlacement.bandBottomPadding; the picker is
     not inside the band; the side margin comes from DriveControlMetrics.
   * DriveView: Drop a marker above Stop in `driveBottomStack`, a bottom safeAreaInset of the live screen, with the
@@ -123,6 +125,8 @@ def check_tabbar(path: str, src: str) -> list[str]:
     overlay = block(c, "struct ModePickerOverlay")
     if overlay is None or "AccessibilityID.modeHoldOverlay" not in overlay:
         errs.append(f"{path}: ModePickerOverlay with AccessibilityID.modeHoldOverlay is required")
+    elif re.search(r"\.opacity\(\s*\w*[Vv]isible", overlay) or "forceVisible" in overlay:
+        errs.append(f"{path}: ModePickerOverlay must not hide itself with opacity; RootView puts it in the tree only while held")
     if bar is not None and "AccessibilityID.tabBar" not in bar:
         errs.append(f"{path}: the pill needs AccessibilityID.tabBar")
     return errs
@@ -144,6 +148,21 @@ def check_root(path: str, src: str) -> list[str]:
     ov = block(body, ".overlay(alignment: .bottom)")
     if ov is None or "ModePickerOverlay" not in ov or "zIndex" not in ov:
         errs.append(f"{path}: the hold picker must be a top-level RootView overlay with a zIndex")
+    elif not re.search(r"\bif\s+[^\n{]*pickerVisible", ov):
+        errs.append(f"{path}: the hold picker must be inside an `if ...pickerVisible` (not in the tree at opacity 0), "
+                    "so it does not exist before the hold or after the release")
+    root = block(c, "private func tabRoot")
+    if root is None:
+        errs.append(f"{path}: tabRoot not found")
+    else:
+        if "RootTabPresentation.isVisible" not in root:
+            errs.append(f"{path}: tabRoot must decide visibility with RootTabPresentation.isVisible")
+        if ".offset(x:" not in root or "RootTabPresentation.xOffset" not in root:
+            errs.append(f"{path}: an inactive tab root must be parked off screen (.offset(x: RootTabPresentation.xOffset)); "
+                        "opacity alone left the Drive root drawn over the other tabs (7540dc0)")
+        for needle in (".opacity(", ".allowsHitTesting(", ".accessibilityHidden("):
+            if needle not in root:
+                errs.append(f"{path}: tabRoot must also use {needle}...) for inactive roots")
     return errs
 
 
@@ -254,7 +273,7 @@ def check_ids(ids_src: str, ui_src: str, views: dict[str, str]) -> list[str]:
     app_ids = dict(ID_DECL.findall(ids_src))
     if not app_ids:
         return ["GhostLane/Logic/AccessibilityID.swift: no identifiers found"]
-    required = {"tabBar", "driveStopButton", "dropMarkerButton", "modeHoldOverlay"}
+    required = {"tabBar", "driveStopButton", "dropMarkerButton", "modeHoldOverlay", "driveStartButton"}
     for name in sorted(required - set(app_ids)):
         errs.append(f"AccessibilityID.{name} is required")
     used = "\n".join(blank(v) for v in views.values())
@@ -283,6 +302,9 @@ def check_ui_tests(ui_src: str) -> list[str]:
         ("pngRepresentation", "write PNG files"),
         ("-uitest-demo", "launch with demo data"),
         ("-uitest-free-drive", "launch a free drive"),
+        ("UIID.driveStartButton", "find the idle Start button by identifier"),
+        ("navigationBars[title]", "check the selected tab's screen is on screen (showTab)"),
+        ("isHittable", "hittable checks"),
     ):
         if needle not in ui_src:
             errs.append(f"GhostLaneUITests: {why} ({needle})")
@@ -320,6 +342,15 @@ def check_workflow(yaml_src: str, script_src: str) -> list[str]:
                         ("TEST_RUNNER_SCREENSHOT_DIR", "pass the PNG folder to the tests")):
         if needle not in script_src:
             errs.append(f"ci/ui_screenshots.sh: {why} ({needle})")
+    build = script_src.find("build-for-testing")
+    install = script_src.find("simctl install")
+    grant = script_src.find("simctl privacy")
+    run = script_src.find("test-without-building", max(build, 0) + 1)
+    if not (0 <= build < install < grant < run):
+        errs.append("ci/ui_screenshots.sh: order must be build-for-testing, simctl install, simctl privacy grant, then "
+                    "test-without-building (a grant before the app is installed does nothing)")
+    if "grant location " not in script_src or "location-always" in script_src:
+        errs.append("ci/ui_screenshots.sh: grant When In Use ('grant location'), never location-always")
     return errs
 
 
@@ -448,13 +479,26 @@ GOOD_ROOT = """
 struct RootView: View {
     var body: some View {
         VStack(spacing: 0) {
-            ZStack { tabs }
+            ZStack { tabRoot(.history) { A() } }
             ModeTabBar(tab: $tab)
         }
         .overlay(alignment: .bottom) {
-            ModePickerOverlay(hold: hold).zIndex(100)
+            ZStack {
+                if hold.pickerVisible || forcePickerVisible {
+                    ModePickerOverlay(hold: hold).zIndex(100)
+                }
+            }
         }
         .ignoresSafeArea(.container, edges: .bottom)
+    }
+    private func tabRoot<Content: View>(_ item: RootTab, @ViewBuilder content: () -> Content) -> some View {
+        let active = RootTabPresentation.isVisible(item, selected: tab)
+        return content()
+            .opacity(active ? 1 : 0)
+            .allowsHitTesting(active)
+            .accessibilityHidden(!active)
+            .offset(x: CGFloat(RootTabPresentation.xOffset(for: item, selected: tab)))
+            .zIndex(active ? 1 : 0)
     }
 }
 """
@@ -473,8 +517,10 @@ GOOD_WF = """workflows:
     integrations:
       app_store_connect: key
 """
-GOOD_SCRIPT = ("pick_simulator.py --six-one\nTEST_RUNNER_SCREENSHOT_DIR=x xcodebuild -resultBundlePath r "
-               "-only-testing:GhostLaneUITests CODE_SIGNING_ALLOWED=NO test\n")
+GOOD_SCRIPT = ("pick_simulator.py --six-one\nxcodebuild CODE_SIGNING_ALLOWED=NO build-for-testing\n"
+               "xcrun simctl install U app\nxcrun simctl privacy U grant location com.x\n"
+               "TEST_RUNNER_SCREENSHOT_DIR=x xcodebuild -resultBundlePath r -only-testing:GhostLaneUITests "
+               "test-without-building\n")
 
 
 def self_test() -> int:
@@ -526,14 +572,25 @@ def self_test() -> int:
     expect("picker in band", check_tabbar("ModeTabBar.swift", GOOD_BAR.replace(
         ".background(Theme.background.ignoresSafeArea(edges: .bottom)) }",
         ".background(Theme.background.ignoresSafeArea(edges: .bottom)).overlay { ModePickerOverlay() } }")), "inside the band")
+    expect("overlay hides by opacity", check_tabbar("ModeTabBar.swift", GOOD_BAR.replace(
+        "HStack { }.accessibilityIdentifier(AccessibilityID.modeHoldOverlay)",
+        "HStack { }.opacity(visible ? 1 : 0).accessibilityIdentifier(AccessibilityID.modeHoldOverlay)")), "opacity")
     expect("bar margin literal", check_tabbar("ModeTabBar.swift", GOOD_BAR.replace(
         "CGFloat(DriveControlMetrics.sideMargin)", "24")), "sideMargin")
 
     expect("good root", check_root("RootView.swift", GOOD_ROOT), None)
     expect("inset bar", check_root("RootView.swift", GOOD_ROOT.replace(
-        "VStack(spacing: 0) {\n            ZStack { tabs }\n            ModeTabBar(tab: $tab)\n        }",
+        "VStack(spacing: 0) {\n            ZStack { tabRoot(.history) { A() } }\n            ModeTabBar(tab: $tab)\n        }",
         "ZStack { tabs }\n        .safeAreaInset(edge: .bottom) { ModeTabBar(tab: $tab) }")), "VStack")
     expect("picker without zIndex", check_root("RootView.swift", GOOD_ROOT.replace(".zIndex(100)", "")), "zIndex")
+    expect("picker always in tree", check_root("RootView.swift", GOOD_ROOT.replace(
+        "if hold.pickerVisible || forcePickerVisible {", "do {")), "pickerVisible")
+    expect("tab root not parked", check_root("RootView.swift", GOOD_ROOT.replace(
+        ".offset(x: CGFloat(RootTabPresentation.xOffset(for: item, selected: tab)))", "")), "off screen")
+    expect("tab root plain equality", check_root("RootView.swift", GOOD_ROOT.replace(
+        "RootTabPresentation.isVisible(item, selected: tab)", "tab == item")), "isVisible")
+    expect("tab root no hit testing", check_root("RootView.swift", GOOD_ROOT.replace(".allowsHitTesting(active)", "")),
+           "allowsHitTesting")
     expect("no edge ignore", check_root("RootView.swift", GOOD_ROOT.replace(
         ".ignoresSafeArea(.container, edges: .bottom)", "")), "container safe area")
 
@@ -561,14 +618,15 @@ struct DriveDetailView {
     expect("background ignore ok", check_ignore("Views/PlanView.swift", "x.background(Theme.background.ignoresSafeArea())"), None)
     expect("root ignore allowed", check_ignore("Views/RootView.swift", "x.ignoresSafeArea(.container, edges: .bottom)"), None)
 
-    ids = 'enum AccessibilityID {\n static let tabBar = "tabBar"\n static let driveStopButton = "driveStopButton"\n' \
-          ' static let dropMarkerButton = "dropMarkerButton"\n static let modeHoldOverlay = "modeHoldOverlay"\n}'
+    ids = ('enum AccessibilityID {\n static let tabBar = "tabBar"\n static let driveStopButton = "driveStopButton"\n'
+           ' static let dropMarkerButton = "dropMarkerButton"\n static let modeHoldOverlay = "modeHoldOverlay"\n'
+           ' static let driveStartButton = "driveStartButton"\n}')
     ui = ('enum UIID {\n static let tabBar = "tabBar"\n static let driveStopButton = "driveStopButton"\n'
           ' static let dropMarkerButton = "dropMarkerButton"\n static let modeHoldOverlay = "modeHoldOverlay"\n'
-          ' static let a = "tab.history"\n static let b = "tab.plan"\n static let c = "tab.drive"\n'
+          ' static let driveStartButton = "driveStartButton"\n static let a = "tab.history"\n static let b = "tab.plan"\n static let c = "tab.drive"\n'
           ' static let d = "tab.markers"\n static let e = "tab.routes"\n}')
     views = {"V.swift": "AccessibilityID.tabBar AccessibilityID.driveStopButton AccessibilityID.dropMarkerButton "
-                        "AccessibilityID.modeHoldOverlay AccessibilityID.tab(item)"}
+                        "AccessibilityID.modeHoldOverlay AccessibilityID.tab(item) AccessibilityID.driveStartButton"}
     expect("good ids", check_ids(ids, ui, views), None)
     expect("unused id", check_ids(ids, ui, {"V.swift": views["V.swift"].replace("AccessibilityID.dropMarkerButton", "")}),
            "dropMarkerButton is declared but no view sets it")
@@ -582,6 +640,11 @@ struct DriveDetailView {
                                              GOOD_SCRIPT), "app_store_connect")
     expect("no png artifacts", check_workflow(GOOD_WF.replace("      - build/screenshots/**/*.png\n", ""), GOOD_SCRIPT), "PNG")
     expect("signing on", check_workflow(GOOD_WF, GOOD_SCRIPT.replace("CODE_SIGNING_ALLOWED=NO", "")), "without signing")
+    expect("grant before install", check_workflow(GOOD_WF, GOOD_SCRIPT.replace(
+        "xcrun simctl install U app\nxcrun simctl privacy U grant location com.x\n",
+        "xcrun simctl privacy U grant location com.x\nxcrun simctl install U app\n")), "order must be")
+    expect("always location", check_workflow(GOOD_WF, GOOD_SCRIPT.replace("grant location com.x", "grant location-always com.x")),
+           "never location-always")
     expect("all tests", check_workflow(GOOD_WF, GOOD_SCRIPT.replace("-only-testing:GhostLaneUITests", "")), "only the UI tests")
 
     expect("good project", check_project("GhostLaneUITests:\n  type: bundle.ui-testing\n",
@@ -602,6 +665,7 @@ struct DriveDetailView {
 
     expect("ui tests complete", check_ui_tests(
         "frame.intersects isHittable modeHoldOverlay .keepAlways pngRepresentation -uitest-demo -uitest-free-drive "
+        "UIID.driveStartButton navigationBars[title] "
         "drive-idle free-drive mode-hold-overlay history drive-detail-segments routes plan markers"), None)
     expect("ui tests no frame check", check_ui_tests("isHittable modeHoldOverlay"), "intersect")
 

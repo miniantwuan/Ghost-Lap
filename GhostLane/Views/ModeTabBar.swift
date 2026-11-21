@@ -245,23 +245,16 @@ struct ModeTabBar: View {
 }
 
 /// The Drive / Walk/Run / Track picker shown while the center tab is held. RootView draws it as a top-level
-/// overlay above everything (not inside the band, which is where 23af9f5 lost it), just above the band. It is
-/// always laid out, so the chip frames exist before the finger moves, but invisible, hidden from accessibility
-/// and not hit-testable until the hold fires; releasing hides it again.
+/// overlay above everything (not inside the band, which is where 23af9f5 lost it), just above the band, and only
+/// puts it in the view tree while the hold is active (`if`, not opacity), so it does not exist before the hold or
+/// after the release. Chip frames are measured as soon as it appears; releasing removes it and clears them.
 struct ModePickerOverlay: View {
     let hold: TabHoldMachine
     let mode: AppMode
-    /// DEBUG UI tests only (`-uitest-show-mode-picker`): keep it on screen for a still screenshot.
-    var forceVisible: Bool = false
-
-    private var visible: Bool { hold.pickerVisible || forceVisible }
 
     var body: some View {
         picker
-            .opacity(visible ? 1 : 0)
             .allowsHitTesting(false)
-            .accessibilityHidden(!visible)
-            .animation(.easeOut(duration: 0.18), value: visible)
     }
 
     private var picker: some View {

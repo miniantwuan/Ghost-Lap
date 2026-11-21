@@ -37,6 +37,15 @@ enum UITestDemoData {
         }
     }
 
+    /// Departure of the `index`-th demo drive: exactly `index + 1` weeks before `now`, at the same time of day (a
+    /// little earlier each time). Same weekday means same day type, so the Drive card's "If you leave now" prediction
+    /// (weekday vs weekend pool, time-of-day kernel) always has demo drives to use, whatever day the test runs.
+    /// (Seeding "yesterday, the day before..." left the pool empty on a weekend: "No drives yet".)
+    static func departure(now: Date, index: Int, calendar: Calendar = .current) -> Date {
+        let weeks = calendar.date(byAdding: .day, value: -7 * (index + 1), to: now) ?? now.addingTimeInterval(-Double(7 * (index + 1)) * 86_400)
+        return weeks.addingTimeInterval(-Double(index) * 20)
+    }
+
     /// The route end for `seconds` at `speed`.
     static func end(seconds: Int, speed: Double) -> GeoPoint {
         GeoPoint(latitude: origin.latitude, longitude: origin.longitude + Double(seconds) * speed / metersPerDegreeLon)

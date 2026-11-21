@@ -26,27 +26,44 @@ UDID="$(python3 ci/pick_simulator.py --six-one)"
 echo "Simulator UDID: $UDID"
 xcrun simctl boot "$UDID" || true
 xcrun simctl bootstatus "$UDID" -b || true
-# Grant When In Use location up front so no permission alert covers the screens (the app also skips its launch
-# prompt under -uitest-demo). Best effort: older simctl may not know the service name.
-xcrun simctl privacy "$UDID" grant location com.ghostlane.mini || true
 xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 || true
 
 rm -rf "$RESULT" "$SHOTS"
 mkdir -p "$SHOTS"
 ABS_SHOTS="$(cd "$SHOTS" && pwd)"
 
+COMMON=(
+  -project "$PROJECT"
+  -scheme "$SCHEME"
+  -sdk iphonesimulator
+  -destination "id=$UDID"
+  -derivedDataPath "$DERIVED"
+  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=
+)
+
+# 1. Build the app and the UI-test bundle first (no signing), so the app can be installed and given its location
+#    grant BEFORE any test launches it. (Granting before the app is installed silently does nothing.)
+xcodebuild "${COMMON[@]}" build-for-testing
+
+APP="$(find "$DERIVED/Build/Products" -maxdepth 2 -name 'GhostLane.app' -path '*iphonesimulator*' | head -n 1)"
+echo "App under test: ${APP:-<not found>}"
+if [ -n "$APP" ]; then
+  xcrun simctl install "$UDID" "$APP"
+  # When In Use ("location"), never Always. The demo launch (-uitest-demo, DEBUG only) also hides the Allow
+  # location card and the app skips its launch prompt, so a failed grant cannot put the card in a screenshot.
+  if xcrun simctl privacy "$UDID" grant location com.ghostlane.mini; then
+    echo "Granted When In Use location to com.ghostlane.mini"
+  else
+    echo "WARNING: simctl privacy grant failed; the demo launch hides the location card anyway."
+  fi
+fi
+
+# 2. Run only the UI tests. TEST_RUNNER_ variables reach the UI-test runner without the prefix (SCREENSHOT_DIR).
 set +e
-# TEST_RUNNER_ variables reach the UI-test runner without the prefix (SCREENSHOT_DIR).
-TEST_RUNNER_SCREENSHOT_DIR="$ABS_SHOTS" xcodebuild \
-  -project "$PROJECT" \
-  -scheme "$SCHEME" \
-  -sdk iphonesimulator \
-  -destination "id=$UDID" \
-  -derivedDataPath "$DERIVED" \
+TEST_RUNNER_SCREENSHOT_DIR="$ABS_SHOTS" xcodebuild "${COMMON[@]}" \
   -resultBundlePath "$RESULT" \
   -only-testing:GhostLaneUITests \
-  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= \
-  test
+  test-without-building
 STATUS=$?
 set -e
 

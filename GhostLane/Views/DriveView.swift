@@ -200,6 +200,20 @@ struct DriveView: View {
 
     private func newRouteNoun(_ offer: NewRouteOffer) -> String { offer.noun }
 
+    /// The Allow-location and issue cards. A `-uitest-demo` run (DEBUG only) never shows them, so screenshots do
+    /// not depend on the simulator's location grant.
+    private var showsLocationCards: Bool {
+        #if DEBUG
+        return !UITestLaunch.isUITest
+        #else
+        return true
+        #endif
+    }
+
+    /// Drop a marker needs location, except in a `-uitest-demo` run (DEBUG only), where the screenshot shows it at full
+    /// strength even if the simulator grant failed.
+    private var markerButtonEnabled: Bool { coordinator.isAuthorized || !showsLocationCards }
+
     private var idleScroll: some View {
         ScrollView {
             VStack(spacing: Theme.Spacing.lg) {
@@ -208,11 +222,13 @@ struct DriveView: View {
                     .font(.footnote)
                     .foregroundStyle(Theme.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if !coordinator.isAuthorized {
-                    permissionCard
-                }
-                ForEach(coordinator.issues, id: \.self) { issue in
-                    issueCard(issue)
+                if showsLocationCards {
+                    if !coordinator.isAuthorized {
+                        permissionCard
+                    }
+                    ForEach(coordinator.issues, id: \.self) { issue in
+                        issueCard(issue)
+                    }
                 }
                 RoutePickerBar(routes: modeRoutes, selectedID: $selectedRouteID,
                                freeTitle: appMode.freeTitle, isFreeSelected: freeSelected,
@@ -536,6 +552,7 @@ struct DriveView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
+        .accessibilityIdentifier(AccessibilityID.driveStartButton)
     }
 
     /// Ready card when the Free chip is selected (or there are no routes in this mode).
@@ -550,7 +567,6 @@ struct DriveView: View {
                 coordinator.requestPermissions()
                 coordinator.startFreeDrive(mode: selectedMode)
             }
-            .accessibilityIdentifier(AccessibilityID.startFreeButton)
             if appMode == .track {
                 Button("Set up a track") { showingTrackEditor = true }
                     .font(.subheadline.weight(.semibold))
@@ -838,12 +854,12 @@ struct DriveView: View {
                 in: RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous))
         }
         .buttonStyle(.plain)
-        .disabled(!coordinator.isAuthorized)
-        .opacity(coordinator.isAuthorized ? 1 : 0.4)
+        .disabled(!markerButtonEnabled)
+        .opacity(markerButtonEnabled ? 1 : 0.4)
         .accessibilityElement(children: .ignore)
         .accessibilityIdentifier(AccessibilityID.dropMarkerButton)
         .accessibilityLabel("Drop a marker, \(tag.displayName)")
-        .accessibilityHint(coordinator.isAuthorized
+        .accessibilityHint(markerButtonEnabled
                            ? "Drops a marker at your current spot. You can change the tag or undo for a few seconds."
                            : "Location is off. Allow location first.")
     }

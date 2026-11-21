@@ -7,7 +7,7 @@ enum UIID {
     static let driveStopButton = "driveStopButton"
     static let dropMarkerButton = "dropMarkerButton"
     static let modeHoldOverlay = "modeHoldOverlay"
-    static let startFreeButton = "startFreeButton"
+    static let driveStartButton = "driveStartButton"
     static let historyDriveRow = "historyDriveRow"
     static let driveDetailSegments = "driveDetailSegments"
     static let tabHistory = "tab.history"
@@ -33,9 +33,12 @@ final class GhostLaneScreenshotTests: XCTestCase {
     func test01DriveIdle() throws {
         let app = launch()
         tap(app, UIID.tabDrive)
-        XCTAssertTrue(element(app, UIID.startFreeButton).waitForExistence(timeout: 10), "idle Drive shows Start")
+        let start = element(app, UIID.driveStartButton)
+        XCTAssertTrue(start.waitForExistence(timeout: 10), "idle Drive shows the Start button")
+        XCTAssertTrue(waitHittable(start), "Start is on screen and tappable (the Drive tab is the visible one)")
         XCTAssertFalse(element(app, UIID.driveStopButton).exists, "no Stop while idle")
         XCTAssertFalse(element(app, UIID.dropMarkerButton).exists, "no marker button while idle")
+        XCTAssertFalse(app.buttons["Allow location"].exists, "demo mode never shows the Allow location card")
         snap("01-drive-idle")
     }
 
@@ -62,7 +65,8 @@ final class GhostLaneScreenshotTests: XCTestCase {
         let center = element(app, UIID.tabDrive)
         let overlay = element(app, UIID.modeHoldOverlay)
         XCTAssertTrue(center.waitForExistence(timeout: 10))
-        XCTAssertFalse(overlay.exists, "picker is hidden before the hold")
+        // The picker is not in the view tree at all until the hold fires.
+        XCTAssertFalse(overlay.exists, "picker does not exist before the hold")
         let target = center.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         let released = expectation(description: "press released")
         DispatchQueue.global(qos: .userInitiated).async {
@@ -89,25 +93,26 @@ final class GhostLaneScreenshotTests: XCTestCase {
 
     func test05History() throws {
         let app = launch()
-        tap(app, UIID.tabHistory)
-        XCTAssertTrue(element(app, UIID.historyDriveRow).waitForExistence(timeout: 10), "demo drives listed")
+        showTab(app, UIID.tabHistory, title: "History")
+        let row = element(app, UIID.historyDriveRow)
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "demo drives listed")
         snap("05-history")
+        scrollUntilHittable(app, row, avoiding: element(app, UIID.tabBar))
+        XCTAssertTrue(row.isHittable, "a drive row can be reached above the tab bar")
     }
 
     func test06DriveDetailScrolledToSegments() throws {
         let app = launch()
-        tap(app, UIID.tabHistory)
+        showTab(app, UIID.tabHistory, title: "History")
         let row = element(app, UIID.historyDriveRow)
-        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "demo drives listed")
+        scrollUntilHittable(app, row, avoiding: element(app, UIID.tabBar))
+        XCTAssertTrue(row.isHittable, "a drive row can be tapped")
         row.tap()
         let segments = element(app, UIID.driveDetailSegments)
         XCTAssertTrue(segments.waitForExistence(timeout: 10), "drive detail shows the Segments row")
         let bar = element(app, UIID.tabBar)
-        var tries = 0
-        while tries < 6 && (!segments.isHittable || segments.frame.intersects(bar.frame)) {
-            app.swipeUp()
-            tries += 1
-        }
+        scrollUntilHittable(app, segments, avoiding: bar)
         snap("06-drive-detail-segments")
         assertClear(segments, of: bar, "Segments row")
         XCTAssertTrue(segments.isHittable, "Segments row can be reached")
@@ -115,22 +120,19 @@ final class GhostLaneScreenshotTests: XCTestCase {
 
     func test07Routes() throws {
         let app = launch()
-        tap(app, UIID.tabRoutes)
-        sleep(1)
+        showTab(app, UIID.tabRoutes, title: "Routes")
         snap("07-routes")
     }
 
     func test08Plan() throws {
         let app = launch()
-        tap(app, UIID.tabPlan)
-        sleep(1)
+        showTab(app, UIID.tabPlan, title: "Plan")
         snap("08-plan")
     }
 
     func test09Markers() throws {
         let app = launch()
-        tap(app, UIID.tabMarkers)
-        sleep(1)
+        showTab(app, UIID.tabMarkers, title: "Markers")
         snap("09-markers")
     }
 
@@ -160,6 +162,38 @@ final class GhostLaneScreenshotTests: XCTestCase {
         let e = element(app, id)
         XCTAssertTrue(e.waitForExistence(timeout: 10), "\(id) exists")
         e.tap()
+    }
+
+    /// Taps a tab and checks that ITS screen is the one on top. Every tab root stays mounted, so "exists" alone proves
+    /// nothing (7540dc0 left the Drive card drawn over every tab while the pill highlighted the right one). So:
+    /// the tab's navigation bar must sit inside the screen (an inactive root is parked far off screen), and the Drive
+    /// card's Start button must not be hittable (it was, through the other tabs, when Drive covered them).
+    private func showTab(_ app: XCUIApplication, _ id: String, title: String) {
+        tap(app, id)
+        let nav = app.navigationBars[title].firstMatch
+        XCTAssertTrue(nav.waitForExistence(timeout: 10), "\(title) navigation bar exists")
+        let screen = app.windows.firstMatch.frame
+        XCTAssertTrue(nav.frame.width > 100 && screen.insetBy(dx: -1, dy: -1).contains(nav.frame),
+                      "\(title) screen is on screen (nav bar frame \(nav.frame), screen \(screen))")
+        let driveStart = element(app, UIID.driveStartButton)
+        XCTAssertFalse(driveStart.exists && driveStart.isHittable, "the Drive card must not cover \(title)")
+    }
+
+    private func waitHittable(_ e: XCUIElement, timeout: TimeInterval = 10) -> Bool {
+        let hittable = expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: e)
+        return XCTWaiter().wait(for: [hittable], timeout: timeout) == .completed
+    }
+
+    /// Drags the lower part of the screen upward (above the tab band, and below the map on the drive detail, so the
+    /// map does not take the drag) until `e` is hittable and clear of `bar`.
+    private func scrollUntilHittable(_ app: XCUIApplication, _ e: XCUIElement, avoiding bar: XCUIElement? = nil) {
+        var tries = 0
+        while tries < 8 && (!e.isHittable || (bar.map { e.frame.intersects($0.frame) } ?? false)) {
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.80))
+            let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+            from.press(forDuration: 0.05, thenDragTo: to)
+            tries += 1
+        }
     }
 
     private func assertClear(_ e: XCUIElement, of bar: XCUIElement, _ name: String,

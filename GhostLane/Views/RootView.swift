@@ -82,10 +82,18 @@ struct RootView: View {
         // The hold picker is a top-level overlay above everything (tabs and band), bottom-aligned just above the
         // band. Nothing clips it; it is invisible until the hold fires and hidden again on release.
         .overlay(alignment: .bottom) {
-            ModePickerOverlay(hold: hold, mode: displayedMode, forceVisible: forcePickerVisible)
-                .padding(.horizontal, ModeTabBarMetrics.sideMargin)
-                .padding(.bottom, ModeTabBarMetrics.pickerBottomOffset)
-                .zIndex(100)
+            // In the tree only while held (or forced for a screenshot): an `if`, not opacity, so it does not exist
+            // before the hold or after the release.
+            ZStack {
+                if hold.pickerVisible || forcePickerVisible {
+                    ModePickerOverlay(hold: hold, mode: displayedMode)
+                        .padding(.horizontal, ModeTabBarMetrics.sideMargin)
+                        .padding(.bottom, ModeTabBarMetrics.pickerBottomOffset)
+                        .transition(.opacity)
+                        .zIndex(100)
+                }
+            }
+            .animation(.easeOut(duration: 0.18), value: hold.pickerVisible)
         }
         .ignoresSafeArea(.container, edges: .bottom)
         .coordinateSpace(.named(ModeTabBar.space))
@@ -118,15 +126,18 @@ struct RootView: View {
         #endif
     }
 
-    /// Every tab root stays mounted. Inactive tabs are invisible and not hit-testable, and they
-    /// receive `rootTabIsActive == false` so banners do not load off-screen.
+    /// Every tab root stays mounted (NavigationStack, scroll and sheet state survive a tab switch). An inactive root
+    /// is invisible, not hit-testable, hidden from accessibility AND parked off screen (`RootTabPresentation`): the
+    /// Drive root stayed drawn over the other tabs in the 7540dc0 simulator run, so opacity alone is not trusted.
+    /// Inactive roots receive `rootTabIsActive == false` so banners do not load off-screen.
     private func tabRoot<Content: View>(_ item: RootTab, @ViewBuilder content: () -> Content) -> some View {
-        let active = tab == item
+        let active = RootTabPresentation.isVisible(item, selected: tab)
         return content()
             .opacity(active ? 1 : 0)
             .allowsHitTesting(active)
             .accessibilityHidden(!active)
             .environment(\.rootTabIsActive, active)
+            .offset(x: CGFloat(RootTabPresentation.xOffset(for: item, selected: tab)))
             .zIndex(active ? 1 : 0)
     }
 

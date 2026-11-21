@@ -10,7 +10,8 @@ enum AccessibilityID {
     static let dropMarkerButton = "dropMarkerButton"
     /// The Drive / Walk/Run / Track picker shown while the center tab is held.
     static let modeHoldOverlay = "modeHoldOverlay"
-    static let startFreeButton = "startFreeButton"
+    /// The big Start button of the idle Drive card (route, free and track cards alike).
+    static let driveStartButton = "driveStartButton"
     static let historyDriveRow = "historyDriveRow"
     static let driveDetailSegments = "driveDetailSegments"
 
@@ -18,7 +19,7 @@ enum AccessibilityID {
     static func tab(_ tab: RootTab) -> String { "tab." + tab.rawValue }
 
     static var all: [String] {
-        [tabBar, driveStopButton, dropMarkerButton, modeHoldOverlay, startFreeButton, historyDriveRow,
+        [tabBar, driveStopButton, dropMarkerButton, modeHoldOverlay, driveStartButton, historyDriveRow,
          driveDetailSegments] + RootTab.allCases.map(tab)
     }
 }

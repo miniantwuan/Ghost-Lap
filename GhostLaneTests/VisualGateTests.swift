@@ -24,7 +24,64 @@ final class VisualGateTests: XCTestCase {
         XCTAssertEqual(AccessibilityID.tab(.drive), "tab.drive")
     }
 
+    func testStartButtonHasAStableIdentifier() {
+        XCTAssertEqual(AccessibilityID.driveStartButton, "driveStartButton")
+        XCTAssertTrue(AccessibilityID.all.contains(AccessibilityID.driveStartButton))
+    }
+
+    /// 7540dc0 showed the Drive root over History, Routes, Plan and Markers: for every selection exactly one root is
+    /// on screen and every other root is parked far off screen.
+    func testExactlyOneRootIsVisibleForEverySelection() {
+        for selected in RootTab.allCases {
+            XCTAssertEqual(RootTabPresentation.visibleTabs(selected: selected), [selected])
+            for item in RootTab.allCases {
+                let x = RootTabPresentation.xOffset(for: item, selected: selected)
+                if item == selected {
+                    XCTAssertEqual(x, 0)
+                } else {
+                    XCTAssertGreaterThanOrEqual(x, 5_000, "\(item) must be parked off screen while \(selected) is selected")
+                }
+            }
+        }
+    }
+
+    func testDriveIsNotVisibleWhileAnotherTabIsSelected() {
+        for selected in RootTab.allCases where selected != .drive {
+            XCTAssertFalse(RootTabPresentation.isVisible(.drive, selected: selected))
+        }
+        XCTAssertTrue(RootTabPresentation.isVisible(.drive, selected: .drive))
+    }
+
     #if DEBUG
+    func testDemoDrivesAreOnTheSameDayTypeAsNowOnAnyDay() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/New_York")!
+        // Every weekday of one week, at midday and just after midnight: the Drive card's prediction needs a pool.
+        for day in 0..<7 {
+            for hour in [0, 12, 23] {
+                let now = calendar.date(from: DateComponents(year: 2026, month: 11, day: 15 + day, hour: hour, minute: 30))!
+                for index in 0..<4 {
+                    let departure = UITestDemoData.departure(now: now, index: index, calendar: calendar)
+                    XCTAssertLessThan(departure, now)
+                    XCTAssertEqual(calendar.component(.weekday, from: departure), calendar.component(.weekday, from: now))
+                    XCTAssertEqual(DayType.of(departure, calendar: calendar), DayType.of(now, calendar: calendar))
+                }
+            }
+        }
+    }
+
+    func testDemoDrivesGivePredictionOnASaturday() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/New_York")!
+        let saturday = calendar.date(from: DateComponents(year: 2026, month: 11, day: 21, hour: 13, minute: 54))!
+        let drives = (0..<4).map { i -> DriveRecord in
+            let departure = UITestDemoData.departure(now: saturday, index: i, calendar: calendar)
+            return DriveRecord(departure: departure, duration: 360 + Double(i) * 10)
+        }
+        let engine = PredictionEngine(drives: drives, calendar: calendar)
+        XCTAssertNotNil(engine.predictDuration(departingAt: saturday))
+    }
+
     func testFreeDriveNeedsTheDemoStore() {
         XCTAssertFalse(UITestLaunch.isDemo([]))
         XCTAssertTrue(UITestLaunch.isDemo(["app", "-uitest-demo"]))
