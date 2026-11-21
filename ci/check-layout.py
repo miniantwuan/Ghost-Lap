@@ -10,11 +10,14 @@ invisible). This check keeps the fixes in place and the visual gate wired (comme
     (RootTabPresentation) as well as hidden, so the Drive root cannot stay drawn over the other tabs (7540dc0).
   * ModeTabBar: no negative bottom padding; the band's padding is TabBarPlacement.bandBottomPadding; the picker is
     not inside the band; the side margin comes from DriveControlMetrics.
-  * DriveView: Drop a marker above Stop in `driveBottomStack`, a bottom safeAreaInset of the live screen, with the
-    pill's side margins and no offsets; Stop uses DriveControlMetrics.stopHeight (not .borderedProminent); the
+  * DriveView: Drop a marker above Stop in `driveBottomStack`, a bottom safeAreaInset of the live screen with the
+    pill's side margins, no offsets and NO background (the live map is full bleed behind it: the map alone ignores
+    the bottom container safe area); Stop uses DriveControlMetrics.stopHeight (not .borderedProminent); the
     marker is gated by MarkerDropVisibility.showsButton(session:); compact title; shared map-button stroke;
     north-up re-applies a heading-0 camera.
   * DriveDetailView scrolls with a bottom content margin and has the Segments add/edit controls.
+  * The pill highlights only the selected tab (TabBarHighlight), has no matchedGeometryEffect and is re-created per
+    selection (`.id(tab)`); tab buttons carry the selected trait.
   * Accessibility identifiers: every AccessibilityID is set by a view, and GhostLaneUITests' copy matches.
   * The UI-test target and scheme exist (project.yml, project.pbxproj), every UITest harness use in the app is
     inside #if DEBUG, and codemagic.yaml has the ios-ui-screenshots workflow (no signing, no publishing, PNG and
@@ -117,6 +120,14 @@ def check_tabbar(path: str, src: str) -> list[str]:
         errs.append(f"{path}: ModeTabBarMetrics.sideMargin must come from DriveControlMetrics.sideMargin (Stop shares it)")
     if "TabBarPlacement.bandBottomPadding" not in c or ".padding(.bottom, ModeTabBarMetrics.bottomPadding)" not in c:
         errs.append(f"{path}: the band's bottom padding must be ModeTabBarMetrics.bottomPadding (bandBottomPadding)")
+    if "matchedGeometryEffect" in c:
+        errs.append(f"{path}: no matchedGeometryEffect in the pill (the highlight stuck on Drive in the 52333be run)")
+    if ".id(tab)" not in c:
+        errs.append(f"{path}: the pill must be re-created per selection (.id(tab))")
+    if "TabBarHighlight.isHighlighted" not in c:
+        errs.append(f"{path}: tab buttons must take their highlight from TabBarHighlight.isHighlighted")
+    if ".isSelected" not in c:
+        errs.append(f"{path}: the selected tab button needs the .isSelected accessibility trait")
     bar = block(c, "struct ModeTabBar: View")
     if bar is None:
         errs.append(f"{path}: struct ModeTabBar not found")
@@ -148,9 +159,9 @@ def check_root(path: str, src: str) -> list[str]:
     ov = block(body, ".overlay(alignment: .bottom)")
     if ov is None or "ModePickerOverlay" not in ov or "zIndex" not in ov:
         errs.append(f"{path}: the hold picker must be a top-level RootView overlay with a zIndex")
-    elif not re.search(r"\bif\s+[^\n{]*pickerVisible", ov):
-        errs.append(f"{path}: the hold picker must be inside an `if ...pickerVisible` (not in the tree at opacity 0), "
-                    "so it does not exist before the hold or after the release")
+    elif not re.search(r"\bif\s+[^\n{]*(pickerVisible|pickerShown)", ov) or "pickerVisible" not in c:
+        errs.append(f"{path}: the hold picker must be inside an `if pickerShown` built from hold.pickerVisible (not in "
+                    "the tree at opacity 0), so it does not exist before the hold or after the release")
     root = block(c, "private func tabRoot")
     if root is None:
         errs.append(f"{path}: tabRoot not found")
@@ -199,6 +210,16 @@ def check_drive_view(path: str, src: str) -> list[str]:
             errs.append(f"{path}: the Stop stack must use ModeTabBarMetrics.sideMargin (same width as the pill)")
         if ".offset(" in stack or NEG_BOTTOM.search(stack):
             errs.append(f"{path}: no manual offsets or negative padding in the Stop stack")
+        if ".background(" in stack:
+            errs.append(f"{path}: the Stop stack must have no background: the live map runs full bleed behind it")
+    if screen is not None:
+        map_block = block(screen, "Map(position:")
+        if map_block is None or ".ignoresSafeArea(.container, edges: .bottom)" not in screen \
+                or "AccessibilityID.liveMap" not in screen:
+            errs.append(f"{path}: the live map must ignore the bottom container safe area (full bleed to the band) and "
+                        "carry AccessibilityID.liveMap")
+    if len(re.findall(r"ignoresSafeArea", c)) != 1:
+        errs.append(f"{path}: exactly one ignoresSafeArea (the live map's bottom edge); nothing else may go behind the band")
     if "MarkerDropVisibility.showsButton(session:" not in c:
         errs.append(f"{path}: Drop a marker must be gated by MarkerDropVisibility.showsButton(session:) (route and free drives)")
     report = block(c, "private var reportButton")
@@ -249,7 +270,7 @@ def check_editing(path: str, src: str) -> list[str]:
     return errs
 
 
-ALLOWED_BOTTOM_IGNORE = ("ModeTabBar.swift", "Theme.swift", "RootView.swift")
+ALLOWED_BOTTOM_IGNORE = ("ModeTabBar.swift", "Theme.swift", "RootView.swift", "DriveView.swift")
 IGNORE = re.compile(r"ignoresSafeArea\s*\(([^)]*)\)")
 
 
@@ -273,7 +294,7 @@ def check_ids(ids_src: str, ui_src: str, views: dict[str, str]) -> list[str]:
     app_ids = dict(ID_DECL.findall(ids_src))
     if not app_ids:
         return ["GhostLane/Logic/AccessibilityID.swift: no identifiers found"]
-    required = {"tabBar", "driveStopButton", "dropMarkerButton", "modeHoldOverlay", "driveStartButton"}
+    required = {"tabBar", "driveStopButton", "dropMarkerButton", "modeHoldOverlay", "driveStartButton", "liveMap"}
     for name in sorted(required - set(app_ids)):
         errs.append(f"AccessibilityID.{name} is required")
     used = "\n".join(blank(v) for v in views.values())
@@ -305,9 +326,16 @@ def check_ui_tests(ui_src: str) -> list[str]:
         ("UIID.driveStartButton", "find the idle Start button by identifier"),
         ("navigationBars[title]", "check the selected tab's screen is on screen (showTab)"),
         ("isHittable", "hittable checks"),
+        ("isSelected", "assert the selected tab button has the selected trait"),
+        ("press(forDuration", "a real press-and-hold"),
+        ("thenDragTo", "the hold-and-slide mode switch"),
+        ("-uitest-hold-linger-ms", "launch with the DEBUG hold linger"),
+        ("UIID.liveMap", "assert the live map runs behind the marker and Stop"),
     ):
         if needle not in ui_src:
             errs.append(f"GhostLaneUITests: {why} ({needle})")
+    if "DispatchQueue" in ui_src or "Thread." in ui_src:
+        errs.append("GhostLaneUITests: XCUI calls must stay on the main thread (no DispatchQueue / Thread)")
     for shot in ("drive-idle", "free-drive", "mode-hold-overlay", "history", "drive-detail-segments", "routes", "plan",
                  "markers"):
         if shot not in ui_src:
@@ -434,7 +462,9 @@ struct DriveView: View {
         content.toolbar(.hidden, for: .navigationBar).safeAreaInset(edge: .top) { compactTitle }
     }
     private func drivingScreen(_ s: Int) -> some View {
-        ZStack { map }
+        ZStack { Map(position: $cam) { }
+            .accessibilityIdentifier(AccessibilityID.liveMap)
+            .ignoresSafeArea(.container, edges: .bottom) }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             driveBottomStack
         }
@@ -468,7 +498,11 @@ enum ModeTabBarMetrics { static let sideMargin = CGFloat(DriveControlMetrics.sid
 struct ModeTabBar: View {
     var body: some View { pill.padding(.bottom, ModeTabBarMetrics.bottomPadding)
         .background(Theme.background.ignoresSafeArea(edges: .bottom)) }
-    private var pill: some View { HStack { }.accessibilityIdentifier(AccessibilityID.tabBar) }
+    private var pill: some View { HStack { }.accessibilityIdentifier(AccessibilityID.tabBar).id(tab) }
+    private func tabButton() -> some View {
+        let selected = TabBarHighlight.isHighlighted(item, selected: tab)
+        return Button { }.accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
 }
 struct ModePickerOverlay: View {
     var body: some View { HStack { }.accessibilityIdentifier(AccessibilityID.modeHoldOverlay) }
@@ -477,6 +511,7 @@ struct ModePickerOverlay: View {
 
 GOOD_ROOT = """
 struct RootView: View {
+    private var pickerShown: Bool { hold.pickerVisible || forcePickerVisible || lingerPicker }
     var body: some View {
         VStack(spacing: 0) {
             ZStack { tabRoot(.history) { A() } }
@@ -484,7 +519,7 @@ struct RootView: View {
         }
         .overlay(alignment: .bottom) {
             ZStack {
-                if hold.pickerVisible || forcePickerVisible {
+                if pickerShown {
                     ModePickerOverlay(hold: hold).zIndex(100)
                 }
             }
@@ -584,7 +619,7 @@ def self_test() -> int:
         "ZStack { tabs }\n        .safeAreaInset(edge: .bottom) { ModeTabBar(tab: $tab) }")), "VStack")
     expect("picker without zIndex", check_root("RootView.swift", GOOD_ROOT.replace(".zIndex(100)", "")), "zIndex")
     expect("picker always in tree", check_root("RootView.swift", GOOD_ROOT.replace(
-        "if hold.pickerVisible || forcePickerVisible {", "do {")), "pickerVisible")
+        "if pickerShown {", "do {")), "pickerVisible")
     expect("tab root not parked", check_root("RootView.swift", GOOD_ROOT.replace(
         ".offset(x: CGFloat(RootTabPresentation.xOffset(for: item, selected: tab)))", "")), "off screen")
     expect("tab root plain equality", check_root("RootView.swift", GOOD_ROOT.replace(
@@ -620,13 +655,14 @@ struct DriveDetailView {
 
     ids = ('enum AccessibilityID {\n static let tabBar = "tabBar"\n static let driveStopButton = "driveStopButton"\n'
            ' static let dropMarkerButton = "dropMarkerButton"\n static let modeHoldOverlay = "modeHoldOverlay"\n'
-           ' static let driveStartButton = "driveStartButton"\n}')
+           ' static let driveStartButton = "driveStartButton"\n static let liveMap = "liveMap"\n}')
     ui = ('enum UIID {\n static let tabBar = "tabBar"\n static let driveStopButton = "driveStopButton"\n'
           ' static let dropMarkerButton = "dropMarkerButton"\n static let modeHoldOverlay = "modeHoldOverlay"\n'
-          ' static let driveStartButton = "driveStartButton"\n static let a = "tab.history"\n static let b = "tab.plan"\n static let c = "tab.drive"\n'
+          ' static let driveStartButton = "driveStartButton"\n static let liveMap = "liveMap"\n static let a = "tab.history"\n static let b = "tab.plan"\n static let c = "tab.drive"\n'
           ' static let d = "tab.markers"\n static let e = "tab.routes"\n}')
     views = {"V.swift": "AccessibilityID.tabBar AccessibilityID.driveStopButton AccessibilityID.dropMarkerButton "
-                        "AccessibilityID.modeHoldOverlay AccessibilityID.tab(item) AccessibilityID.driveStartButton"}
+                        "AccessibilityID.modeHoldOverlay AccessibilityID.tab(item) AccessibilityID.driveStartButton "
+                        "AccessibilityID.liveMap"}
     expect("good ids", check_ids(ids, ui, views), None)
     expect("unused id", check_ids(ids, ui, {"V.swift": views["V.swift"].replace("AccessibilityID.dropMarkerButton", "")}),
            "dropMarkerButton is declared but no view sets it")
@@ -665,9 +701,35 @@ struct DriveDetailView {
 
     expect("ui tests complete", check_ui_tests(
         "frame.intersects isHittable modeHoldOverlay .keepAlways pngRepresentation -uitest-demo -uitest-free-drive "
-        "UIID.driveStartButton navigationBars[title] "
+        "UIID.driveStartButton navigationBars[title] isSelected press(forDuration thenDragTo "
+        "-uitest-hold-linger-ms UIID.liveMap "
         "drive-idle free-drive mode-hold-overlay history drive-detail-segments routes plan markers"), None)
     expect("ui tests no frame check", check_ui_tests("isHittable modeHoldOverlay"), "intersect")
+    ui_ok = ("frame.intersects isHittable modeHoldOverlay .keepAlways pngRepresentation -uitest-demo -uitest-free-drive "
+             "UIID.driveStartButton navigationBars[title] isSelected press(forDuration thenDragTo "
+             "-uitest-hold-linger-ms UIID.liveMap "
+             "drive-idle free-drive mode-hold-overlay history drive-detail-segments routes plan markers")
+    expect("ui tests background thread", check_ui_tests(ui_ok + " DispatchQueue.global().async { }"), "main thread")
+    expect("ui tests no selected assert", check_ui_tests(ui_ok.replace("isSelected", "")), "selected trait")
+
+    # The pill: highlight source, no matched-geometry animation, a map behind the controls, no background on the stack.
+    expect("matched geometry", check_tabbar("ModeTabBar.swift", GOOD_BAR + "\nx.matchedGeometryEffect(id: 1, in: ns)\n"),
+           "matchedGeometryEffect")
+    expect("pill not re-created", check_tabbar("ModeTabBar.swift", GOOD_BAR.replace(".id(tab)", "")), ".id(tab)")
+    expect("highlight bypasses mapping", check_tabbar("ModeTabBar.swift", GOOD_BAR.replace("TabBarHighlight.isHighlighted", "isEq")),
+           "TabBarHighlight")
+    expect("no selected trait", check_tabbar("ModeTabBar.swift", GOOD_BAR.replace(".isSelected", ".isHeader")), ".isSelected")
+    expect("stack has background", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
+        "        .padding(.horizontal, ModeTabBarMetrics.sideMargin)\n    }\n    private var stopButton",
+        "        .padding(.horizontal, ModeTabBarMetrics.sideMargin)\n        .background(Theme.background)\n    }\n    private var stopButton")),
+           "no background")
+    expect("map not full bleed", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
+        ".ignoresSafeArea(.container, edges: .bottom)", "")), "full bleed")
+    expect("map without id", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
+        ".accessibilityIdentifier(AccessibilityID.liveMap)", "")), "liveMap")
+    expect("second ignore", check_drive_view("DriveView.swift", GOOD_DRIVE + "\nx.ignoresSafeArea()\n"), "exactly one ignoresSafeArea")
+    expect("picker ignores the hold", check_root("RootView.swift", GOOD_ROOT.replace(
+        "hold.pickerVisible || ", "")), "pickerVisible")
 
     if fails:
         print("check-layout --self-test: FAILED")

@@ -29,6 +29,27 @@ final class VisualGateTests: XCTestCase {
         XCTAssertTrue(AccessibilityID.all.contains(AccessibilityID.driveStartButton))
     }
 
+    /// The pill highlights exactly the selected tab, whatever the mode, hold or demo state (52333be showed Drive
+    /// highlighted over every other tab).
+    func testPillHighlightsExactlyTheSelectedTab() {
+        for selected in RootTab.allCases {
+            XCTAssertEqual(TabBarHighlight.highlighted(selected: selected), [selected])
+            for item in RootTab.allCases {
+                XCTAssertEqual(TabBarHighlight.isHighlighted(item, selected: selected), item == selected)
+            }
+        }
+        for selected in RootTab.allCases where selected != .drive {
+            XCTAssertFalse(TabBarHighlight.isHighlighted(.drive, selected: selected),
+                           "Drive is not highlighted while \(selected) is selected")
+        }
+        XCTAssertTrue(TabBarHighlight.isHighlighted(.drive, selected: .drive))
+    }
+
+    func testLiveMapHasAStableIdentifier() {
+        XCTAssertEqual(AccessibilityID.liveMap, "liveMap")
+        XCTAssertTrue(AccessibilityID.all.contains(AccessibilityID.liveMap))
+    }
+
     /// 7540dc0 showed the Drive root over History, Routes, Plan and Markers: for every selection exactly one root is
     /// on screen and every other root is parked far off screen.
     func testExactlyOneRootIsVisibleForEverySelection() {
@@ -88,6 +109,18 @@ final class VisualGateTests: XCTestCase {
         XCTAssertFalse(UITestLaunch.wantsFreeDrive(["-uitest-free-drive"]))
         XCTAssertTrue(UITestLaunch.wantsFreeDrive(["-uitest-demo", "-uitest-free-drive"]))
         XCTAssertTrue(UITestLaunch.wantsModePicker(["-uitest-show-mode-picker"]))
+    }
+
+    func testHoldLingerIsADemoOnlyArgumentWithAPositiveValue() {
+        let arg = "-uitest-hold-linger-ms"
+        XCTAssertNil(UITestLaunch.holdLingerMilliseconds([]))
+        XCTAssertNil(UITestLaunch.holdLingerMilliseconds([arg, "1500"]), "needs -uitest-demo")
+        XCTAssertEqual(UITestLaunch.holdLingerMilliseconds(["-uitest-demo", arg, "1500"]), 1500)
+        XCTAssertNil(UITestLaunch.holdLingerMilliseconds(["-uitest-demo", arg]), "value missing")
+        XCTAssertNil(UITestLaunch.holdLingerMilliseconds(["-uitest-demo", arg, "abc"]))
+        XCTAssertNil(UITestLaunch.holdLingerMilliseconds(["-uitest-demo", arg, "0"]))
+        XCTAssertNil(UITestLaunch.holdLingerMilliseconds(["-uitest-demo", arg, "-5"]))
+        XCTAssertEqual(UITestLaunch.holdLingerMilliseconds(["-uitest-demo", arg, "999999"]), 10_000, "capped")
     }
 
     func testDemoFixesMoveEastOncePerSecond() {

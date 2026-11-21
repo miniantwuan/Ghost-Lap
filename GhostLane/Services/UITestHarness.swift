@@ -16,9 +16,19 @@ enum UITestHarness {
 
     /// An in-memory container with demo data, for `AppStore` when `-uitest-demo` is set.
     static func makeDemoContainer(schema: Schema) throws -> ModelContainer {
+        resetPreferences()
         let container = try ModelContainer(for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         seed(container.mainContext)
         return container
+    }
+
+    /// Every demo launch starts as a fresh install for the settings the UI tests change (the mode picker test
+    /// switches to Walk/Run), so tests never depend on each other or on an earlier failed run.
+    static func resetPreferences() {
+        let defaults = UserDefaults.standard
+        for key in [AppMode.storageKey, AppMode.legacyStorageKey, MapOrientation.storageKey] {
+            defaults.removeObject(forKey: key)
+        }
     }
 
     static func seed(_ context: ModelContext) {

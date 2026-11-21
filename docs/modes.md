@@ -152,7 +152,8 @@ breadcrumb spacing.
   or a free drive (`MarkerDropVisibility.showsButton(session:tab:)`, judged from the running session's mode). It is
   hidden on the idle Drive screen, on every other tab, and during a walk/run or track session. It sits in one stack
   above Stop (56 pt each, 8 pt apart, the tab pill's 24 pt side margins), a bottom `safeAreaInset` of DriveView's live
-  screen. RootView stacks the tab content and the tab band in a VStack, so the band has a real, positive height
+  screen with no background: the live map is full bleed behind them, down to the top of the band (only the map
+  ignores the bottom container safe area, so the Apple Maps logo and Legal link stay above the buttons). RootView stacks the tab content and the tab band in a VStack, so the band has a real, positive height
   (8 pt gap + 66 pt pill + 20 pt to the screen edge, 12 pt without a home indicator) and every tab ends above it;
   there is no negative padding and no manual offset. The hold picker (Drive / Walk/Run / Track) is a RootView
   overlay with a zIndex, above all content and the band; it is in the view tree only while the center tab is held
@@ -163,7 +164,13 @@ breadcrumb spacing.
   (in-memory demo routes, drives one, two, three and four weeks back at the same time of day so the Drive card has a
   prediction on any weekday or weekend, a segment and markers; the Allow-location card is hidden; `-uitest-free-drive` adds a free drive fed by scripted
   fixes, no GPS). It asserts Stop and Drop a marker are hittable and clear of the tab bar, and that the hold picker
-  exists while the center tab is held and is gone after release, and saves PNG screenshots of every main screen.
+  exists after a REAL hold on the center tab (a plain tap must not show it) and is gone afterwards, that holding and
+  sliding onto Walk/Run changes the center tab to Walk (and back to Drive), that the pill's highlight follows each tab
+  (the selected button has the selected trait, Drive does not, and the accent pixels agree), that the live map runs behind
+  Drop a marker and Stop, and saves PNG screenshots of every main screen. All XCUI calls run on the main thread and every
+  test launches its own app. The DEBUG-only `-uitest-hold-linger-ms N` keeps the picker visible N ms after a real hold
+  ends (so the main-thread test can look at it); each demo launch also resets the saved mode, so Walk never leaks
+  between tests.
   Codemagic workflow `ios-ui-screenshots` runs it on a 6.1-inch simulator (no signing); the PNGs, screenshots.zip
   and UITestResults.xcresult are on the build page under Artifacts.
 - Spoken marker warnings and the warning cards are off during a walk or run (and when Walk or Run is selected).

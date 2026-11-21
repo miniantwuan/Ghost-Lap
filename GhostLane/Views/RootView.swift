@@ -39,11 +39,15 @@ struct RootView: View {
     /// drawn as a top-level overlay of this view, above everything.
     @State private var hold = TabHoldMachine()
     @State private var chipFrames: [AppMode: CGRect] = [:]
+    /// DEBUG UI tests only (`-uitest-hold-linger-ms`): the picker stays up briefly after a real hold ends.
+    @State private var lingerPicker = false
 
     private var displayedMode: AppMode {
         ModeTabBar.displayedMode(sessionActive: coordinator.active != nil,
                                  sessionMode: coordinator.sessionMode.appMode, modeRaw: modeRaw)
     }
+
+    private var pickerShown: Bool { hold.pickerVisible || forcePickerVisible || lingerPicker }
 
     /// DEBUG UI tests only: keep the picker visible for a still screenshot (`-uitest-show-mode-picker`).
     private var forcePickerVisible: Bool {
@@ -85,7 +89,7 @@ struct RootView: View {
             // In the tree only while held (or forced for a screenshot): an `if`, not opacity, so it does not exist
             // before the hold or after the release.
             ZStack {
-                if hold.pickerVisible || forcePickerVisible {
+                if pickerShown {
                     ModePickerOverlay(hold: hold, mode: displayedMode)
                         .padding(.horizontal, ModeTabBarMetrics.sideMargin)
                         .padding(.bottom, ModeTabBarMetrics.pickerBottomOffset)
@@ -93,7 +97,7 @@ struct RootView: View {
                         .zIndex(100)
                 }
             }
-            .animation(.easeOut(duration: 0.18), value: hold.pickerVisible)
+            .animation(.easeOut(duration: 0.18), value: pickerShown)
         }
         .ignoresSafeArea(.container, edges: .bottom)
         .coordinateSpace(.named(ModeTabBar.space))
@@ -107,6 +111,17 @@ struct RootView: View {
             }
             #if DEBUG
             UITestHarness.startIfRequested(coordinator: coordinator)
+            #endif
+        }
+        .onChange(of: hold.pickerVisible) { wasVisible, isVisible in
+            #if DEBUG
+            // A hold just ended (the picker WAS shown because of a real hold): linger for UI tests. A tap never gets here.
+            if isVisible {
+                lingerPicker = false
+            } else if wasVisible, let ms = UITestLaunch.holdLingerMs {
+                lingerPicker = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(ms)) { lingerPicker = false }
+            }
             #endif
         }
         .onChange(of: scenePhase) { _, newPhase in

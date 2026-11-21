@@ -6,6 +6,7 @@ enum UIID {
     static let tabBar = "tabBar"
     static let driveStopButton = "driveStopButton"
     static let dropMarkerButton = "dropMarkerButton"
+    static let liveMap = "liveMap"
     static let modeHoldOverlay = "modeHoldOverlay"
     static let driveStartButton = "driveStartButton"
     static let historyDriveRow = "historyDriveRow"
@@ -19,7 +20,11 @@ enum UIID {
 
 /// Visual gate for the ios-ui-screenshots Codemagic workflow: launches the app on a 6.1" iPhone simulator with
 /// seeded demo data (`-uitest-demo`, DEBUG builds only), saves a PNG of every main screen, and fails if Stop or
-/// Drop a marker touch the tab bar or if the center-tab hold picker does not show while held.
+/// Drop a marker touch the tab bar, if the live map does not run behind them, if the pill's highlight does not follow
+/// the selected tab, or if a real hold on the center tab does not show / switch the mode picker.
+///
+/// Every XCUI call runs on the main thread (XCUICoordinate.press(forDuration:) raises "Must be called on the main
+/// thread" otherwise), and every test launches its own app, so one test can never affect another.
 ///
 /// Screenshots are XCTAttachments (lifetime .keepAlways, inside the .xcresult) and are also written as PNGs to
 /// $SCREENSHOT_DIR (xcodebuild passes TEST_RUNNER_SCREENSHOT_DIR through), falling back to the temp directory.
@@ -55,33 +60,78 @@ final class GhostLaneScreenshotTests: XCTestCase {
         assertClear(stop, of: bar, "Stop")
         assertClear(marker, of: bar, "Drop a marker")
         XCTAssertLessThanOrEqual(marker.frame.maxY, stop.frame.minY + 0.5, "marker sits above Stop, not on it")
+        // The live map is full bleed: it runs down behind the marker and Stop to the top of the tab band (no dark strip).
+        let map = element(app, UIID.liveMap)
+        XCTAssertTrue(map.waitForExistence(timeout: 5), "live map exists")
+        XCTAssertGreaterThanOrEqual(map.frame.maxY, marker.frame.maxY,
+                                    "map \(map.frame) runs behind Drop a marker \(marker.frame)")
+        XCTAssertGreaterThanOrEqual(map.frame.maxY, stop.frame.maxY, "map runs behind Stop \(stop.frame)")
+        XCTAssertGreaterThanOrEqual(map.frame.maxY, bar.frame.minY - 1,
+                                    "map reaches the top of the tab band \(bar.frame)")
+        XCTAssertLessThanOrEqual(map.frame.maxY, bar.frame.minY + 1, "map does not go behind the tab band")
         XCTAssertTrue(stop.isHittable, "Stop is hittable")
         XCTAssertTrue(marker.isHittable, "Drop a marker is hittable")
     }
 
-    /// A real hold: the press runs on a background queue while the main thread checks the picker mid-gesture.
-    func test03HoldShowsThePickerWhileHeldAndHidesItOnRelease() throws {
-        let app = launch()
+    /// A plain tap on the center tab must NOT show the hold picker (only a real hold, 0.4 s, does).
+    func test03aTapDoesNotShowThePicker() throws {
+        let app = launch(["-uitest-hold-linger-ms", "\(lingerMs)"])
         let center = element(app, UIID.tabDrive)
         let overlay = element(app, UIID.modeHoldOverlay)
         XCTAssertTrue(center.waitForExistence(timeout: 10))
-        // The picker is not in the view tree at all until the hold fires.
+        XCTAssertFalse(overlay.exists, "picker does not exist before any hold")
+        center.tap()
+        XCTAssertFalse(overlay.waitForExistence(timeout: 2), "a plain tap does not show the picker (not even lingering)")
+    }
+
+    /// A REAL hold on the center tab (press-and-hold on the main thread) shows the picker; it lingers `lingerMs` after
+    /// the release (DEBUG `-uitest-hold-linger-ms`, only ever started by a real hold) and then goes away.
+    func test03bHoldShowsThePickerAndItGoesAway() throws {
+        let app = launch(["-uitest-hold-linger-ms", "\(lingerMs)"])
+        let center = element(app, UIID.tabDrive)
+        let overlay = element(app, UIID.modeHoldOverlay)
+        XCTAssertTrue(center.waitForExistence(timeout: 10))
         XCTAssertFalse(overlay.exists, "picker does not exist before the hold")
-        let target = center.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        let released = expectation(description: "press released")
-        DispatchQueue.global(qos: .userInitiated).async {
-            target.press(forDuration: 4.0)
-            released.fulfill()
-        }
-        XCTAssertTrue(overlay.waitForExistence(timeout: 3.5), "picker shows while the center tab is held")
+        center.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.0)
+        XCTAssertTrue(overlay.waitForExistence(timeout: 3), "picker shows after a real hold on the center tab")
         snap("03-mode-hold-overlay-live")
         let bar = element(app, UIID.tabBar)
-        if bar.exists {
-            XCTAssertLessThanOrEqual(overlay.frame.maxY, bar.frame.minY + 0.5, "picker sits above the tab bar")
+        XCTAssertLessThanOrEqual(overlay.frame.maxY, bar.frame.minY + 0.5, "picker sits above the tab bar")
+        XCTAssertEqual(center.label, "Drive", "releasing a hold in place does not change the mode")
+        waitUntilGone(overlay, timeout: 15, "picker goes away after the linger")
+    }
+
+    /// Hold the center tab and slide onto the Walk chip: the mode becomes Walk (the center tab says "Walk"), then the
+    /// same gesture onto the Drive chip brings it back.
+    func test03cHoldAndSlideSwitchesTheMode() throws {
+        let app = launch(["-uitest-hold-linger-ms", "\(lingerMs)"])
+        let center = element(app, UIID.tabDrive)
+        let overlay = element(app, UIID.modeHoldOverlay)
+        XCTAssertTrue(center.waitForExistence(timeout: 10))
+        XCTAssertTrue(center.label.contains("Drive"), "starts in Drive (\(center.label))")
+        // First hold only to learn where the picker's chips are (its frame, while it lingers).
+        center.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.0)
+        XCTAssertTrue(overlay.waitForExistence(timeout: 3), "picker shows after a hold")
+        let frame = overlay.frame
+        waitUntilGone(overlay, timeout: 15, "picker goes away after the linger")
+        // The picker is `padding(6)` around three equal chips with 6 pt gaps: Drive, Walk/Run, Track.
+        let chipWidth = (frame.width - 12 - 12) / 3
+        func chipCenter(_ index: Int) -> CGVector {
+            CGVector(dx: frame.minX + 6 + CGFloat(index) * (chipWidth + 6) + chipWidth / 2, dy: frame.midY)
         }
-        wait(for: [released], timeout: 10)
-        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: overlay)
-        wait(for: [gone], timeout: 5)
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+
+        center.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.8, thenDragTo: origin.withOffset(chipCenter(1)))
+        XCTAssertTrue(waitForLabel(center, contains: "Walk"),
+                      "holding and sliding onto Walk/Run switches the mode (center tab label \(center.label))")
+        snap("03-mode-switched-to-walk")
+        waitUntilGone(overlay, timeout: 15, "picker goes away after the switch")
+
+        center.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.8, thenDragTo: origin.withOffset(chipCenter(0)))
+        XCTAssertTrue(waitForLabel(center, contains: "Drive"),
+                      "holding and sliding onto Drive switches back (center tab label \(center.label))")
     }
 
     /// Still screenshot of the picker (`-uitest-show-mode-picker` keeps it up); the live test above asserts the hold.
@@ -138,6 +188,9 @@ final class GhostLaneScreenshotTests: XCTestCase {
 
     // MARK: Helpers
 
+    /// How long the DEBUG picker lingers after a real hold, so the main-thread test can look at it.
+    private let lingerMs = 5000
+
     @discardableResult
     private func launch(_ extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
@@ -177,6 +230,56 @@ final class GhostLaneScreenshotTests: XCTestCase {
                       "\(title) screen is on screen (nav bar frame \(nav.frame), screen \(screen))")
         let driveStart = element(app, UIID.driveStartButton)
         XCTAssertFalse(driveStart.exists && driveStart.isHittable, "the Drive card must not cover \(title)")
+        // The pill's highlight follows the selection (52333be left it stuck on Drive over every other tab): the
+        // selected button has the selected trait and Drive does not, and the pixels agree (accent-colored label).
+        let selected = element(app, id)
+        let drive = element(app, UIID.tabDrive)
+        XCTAssertTrue(waitSelected(selected), "\(id) is the selected tab button")
+        XCTAssertFalse(drive.isSelected, "tab.drive must not be selected while \(title) is")
+        sleep(1)  // let the highlight settle before the pixels are read
+        let shot = XCUIScreen.main.screenshot()
+        let windowWidth = app.windows.firstMatch.frame.width
+        XCTAssertGreaterThan(accentPixels(in: selected.frame, of: shot, windowWidth: windowWidth), 25,
+                             "the pill highlights \(title) (accent label in \(selected.frame))")
+        XCTAssertLessThan(accentPixels(in: drive.frame, of: shot, windowWidth: windowWidth), 10,
+                          "the pill must not still highlight Drive while \(title) is shown")
+    }
+
+    private func waitSelected(_ e: XCUIElement, timeout: TimeInterval = 10) -> Bool {
+        let selected = expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: e)
+        return XCTWaiter().wait(for: [selected], timeout: timeout) == .completed
+    }
+
+    private func waitForLabel(_ e: XCUIElement, contains text: String, timeout: TimeInterval = 10) -> Bool {
+        let match = expectation(for: NSPredicate(format: "label CONTAINS %@", text), evaluatedWith: e)
+        return XCTWaiter().wait(for: [match], timeout: timeout) == .completed
+    }
+
+    private func waitUntilGone(_ e: XCUIElement, timeout: TimeInterval, _ message: String,
+                               file: StaticString = #filePath, line: UInt = #line) {
+        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: e)
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: timeout), .completed, message, file: file, line: line)
+    }
+
+    /// Counts pixels close to the app accent (about 125, 245, 224) inside `frame` (points) of a screenshot.
+    private func accentPixels(in frame: CGRect, of shot: XCUIScreenshot, windowWidth: CGFloat) -> Int {
+        guard let cg = shot.image.cgImage, windowWidth > 0 else { return 0 }
+        let scale = CGFloat(cg.width) / windowWidth
+        let rect = CGRect(x: frame.minX * scale, y: frame.minY * scale, width: frame.width * scale,
+                          height: frame.height * scale).integral.intersection(CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+        guard !rect.isNull, rect.width >= 1, rect.height >= 1, let crop = cg.cropping(to: rect) else { return 0 }
+        let w = crop.width, h = crop.height
+        var data = [UInt8](repeating: 0, count: w * h * 4)
+        guard let ctx = CGContext(data: &data, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return 0 }
+        ctx.draw(crop, in: CGRect(x: 0, y: 0, width: w, height: h))
+        var count = 0
+        for i in stride(from: 0, to: data.count, by: 4) {
+            let r = Int(data[i]), g = Int(data[i + 1]), b = Int(data[i + 2])
+            if (95...155).contains(r) && g >= 205 && b >= 185 && b <= 245 { count += 1 }
+        }
+        return count
     }
 
     private func waitHittable(_ e: XCUIElement, timeout: TimeInterval = 10) -> Bool {

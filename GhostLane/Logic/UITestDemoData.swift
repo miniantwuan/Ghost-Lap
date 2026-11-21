@@ -11,9 +11,22 @@ enum UITestLaunch {
     /// Keep the center-tab mode picker visible, for a still screenshot.
     static let showModePickerArgument = "-uitest-show-mode-picker"
 
+    /// `-uitest-hold-linger-ms 1500`: after a REAL hold (the 0.4 s long press reached) ends, keep the picker up this
+    /// many milliseconds, so a UI test can look at it from the main thread. A short tap never shows it.
+    static let holdLingerArgument = "-uitest-hold-linger-ms"
+
     static func isDemo(_ arguments: [String]) -> Bool { arguments.contains(demoArgument) }
     static func wantsFreeDrive(_ arguments: [String]) -> Bool { isDemo(arguments) && arguments.contains(freeDriveArgument) }
     static func wantsModePicker(_ arguments: [String]) -> Bool { arguments.contains(showModePickerArgument) }
+
+    /// The linger in milliseconds, or nil. Only honored with `-uitest-demo`; capped at 10 s.
+    static func holdLingerMilliseconds(_ arguments: [String]) -> Int? {
+        guard isDemo(arguments), let i = arguments.firstIndex(of: holdLingerArgument), i + 1 < arguments.count,
+              let ms = Int(arguments[i + 1]), ms > 0 else { return nil }
+        return min(ms, 10_000)
+    }
+
+    static var holdLingerMs: Int? { holdLingerMilliseconds(ProcessInfo.processInfo.arguments) }
 
     static var isUITest: Bool { isDemo(ProcessInfo.processInfo.arguments) }
     static var freeDrive: Bool { wantsFreeDrive(ProcessInfo.processInfo.arguments) }

@@ -292,7 +292,12 @@ struct DriveView: View {
             .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
             .mapControlVisibility(.hidden)
             .accessibilityLabel("Live drive map")
+            .accessibilityIdentifier(AccessibilityID.liveMap)
             .allowsHitTesting(false)
+            // Full bleed: the map runs down to the top of the tab band, behind Drop a marker and Stop. Ignoring the
+            // bottom container safe area extends it under the bottom inset below; the map's own safe-area insets
+            // then still lift the Apple Maps logo and Legal link above the buttons, so the attribution stays readable.
+            .ignoresSafeArea(.container, edges: .bottom)
 
             VStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 10) {
@@ -328,9 +333,10 @@ struct DriveView: View {
                 Spacer(minLength: 0)
             }
         }
-        // Drop a marker above Stop, both the width of the tab pill (same side margins), as a bottom safe-area
-        // inset of the live screen: the map and cards end above it, and the tab root's frame ends at the band
-        // (RootView VStack), so the stack can never sit on or behind the pill. No offsets or spacer math.
+        // Drop a marker above Stop, both the width of the tab pill (same side margins), as a bottom safe-area inset
+        // of the live screen with NO background: the cards stay above it and the full-bleed map shows behind it.
+        // The tab root's frame ends at the top of the band (RootView VStack), so the stack ends at the band and can
+        // never sit on or behind the pill. No offsets or spacer math.
         .safeAreaInset(edge: .bottom, spacing: 0) {
             driveBottomStack
         }
@@ -517,7 +523,6 @@ struct DriveView: View {
         .padding(.top, CGFloat(DriveControlMetrics.stackSpacing))
         .padding(.bottom, CGFloat(DriveControlMetrics.stackSpacing))
         .frame(maxWidth: .infinity)
-        .background(Theme.background)
     }
 
     /// Normal-height Stop (56 pt) as wide as the tab pill: the parent stack has the pill's side margins.

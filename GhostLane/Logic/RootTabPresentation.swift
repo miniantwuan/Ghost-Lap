@@ -22,3 +22,13 @@ enum RootTabPresentation {
         isVisible(item, selected: selected) ? 0 : hiddenOffset
     }
 }
+
+/// Which tab button the pill highlights (teal icon and label, dark capsule, `.isSelected` trait): only the button of
+/// the selected tab, never Drive by default. The highlight and the visible root come from the one `tab` selection.
+enum TabBarHighlight {
+    static func isHighlighted(_ item: RootTab, selected: RootTab) -> Bool { item == selected }
+
+    static func highlighted(selected: RootTab) -> [RootTab] {
+        RootTab.allCases.filter { isHighlighted($0, selected: selected) }
+    }
+}

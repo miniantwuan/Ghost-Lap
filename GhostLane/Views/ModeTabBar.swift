@@ -80,7 +80,6 @@ struct ModeTabBar: View {
     var chipFrames: [AppMode: CGRect]
 
     @GestureState private var trackingHold = false
-    @Namespace private var tabNS
 
     /// Coordinate space shared by the hold gesture and the picker chips. RootView declares it.
     static let space = "modeTabBar"
@@ -105,7 +104,6 @@ struct ModeTabBar: View {
             .sensoryFeedback(.selection, trigger: hold.highlighted) { _, new in new != nil }
             .sensoryFeedback(.impact(weight: .light), trigger: hold.pickerVisible)
             .animation(.easeOut(duration: 0.18), value: hold.pickerVisible)
-            .animation(.easeInOut(duration: 0.2), value: tab)
             .accessibilityElement(children: .contain)
     }
 
@@ -123,10 +121,14 @@ struct ModeTabBar: View {
         .tabBarGlassChrome()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.tabBar)
+        // A new pill (new glass view, new labels) for every selection. In the 52333be simulator run the pill kept
+        // drawing Drive as selected while the content had switched; no animation or matched geometry is left
+        // that could hold the old highlight.
+        .id(tab)
     }
 
     private func tabButton(_ item: RootTab, title: String, systemImage: String) -> some View {
-        let selected = tab == item
+        let selected = TabBarHighlight.isHighlighted(item, selected: tab)
         return Button {
             tab = item
         } label: {
@@ -141,7 +143,7 @@ struct ModeTabBar: View {
     /// A real Button so a short tap always selects the Drive tab. The hold is a simultaneous gesture; after
     /// a completed hold `consumeTapSuppression()` drops the Button action.
     private var centerTab: some View {
-        let selected = tab == .drive
+        let selected = TabBarHighlight.isHighlighted(.drive, selected: tab)
         return Button {
             if hold.consumeTapSuppression() { return }
             tab = .drive
@@ -191,7 +193,6 @@ struct ModeTabBar: View {
                 Capsule()
                     .fill(Color.black.opacity(0.42))
                     .padding(.horizontal, 2)
-                    .matchedGeometryEffect(id: "selected-tab", in: tabNS)
             }
         }
         .contentShape(Capsule())
