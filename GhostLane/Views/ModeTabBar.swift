@@ -53,15 +53,6 @@ enum ModeTabBarMetrics {
     }
 }
 
-/// Chip frames in the tab bar's named coordinate space, for the long-press slide-to-pick gesture.
-/// (`onGeometryChange` is iOS 18, so this uses GeometryReader + PreferenceKey.)
-struct ModeChipFramesKey: PreferenceKey {
-    static let defaultValue: [AppMode: CGRect] = [:]
-    static func reduce(value: inout [AppMode: CGRect], nextValue: () -> [AppMode: CGRect]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
-    }
-}
-
 /// Floating glass capsule in an opaque bottom band. A plain tap on any item (including the center)
 /// selects that tab. A long-press (~0.4 s) on the center item shows the mode picker as a small capsule
 /// just above the band (overlay, so the bar's height never jumps) and releasing on a chip picks that
@@ -70,33 +61,16 @@ struct ModeChipFramesKey: PreferenceKey {
 /// TabView; this view is the bottom row of RootView's VStack. The picker itself (`ModePickerOverlay`) is drawn
 /// by RootView as a top-level overlay, so no band, clip or ZStack order can hide it.
 ///
-/// Inputs are PLAIN VALUES computed by RootView on every render (selected tab, displayed mode, hold phase), and every
-/// action is a closure back into RootView, which owns the state (tab, mode, hold machine, chip frames) and reads it
-/// live when the closure runs. No @Binding and no captured chip frames. In the 52333be and 58fa944 simulator runs the
-/// bar kept showing Drive selected and a hold-and-slide never committed (no chip ever highlighted) while RootView's
-/// content followed the tab: both are what a bar body stuck at its first render looks like (selection .drive, chip
-/// frames empty, because the picker is an `if` and reports its frames only after a hold starts). Plain values plus
-/// closures make the bar re-render with RootView every time, and the hold no longer depends on the bar's copy of the
-/// frames. A DEBUG probe (`debugBarState`) reports what this body last saw.
+/// The bar reads the shared `AppShellModel` from the environment (selected tab, mode, hold machine, chip frames), so
+/// Observation invalidates THIS body when the selection changes. 08413a1's DEBUG probes proved that RootView re-rendered
+/// (root.tab=history, 7 renders) while this body never ran again after launch (bar.tab=drive, 2 renders), with plain
+/// values and closures as inputs, so the bar no longer depends on its parent re-diffing it. A DEBUG probe
+/// (`debugBarState`) reports what this body last rendered.
 struct ModeTabBar: View {
-    /// The selected root tab, as RootView renders its content.
-    let selected: RootTab
-    /// The center tab's mode: the running session's mode, or the selected app mode.
-    let mode: AppMode
-    let sessionActive: Bool
-    /// Center-tab hold state (for the pressed look and haptics).
-    let holdPhase: TabHoldMachine.Phase
-    let highlightedChip: AppMode?
-    var onSelectTab: (RootTab) -> Void
-    /// The center Button's tap (RootView drops it right after a completed hold).
-    var onCenterTap: () -> Void
-    /// Every hold-gesture event; RootView runs `TabHoldMachine` with its live chip frames and commits the mode.
-    var onHoldEvent: (TabHoldMachine.Event) -> Void
-    /// The long press ended without completing (a short tap).
-    var onHoldTrackingEnded: () -> Void
-    var onSelectMode: (AppMode) -> Void
-
-    @GestureState private var trackingHold = false
+    @Environment(AppShellModel.self) private var shell
+    @Environment(DriveCoordinator.self) private var coordinator
+    /// DEBUG experiment C only (`-uitest-bar-variant C`): no `@GestureState` hold tracking and no `.sensoryFeedback`.
+    var plainHold = false
 
     /// Coordinate space shared by the hold gesture and the picker chips. RootView declares it.
     static let space = "modeTabBar"
@@ -107,7 +81,13 @@ struct ModeTabBar: View {
                                                        legacy: UserDefaults.standard.string(forKey: AppMode.legacyStorageKey))
     }
 
-    private var pickerVisible: Bool { holdPhase == .holding }
+    private var sessionActive: Bool { coordinator.active != nil }
+    private var mode: AppMode {
+        Self.displayedMode(sessionActive: sessionActive, sessionMode: coordinator.sessionMode.appMode,
+                           modeRaw: shell.modeRaw)
+    }
+    private var selected: RootTab { shell.tab }
+    private var holdPhase: TabHoldMachine.Phase { shell.hold.phase }
 
     var body: some View {
         pill
@@ -116,9 +96,9 @@ struct ModeTabBar: View {
             .padding(.bottom, ModeTabBarMetrics.bottomPadding)
             .frame(maxWidth: .infinity)
             .background(Theme.background.ignoresSafeArea(edges: .bottom))
-            .sensoryFeedback(.selection, trigger: highlightedChip) { _, new in new != nil }
-            .sensoryFeedback(.impact(weight: .light), trigger: pickerVisible)
-            .animation(.easeOut(duration: 0.18), value: pickerVisible)
+            .modifier(TabBarHaptics(enabled: !plainHold, highlighted: shell.hold.highlighted,
+                                    pickerVisible: shell.hold.pickerVisible))
+            .animation(.easeOut(duration: 0.18), value: shell.hold.pickerVisible)
             .accessibilityElement(children: .contain)
             #if DEBUG
             .background(alignment: .topLeading) { debugProbe }
@@ -132,6 +112,7 @@ struct ModeTabBar: View {
             UITestDebugProbe.element(
                 id: UITestDebugProbe.barID,
                 label: "bar.tab=\(selected.rawValue) bar.mode=\(mode.rawValue) bar.hold=\(holdPhase) "
+                    + "bar.variant=\(UITestLaunch.barVariantNow.rawValue) "
                     + "bar.renders=\(UITestDebugProbe.countBarRender())")
         }
     }
@@ -156,7 +137,7 @@ struct ModeTabBar: View {
     private func tabButton(_ item: RootTab, title: String, systemImage: String) -> some View {
         let selected = TabBarHighlight.isHighlighted(item, selected: self.selected)
         return Button {
-            onSelectTab(item)
+            shell.selectTab(item)
         } label: {
             tabLabel(title: title, systemImage: systemImage, selected: selected, emphasized: false)
         }
@@ -171,18 +152,13 @@ struct ModeTabBar: View {
     private var centerTab: some View {
         let selected = TabBarHighlight.isHighlighted(.drive, selected: self.selected)
         return Button {
-            onCenterTap()
+            shell.centerTapped()
         } label: {
             tabLabel(title: mode.tabTitle, systemImage: mode.systemImage, selected: selected, emphasized: true)
                 .opacity(holdPhase == .pressing ? 0.85 : 1)
         }
         .buttonStyle(.plain)
-        .simultaneousGesture(holdGesture)
-        .onChange(of: trackingHold) { _, tracking in
-            // Long-press cancelled before the sequence ended (a short tap): clear .pressing so the
-            // next gesture starts clean. A completed hold already went back to .idle in onEnded.
-            if !tracking { onHoldTrackingEnded() }
-        }
+        .modifier(CenterHoldGesture(plain: plainHold, onEvent: holdEvent, onTrackingEnded: { shell.holdTrackingEnded() }))
         .accessibilityElement(children: .ignore)
         .accessibilityIdentifier(AccessibilityID.tab(.drive))
         .accessibilityLabel(mode.title)
@@ -190,10 +166,10 @@ struct ModeTabBar: View {
                            ? "Current mode. Mode can't be changed while a session is running."
                            : "Opens the \(mode.title) tab. Use the actions to switch Drive, Walk/Run or Track.")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityAction { onSelectTab(.drive) }
-        .accessibilityAction(named: Text(AppMode.drive.switchActionName)) { onSelectMode(.drive) }
-        .accessibilityAction(named: Text(AppMode.onFoot.switchActionName)) { onSelectMode(.onFoot) }
-        .accessibilityAction(named: Text(AppMode.track.switchActionName)) { onSelectMode(.track) }
+        .accessibilityAction { shell.selectTab(.drive) }
+        .accessibilityAction(named: Text(AppMode.drive.switchActionName)) { select(.drive) }
+        .accessibilityAction(named: Text(AppMode.onFoot.switchActionName)) { select(.onFoot) }
+        .accessibilityAction(named: Text(AppMode.track.switchActionName)) { select(.track) }
     }
 
     private func tabLabel(title: String, systemImage: String, selected: Bool, emphasized: Bool) -> some View {
@@ -221,37 +197,101 @@ struct ModeTabBar: View {
         .contentShape(Capsule())
     }
 
-    private var holdGesture: some Gesture {
+    /// A hold-gesture event: the shared model runs the machine with its live chip frames; a release on a chip commits
+    /// the mode (refused while a session runs).
+    private func holdEvent(_ event: TabHoldMachine.Event) {
+        if let mode = shell.handleHold(event) { select(mode) }
+    }
+
+    private func select(_ newMode: AppMode) {
+        guard !sessionActive else { return }
+        shell.selectMode(newMode)
+    }
+}
+
+/// The center tab's long-press-then-slide gesture. TabHoldMachine ignores events that do not apply to its phase (a
+/// repeated pressBegan or holdReached), so every update is simply forwarded.
+enum CenterHoldGestureBuilder {
+    static let space = ModeTabBar.space
+
+    static func gesture() -> SequenceGesture<LongPressGesture, DragGesture> {
         LongPressGesture(minimumDuration: TabHoldMachine.holdDuration)
-            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.space)))
-            .onChanged { value in
-                // TabHoldMachine ignores events that do not apply to its phase (a repeated pressBegan or
-                // holdReached), so every update can simply be forwarded.
-                switch value {
-                case .first(true):
-                    onHoldEvent(.pressBegan)
-                case .second(true, let drag):
-                    onHoldEvent(.pressBegan)
-                    onHoldEvent(.holdReached)
-                    if let drag {
-                        onHoldEvent(.dragged(to: drag.location))
-                    }
-                default:
-                    break
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named(space)))
+    }
+
+    static func onChanged(_ value: SequenceGesture<LongPressGesture, DragGesture>.Value,
+                          onEvent: (TabHoldMachine.Event) -> Void) {
+        switch value {
+        case .first(true):
+            onEvent(.pressBegan)
+        case .second(true, let drag):
+            onEvent(.pressBegan)
+            onEvent(.holdReached)
+            if let drag {
+                onEvent(.dragged(to: drag.location))
+            }
+        default:
+            break
+        }
+    }
+
+    static func onEnded(_ value: SequenceGesture<LongPressGesture, DragGesture>.Value,
+                        onEvent: (TabHoldMachine.Event) -> Void) {
+        let point: CGPoint?
+        if case .second(true, let drag) = value {
+            point = drag?.location
+        } else {
+            point = nil
+        }
+        onEvent(.released(at: point))
+    }
+}
+
+/// Attaches the hold gesture to the center tab. The shipped path tracks the long press with `@GestureState` so a short
+/// tap clears `.pressing`; `plain` (DEBUG experiment C) attaches the same gesture without it.
+private struct CenterHoldGesture: ViewModifier {
+    let plain: Bool
+    let onEvent: (TabHoldMachine.Event) -> Void
+    let onTrackingEnded: () -> Void
+    @GestureState private var tracking = false
+
+    func body(content: Content) -> some View {
+        let base = CenterHoldGestureBuilder.gesture()
+        if plain {
+            content.simultaneousGesture(
+                base
+                    .onChanged { CenterHoldGestureBuilder.onChanged($0, onEvent: onEvent) }
+                    .onEnded { CenterHoldGestureBuilder.onEnded($0, onEvent: onEvent) })
+        } else {
+            content
+                .simultaneousGesture(
+                    base
+                        .onChanged { CenterHoldGestureBuilder.onChanged($0, onEvent: onEvent) }
+                        .updating($tracking) { _, state, _ in state = true }
+                        .onEnded { CenterHoldGestureBuilder.onEnded($0, onEvent: onEvent) })
+                .onChange(of: tracking) { _, isTracking in
+                    // Long-press cancelled before the sequence ended (a short tap): clear .pressing so the next
+                    // gesture starts clean. A completed hold already went back to .idle on release.
+                    if !isTracking { onTrackingEnded() }
                 }
-            }
-            .updating($trackingHold) { _, state, _ in
-                state = true
-            }
-            .onEnded { value in
-                let point: CGPoint?
-                if case .second(true, let drag) = value {
-                    point = drag?.location
-                } else {
-                    point = nil
-                }
-                onHoldEvent(.released(at: point))
-            }
+        }
+    }
+}
+
+/// Selection tick per chip and a light impact when the picker appears; off in DEBUG experiment C.
+private struct TabBarHaptics: ViewModifier {
+    let enabled: Bool
+    let highlighted: AppMode?
+    let pickerVisible: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .sensoryFeedback(.selection, trigger: highlighted) { _, new in new != nil }
+                .sensoryFeedback(.impact(weight: .light), trigger: pickerVisible)
+        } else {
+            content
+        }
     }
 }
 
@@ -262,6 +302,7 @@ struct ModeTabBar: View {
 struct ModePickerOverlay: View {
     let hold: TabHoldMachine
     let mode: AppMode
+    @Environment(AppShellModel.self) private var shell
 
     var body: some View {
         picker
@@ -302,9 +343,13 @@ struct ModePickerOverlay: View {
         .accessibilityLabel(chip.title)
         .accessibilityAddTraits(current ? [.isButton, .isSelected] : .isButton)
         .background(
+            // Chip frames go straight into the shared model (a preference from this overlay never reached RootView's
+            // onPreferenceChange in the 08413a1 run). The hold machine reads them when each drag event arrives.
             GeometryReader { proxy in
-                Color.clear.preference(key: ModeChipFramesKey.self,
-                                       value: [chip: proxy.frame(in: .named(ModeTabBar.space))])
+                let frame = proxy.frame(in: .named(ModeTabBar.space))
+                Color.clear
+                    .onAppear { shell.reportChipFrame(chip, frame) }
+                    .onChange(of: frame) { _, new in shell.reportChipFrame(chip, new) }
             }
         )
     }

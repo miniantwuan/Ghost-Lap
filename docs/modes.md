@@ -28,8 +28,9 @@ There are three app modes: **Drive**, **Walk/Run**, and **Track**. Walk and run 
   `.glassEffect(.regular, in: Capsule())`; otherwise `ultraThinMaterial`. The center item is a `Button` (tap
   always selects Drive) plus `.simultaneousGesture(LongPressGesture(minimumDuration: 0.4).sequenced(before:
   DragGesture(minimumDistance: 0)))`. After a completed hold, `TabHoldMachine.consumeTapSuppression()` drops the
-  Button action so the hold does not also switch tabs. The hold state machine is unit tested. Chip frames come from
-  a `GeometryReader` + `PreferenceKey`. The hit test is `ModePickerHitTest` (6 pt slop). Haptics are
+  Button action so the hold does not also switch tabs. The hold state machine is unit tested. Each chip reports its frame
+  into the shared `AppShellModel` (a `GeometryReader` background; no preference), and the hold machine reads them from
+  there. The hit test is `ModePickerHitTest` (6 pt slop). Haptics are
   `.sensoryFeedback(.selection)` / `.impact`. `ci/check-tabbar.py` fails if any `Views/*.swift` file uses
   `TabView` or `.tabItem`, or uses `glassEffect` outside `#available(iOS 26`.
 - **VoiceOver:** the center tab exposes actions named "Switch to Drive", "Switch to Walk/Run", "Switch to Track".
@@ -153,8 +154,10 @@ breadcrumb spacing.
   hidden on the idle Drive screen, on every other tab, and during a walk/run or track session. It sits in one stack
   above Stop (56 pt each, 8 pt apart, the tab pill's 24 pt side margins), a bottom `safeAreaInset` of DriveView's live
   screen with no background: the live map is full bleed behind them, down to the top of the band (only the map
-  ignores the bottom container safe area; its `.safeAreaPadding(.bottom, DriveControlMetrics.mapBottomPadding(...))`
-  keeps the Apple Maps logo and Legal link above Drop a marker). RootView stacks the tab content and the tab band in a VStack, so the band has a real, positive height
+  ignores the bottom container safe area). `.safeAreaPadding` on the Map shrank its frame (the 08413a1 run), and
+  ignoring the safe area gives MapKit no inset, so the map keeps its full height and Stop ends
+  `DriveControlMetrics.attributionClearance` (34 pt) above the band: the Apple Maps logo and Legal link show in that
+  strip under Stop. DEBUG experiment `-uitest-map-variant M1` tries `.contentMargins` on the Map with Stop at 8 pt. RootView stacks the tab content and the tab band in a VStack, so the band has a real, positive height
   (8 pt gap + 66 pt pill + 20 pt to the screen edge, 12 pt without a home indicator) and every tab ends above it;
   there is no negative padding and no manual offset. The hold picker (Drive / Walk/Run / Track) is a RootView
   overlay with a zIndex, above all content and the band; it is in the view tree only while the center tab is held
@@ -172,9 +175,12 @@ breadcrumb spacing.
   test launches its own app. The DEBUG-only `-uitest-hold-linger-ms N` keeps the picker visible N ms after a real hold
   ends (so the main-thread test can look at it); each demo launch also resets the saved mode, so Walk never leaks
   between tests. DEBUG probes `debugState` (RootView: tab, mode, hold, chip frames, render count, recent changes) and
-  `debugBarState` (what ModeTabBar's body last rendered) are attached to the tab and mode tests. ModeTabBar takes plain
-  values (selected tab, mode, hold phase) and closures; RootView owns the tab, mode and hold machine and runs the hold
-  with its live chip frames. Every scrolling tab root has a bottom content margin (`.tabRootScrollMargin()`), and a UI
+  `debugBarState` (what ModeTabBar's body last rendered) are attached to the tab and mode tests. The 08413a1 probes showed
+  RootView re-rendering while ModeTabBar's body never ran again, so the tab, mode, hold machine and chip frames live in
+  one `@Observable AppShellModel` (logic in the unit-tested `AppShellState`), injected with `.environment` and read by
+  the bar, the content and the picker directly (variant A, shipped). DEBUG experiments `-uitest-bar-variant B` (the bar
+  as a bottom `safeAreaInset` of the tab ZStack) and `C` (no `@GestureState`, no `.sensoryFeedback`) each have a UI test
+  (test11/12/13 `BarTracksSelection*`) asserting `bar.tab` follows `root.tab` after switching to History. Every scrolling tab root has a bottom content margin (`.tabRootScrollMargin()`), and a UI
   test scrolls History to the end and checks the last row is above the tab bar.
   Codemagic workflow `ios-ui-screenshots` runs it on a 6.1-inch simulator (no signing); the PNGs, screenshots.zip
   and UITestResults.xcresult are on the build page under Artifacts.

@@ -66,14 +66,21 @@ enum DriveControlMetrics {
     /// reach the pill.
     static var bottomStackHeight: Double { markerHeight + stackSpacing + stopHeight }
 
-    /// Extra room between the Apple Maps logo / Legal link and the top of the control stack.
-    static let attributionGap: Double = 4
+    /// Space under Stop on the live Drive screen, above the band. The live map is full bleed (it runs behind Drop a
+    /// marker and Stop to the top of the band) and MapKit draws its Apple Maps logo and Legal link at the map's bottom
+    /// edge, so Stop stops this far above the band and the attribution stays visible beneath it (Apple requires it).
+    /// 08413a1's `.safeAreaPadding` on the Map moved the attribution up but shrank the map's frame by the same amount.
+    static let attributionClearance: Double = 34
 
-    /// Bottom safe-area padding of the full-bleed live map: the laid-out control stack (Drop a marker when shown,
-    /// Stop, and the stack's 8 pt above and below) plus `attributionGap`, so MapKit places its logo and Legal link
-    /// above Drop a marker instead of under Stop (Apple requires the attribution to stay visible).
-    static func mapBottomPadding(markerVisible: Bool) -> Double {
-        (markerVisible ? markerHeight + stackSpacing : 0) + stopHeight + 2 * stackSpacing + attributionGap
+    /// Bottom padding of the marker + Stop stack.
+    static func stackBottomPadding(attributionBelowStop: Bool) -> Double {
+        attributionBelowStop ? attributionClearance : stackSpacing
+    }
+
+    /// The control stack's laid-out height (Drop a marker when shown, Stop, 8 pt above, `bottomPadding` below). Used by
+    /// the DEBUG M1 attribution experiment as its content margin.
+    static func controlsHeight(markerVisible: Bool, bottomPadding: Double) -> Double {
+        (markerVisible ? markerHeight + stackSpacing : 0) + stopHeight + stackSpacing + bottomPadding
     }
 }
 
@@ -100,7 +107,7 @@ enum DriveScreenBudget {
     /// Height left for the map between the stats card and the Drop a marker button.
     static var mapHeight: Double {
         screenHeight - safeTop - titleBar - tabBand - statsRow - DriveControlMetrics.bottomStackHeight
-            - DriveControlMetrics.stackSpacing
+            - DriveControlMetrics.stackSpacing - DriveControlMetrics.attributionClearance
     }
 }
 

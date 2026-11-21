@@ -69,20 +69,27 @@ final class GhostLaneScreenshotTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(map.frame.maxY, bar.frame.minY - 1,
                                     "map reaches the top of the tab band \(bar.frame)")
         XCTAssertLessThanOrEqual(map.frame.maxY, bar.frame.minY + 1, "map does not go behind the tab band")
-        // Apple requires the Maps logo and Legal link to stay visible: they must sit above Drop a marker. Soft: MapKit
-        // does not always expose the link to accessibility, so a missing element is reported, not failed.
-        let legal = app.links["Legal"].firstMatch
-        if legal.waitForExistence(timeout: 3) {
-            XCTAssertLessThanOrEqual(legal.frame.maxY, marker.frame.minY + 0.5,
-                                     "Legal link \(legal.frame) must sit above Drop a marker \(marker.frame)")
-        } else {
-            let note = XCTAttachment(string: "Legal link not exposed to accessibility; check 02-drive-free-drive.png by eye.")
-            note.name = "legal-link-not-found"
-            note.lifetime = .keepAlways
-            add(note)
-        }
-        XCTAssertTrue(stop.isHittable, "Stop is hittable")
-        XCTAssertTrue(marker.isHittable, "Drop a marker is hittable")
+        // Apple requires the Maps logo and Legal link to stay visible. Shipped layout: they sit at the map's bottom edge,
+        // in the clearance under Stop, so the Legal link must not touch Stop or the marker and must be above the band.
+        checkLegal(app, marker: marker, stop: stop, bar: bar, expectAboveMarker: false, name: "02")
+    }
+
+    /// DEBUG experiment M1: `.contentMargins` on the full-bleed map, Stop at the normal 8 pt. Passes only if MapKit
+    /// moves its logo and Legal link above Drop a marker while the map still runs behind the controls.
+    func test02bMapAttributionExperimentM1ContentMargins() throws {
+        let app = launch(["-uitest-free-drive", "-uitest-map-variant", "M1"])
+        tap(app, UIID.tabDrive)
+        let stop = element(app, UIID.driveStopButton)
+        let marker = element(app, UIID.dropMarkerButton)
+        let bar = element(app, UIID.tabBar)
+        XCTAssertTrue(stop.waitForExistence(timeout: 15))
+        XCTAssertTrue(marker.waitForExistence(timeout: 5))
+        sleep(2)
+        snap("02b-map-experiment-M1")
+        let map = element(app, UIID.liveMap)
+        XCTAssertTrue(map.waitForExistence(timeout: 5), "live map exists")
+        XCTAssertGreaterThanOrEqual(map.frame.maxY, marker.frame.maxY, "M1 map \(map.frame) runs behind the marker")
+        checkLegal(app, marker: marker, stop: stop, bar: bar, expectAboveMarker: true, name: "02b-M1")
     }
 
     /// A plain tap on the center tab must NOT show the hold picker (only a real hold, 0.4 s, does).
@@ -221,7 +228,69 @@ final class GhostLaneScreenshotTests: XCTestCase {
         XCTAssertTrue(last.isHittable, "the last drive row can be tapped")
     }
 
+    // MARK: Tab bar experiments (one CI run shows which layout keeps the bar in step with the selection)
+
+    /// A (shipped): the bar reads the shared @Observable AppShellModel from the environment, stacked in a VStack.
+    func test11BarTracksSelectionA_ObservableModel() throws {
+        assertBarTracksHistory(launch(), variant: "A")
+    }
+
+    /// B (DEBUG experiment): the same bar placed as a bottom safeAreaInset of the tab-root ZStack.
+    func test12BarTracksSelectionB_SafeAreaInset() throws {
+        assertBarTracksHistory(launch(["-uitest-bar-variant", "B"]), variant: "B")
+    }
+
+    /// C (DEBUG experiment): the bar without @GestureState hold tracking and without .sensoryFeedback.
+    func test13BarTracksSelectionC_NoGestureState() throws {
+        assertBarTracksHistory(launch(["-uitest-bar-variant", "C"]), variant: "C")
+    }
+
     // MARK: Helpers
+
+    private func assertBarTracksHistory(_ app: XCUIApplication, variant: String,
+                                        file: StaticString = #filePath, line: UInt = #line) {
+        tap(app, UIID.tabHistory)
+        let history = element(app, UIID.tabHistory)
+        let selected = waitSelected(history)
+        sleep(1)
+        let state = attachDebugState(app, "bar-variant-\(variant)")
+        snap("11-bar-variant-\(variant)")
+        XCTAssertTrue(state.contains("root.tab=history"), "variant \(variant): RootView switched (\(state))",
+                      file: file, line: line)
+        XCTAssertTrue(state.contains("bar.tab=history"), "variant \(variant): the bar re-rendered with History (\(state))",
+                      file: file, line: line)
+        XCTAssertTrue(selected, "variant \(variant): tab.history has the selected trait (\(state))", file: file, line: line)
+        XCTAssertFalse(element(app, UIID.tabDrive).isSelected, "variant \(variant): tab.drive is not selected (\(state))",
+                       file: file, line: line)
+    }
+
+    /// The Apple Maps Legal link (soft: MapKit does not always expose it; a missing link is reported, not failed).
+    private func checkLegal(_ app: XCUIApplication, marker: XCUIElement, stop: XCUIElement, bar: XCUIElement,
+                            expectAboveMarker: Bool, name: String,
+                            file: StaticString = #filePath, line: UInt = #line) {
+        let legal = app.links["Legal"].firstMatch
+        let note: String
+        if legal.waitForExistence(timeout: 3) {
+            note = "Legal \(legal.frame), marker \(marker.frame), Stop \(stop.frame), bar \(bar.frame)"
+            if expectAboveMarker {
+                XCTAssertLessThanOrEqual(legal.frame.maxY, marker.frame.minY + 0.5,
+                                         "\(name): Legal must sit above Drop a marker (\(note))", file: file, line: line)
+            } else {
+                XCTAssertFalse(legal.frame.intersects(stop.frame), "\(name): Stop covers Legal (\(note))",
+                               file: file, line: line)
+                XCTAssertFalse(legal.frame.intersects(marker.frame), "\(name): the marker covers Legal (\(note))",
+                               file: file, line: line)
+                XCTAssertLessThanOrEqual(legal.frame.maxY, bar.frame.minY + 0.5, "\(name): Legal above the band (\(note))",
+                                         file: file, line: line)
+            }
+        } else {
+            note = "Legal link not exposed to accessibility; check the \(name) screenshot by eye."
+        }
+        let attachment = XCTAttachment(string: note)
+        attachment.name = "legal-\(name)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
 
     /// Reads the DEBUG probes (`debugState` from RootView, `debugBarState` from ModeTabBar: what each body last
     /// rendered, render counts, recent tab/mode changes) and attaches them, so a failing run shows the truth.

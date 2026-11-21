@@ -45,16 +45,50 @@ final class VisualGateTests: XCTestCase {
         XCTAssertTrue(TabBarHighlight.isHighlighted(.drive, selected: .drive))
     }
 
-    /// The Apple Maps logo and Legal link sit above Drop a marker: the map's bottom padding covers the whole stack.
-    func testMapBottomPaddingClearsTheControlStack() {
-        let withMarker = DriveControlMetrics.mapBottomPadding(markerVisible: true)
-        let stopOnly = DriveControlMetrics.mapBottomPadding(markerVisible: false)
-        XCTAssertGreaterThanOrEqual(withMarker,
-                                    DriveControlMetrics.bottomStackHeight + 2 * DriveControlMetrics.stackSpacing)
-        XCTAssertEqual(withMarker - stopOnly, DriveControlMetrics.markerHeight + DriveControlMetrics.stackSpacing,
-                       accuracy: 1e-9)
-        XCTAssertGreaterThan(stopOnly, DriveControlMetrics.stopHeight)
+    /// Shipped map layout: Stop ends `attributionClearance` above the band so MapKit's logo and Legal link (at the
+    /// map's bottom edge) stay visible; the DEBUG M1 experiment keeps the normal 8 pt.
+    func testAttributionClearanceUnderStop() {
+        XCTAssertGreaterThanOrEqual(DriveControlMetrics.attributionClearance, 28)
+        XCTAssertEqual(DriveControlMetrics.stackBottomPadding(attributionBelowStop: true),
+                       DriveControlMetrics.attributionClearance)
+        XCTAssertEqual(DriveControlMetrics.stackBottomPadding(attributionBelowStop: false), DriveControlMetrics.stackSpacing)
+        XCTAssertEqual(DriveControlMetrics.controlsHeight(markerVisible: true, bottomPadding: 8)
+                       - DriveControlMetrics.controlsHeight(markerVisible: false, bottomPadding: 8),
+                       DriveControlMetrics.markerHeight + DriveControlMetrics.stackSpacing, accuracy: 1e-9)
+        XCTAssertGreaterThan(DriveScreenBudget.mapHeight, 250, "the live map still has room on a 6.1-inch phone")
         XCTAssertGreaterThan(TabRootScrollMetrics.bottomMargin, 0)
+    }
+
+    /// One shared model for the content and the bar: selection, center tap after a hold, hold-and-slide with the chip
+    /// frames reported by the picker, and the saved mode.
+    func testAppShellStateSelectionHoldAndMode() {
+        var shell = AppShellState()
+        XCTAssertEqual(shell.tab, .drive)
+        shell.selectTab(.history)
+        XCTAssertEqual(shell.tab, .history)
+        shell.centerTapped()
+        XCTAssertEqual(shell.tab, .drive, "a plain center tap opens Drive")
+
+        shell.selectTab(.plan)
+        shell.reportChipFrame(.drive, CGRect(x: 40, y: 710, width: 100, height: 52))
+        shell.reportChipFrame(.onFoot, CGRect(x: 150, y: 710, width: 100, height: 52))
+        shell.reportChipFrame(.track, CGRect(x: 260, y: 710, width: 100, height: 52))
+        XCTAssertEqual(shell.chipFrames.count, 3)
+        XCTAssertNil(shell.handleHold(.pressBegan))
+        XCTAssertNil(shell.handleHold(.holdReached))
+        XCTAssertTrue(shell.hold.pickerVisible)
+        XCTAssertNil(shell.handleHold(.dragged(to: CGPoint(x: 200, y: 736))))
+        XCTAssertEqual(shell.hold.highlighted, .onFoot)
+        XCTAssertEqual(shell.handleHold(.released(at: CGPoint(x: 200, y: 736))), .onFoot)
+        shell.centerTapped()
+        XCTAssertEqual(shell.tab, .plan, "the Button tap right after a completed hold is dropped")
+        shell.centerTapped()
+        XCTAssertEqual(shell.tab, .drive)
+
+        // A short press that never reaches the hold goes back to idle.
+        shell.handleHold(.pressBegan)
+        shell.holdTrackingEnded()
+        XCTAssertEqual(shell.hold.phase, .idle)
     }
 
     /// The exact event stream ModeTabBar forwards for a hold and slide onto Walk/Run commits Walk/Run when the machine
@@ -155,6 +189,18 @@ final class VisualGateTests: XCTestCase {
         XCTAssertNil(UITestLaunch.holdLingerMilliseconds(["-uitest-demo", arg, "0"]))
         XCTAssertNil(UITestLaunch.holdLingerMilliseconds(["-uitest-demo", arg, "-5"]))
         XCTAssertEqual(UITestLaunch.holdLingerMilliseconds(["-uitest-demo", arg, "999999"]), 10_000, "capped")
+    }
+
+    func testBarAndMapExperimentsAreDemoOnlyArguments() {
+        XCTAssertEqual(UITestLaunch.barVariant([]), .observable)
+        XCTAssertEqual(UITestLaunch.barVariant(["-uitest-bar-variant", "B"]), .observable, "needs -uitest-demo")
+        XCTAssertEqual(UITestLaunch.barVariant(["-uitest-demo", "-uitest-bar-variant", "B"]), .safeAreaInset)
+        XCTAssertEqual(UITestLaunch.barVariant(["-uitest-demo", "-uitest-bar-variant", "c"]), .noGestureState)
+        XCTAssertEqual(UITestLaunch.barVariant(["-uitest-demo", "-uitest-bar-variant", "Z"]), .observable)
+        XCTAssertEqual(UITestLaunch.barVariant(["-uitest-demo", "-uitest-bar-variant"]), .observable)
+        XCTAssertEqual(UITestLaunch.mapVariant(["-uitest-demo"]), .clearanceBelowStop)
+        XCTAssertEqual(UITestLaunch.mapVariant(["-uitest-demo", "-uitest-map-variant", "M1"]), .contentMargins)
+        XCTAssertEqual(UITestLaunch.mapVariant(["-uitest-map-variant", "M1"]), .clearanceBelowStop)
     }
 
     func testDemoFixesMoveEastOncePerSecond() {

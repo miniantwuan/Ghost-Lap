@@ -19,6 +19,7 @@
 		0CDBB9D5A8FBF3995539AEED /* HeatmapStrokeGeometryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 111219379BFCD64D914A8212 /* HeatmapStrokeGeometryTests.swift */;};
 		109DA19530FCE25AEA9E2C97 /* BackgroundSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91CFDAD2491C02143740075F /* BackgroundSessionTests.swift */;};
 		1462554EB73A08C5D880CB97 /* GPSQualityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EE3367376478BAFB0DEEE90 /* GPSQualityTests.swift */;};
+		15EC98D263A03F52C58232D6 /* AppShellState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 914A71CC3632CBB008F8F015 /* AppShellState.swift */;};
 		185C9CDE03A99F5CD0ADAE2F /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 758E4D5667A087F34814CDDF /* PrivacyInfo.xcprivacy */;};
 		1B46B674DC7AB357B3DFD54B /* DriveTrack.swift in Sources */ = {isa = PBXBuildFile; fileRef = D239C2D16CA434D5986348D6 /* DriveTrack.swift */;};
 		1BF8284A3C05382C19F16E1D /* SessionMarkers.swift in Sources */ = {isa = PBXBuildFile; fileRef = B22EAA632B2AEA5830F7F10A /* SessionMarkers.swift */;};
@@ -118,6 +119,7 @@
 		A12F5562AD6809F2D315CA62 /* TabHoldMachineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48B39A6A9339997DAC49221A /* TabHoldMachineTests.swift */;};
 		A6795676819B5BB39144E9C1 /* AdPlacementPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98D659F26C4D33136B0983D7 /* AdPlacementPolicyTests.swift */;};
 		A6BEA159B36B1D7E72A45775 /* RoutesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55D1FEE10278C8E751F17D38 /* RoutesView.swift */;};
+		AA5082196D9D3B1C841E917E /* AppShellModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33AF7C23F3A7EFDA705718CD /* AppShellModel.swift */;};
 		AA8BF9C1F1039520E0E9DD30 /* RemoveAdsEntitlement.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9EEC45E3717D5FE451BFD2A /* RemoveAdsEntitlement.swift */;};
 		ADEEB2574E29A51F032098C2 /* GeoMath.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5936CCEDF0D3ED7D09951D18 /* GeoMath.swift */;};
 		AFB2753922BC384B047D0120 /* StartDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = D59DE0F1069D6F8B8A013AFC /* StartDetector.swift */;};
@@ -223,6 +225,7 @@
 		32987F43DDD0B1F9570683FA /* SavedSegment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedSegment.swift; sourceTree = "<group>";};
 		32A8687F6D3EC3D817D02296 /* CrossingInterpolator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrossingInterpolator.swift; sourceTree = "<group>";};
 		32D63FD1CF1ABF68FACC7697 /* SpeedHeatmap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeedHeatmap.swift; sourceTree = "<group>";};
+		33AF7C23F3A7EFDA705718CD /* AppShellModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppShellModel.swift; sourceTree = "<group>";};
 		33D231EFE2D5923E1F63BE78 /* RemoveAdsEntitlementTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoveAdsEntitlementTests.swift; sourceTree = "<group>";};
 		362B87BB757DC953410C141F /* PoliceSightingV2.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PoliceSightingV2.swift; sourceTree = "<group>";};
 		37D303EDB0522DB92F1E488F /* PhoneLocationSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneLocationSource.swift; sourceTree = "<group>";};
@@ -284,6 +287,7 @@
 		8DFBAB86AA4A0E0584999953 /* AdUnitStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdUnitStore.swift; sourceTree = "<group>";};
 		8FEB35BBBF286508F04EDBF9 /* MapOrientationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapOrientationTests.swift; sourceTree = "<group>";};
 		912A6A79A979E2A796F00E55 /* MarkerTagTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkerTagTests.swift; sourceTree = "<group>";};
+		914A71CC3632CBB008F8F015 /* AppShellState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppShellState.swift; sourceTree = "<group>";};
 		91CFDAD2491C02143740075F /* BackgroundSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundSessionTests.swift; sourceTree = "<group>";};
 		968E015B7BC53080C064AFE6 /* TestFlightFixes2Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestFlightFixes2Tests.swift; sourceTree = "<group>";};
 		978F83B6A7FB2B3AD4EC20A7 /* FixFilterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FixFilterTests.swift; sourceTree = "<group>";};
@@ -561,6 +565,7 @@
 				4E211C93C9141BE40906743C /* AdUnitSelector.swift */,
 				5B943F2698B1C0503D6B3976 /* AlternateRoutes.swift */,
 				709D02791AC4CB9227569A9A /* AppMode.swift */,
+				914A71CC3632CBB008F8F015 /* AppShellState.swift */,
 				D952F8805007C41FF115C3A5 /* ColorContrast.swift */,
 				32A8687F6D3EC3D817D02296 /* CrossingInterpolator.swift */,
 				7BD306B119E82E6CF98F8719 /* DrivePolicy.swift */,
@@ -639,6 +644,7 @@
 			isa = PBXGroup;
 			children = (
 				079656DF270A551A2E614078 /* AdBannerSlot.swift */,
+				33AF7C23F3A7EFDA705718CD /* AppShellModel.swift */,
 				B1B69BD4AF5E0A3B67719886 /* DriveDetailView.swift */,
 				FEE894C66C72961CC4DE3768 /* DriveEditing.swift */,
 				2FD44DFA308478696BB7D3C7 /* DriveView.swift */,
@@ -820,6 +826,7 @@
 				975E6671DF1B9431C12A1281 /* AdUnitSelector.swift in Sources */,
 				E3DF33D482416BE0925E8C67 /* AlternateRoutes.swift in Sources */,
 				E16501C6A9954F1E57CB7EDE /* AppMode.swift in Sources */,
+				15EC98D263A03F52C58232D6 /* AppShellState.swift in Sources */,
 				CB9C6BAD0CF5CDA6470C79A8 /* ColorContrast.swift in Sources */,
 				9872987A85E959D87C6BDB1F /* CrossingInterpolator.swift in Sources */,
 				1D5831391A8BA8EDDBA2ACCD /* DrivePolicy.swift in Sources */,
@@ -899,6 +906,7 @@
 				B3F18530C46963B7072F1189 /* PurchaseStore.swift in Sources */,
 				3371EF82F0D4C245DD251F6D /* UITestHarness.swift in Sources */,
 				1DB769C95AD4086A49CBE68E /* AdBannerSlot.swift in Sources */,
+				AA5082196D9D3B1C841E917E /* AppShellModel.swift in Sources */,
 				860EA921476787A77D473E5D /* DriveDetailView.swift in Sources */,
 				987C8A3CBC83D2EACA4595EC /* DriveEditing.swift in Sources */,
 				BF9CE65774A52CF38F5062A4 /* DriveView.swift in Sources */,
