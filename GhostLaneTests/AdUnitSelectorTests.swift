@@ -18,7 +18,7 @@ final class AdUnitSelectorTests: XCTestCase {
     }
 
     func testIDs() {
-        XCTAssertEqual(AdUnitSelector.testBannerID, "ca-app-pub-3940256099942544/2934735716")
+        XCTAssertEqual(AdUnitSelector.testBannerID, "ca-app-pub-3940256099942544/2435281174")
         XCTAssertEqual(AdUnitSelector.productionBannerID, "ca-app-pub-7377182278016021/2226188484")
         XCTAssertTrue(AdUnitSelector.cacheKey.hasPrefix("ghostlane."))
     }

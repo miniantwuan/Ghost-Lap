@@ -15,8 +15,11 @@ enum AdEnvironment: String, CaseIterable {
 /// environments and any error get Google's test banner, so testers never see or tap live ads (AdMob invalid
 /// traffic). Pure and tested; the StoreKit call lives in Services/AdUnitStore.swift.
 enum AdUnitSelector {
-    /// Google's official test banner unit; serves "Test Ad" banners for any app ID.
-    static let testBannerID = "ca-app-pub-3940256099942544/2934735716"
+    /// Google's official anchored-adaptive banner test unit
+    /// (https://developers.google.com/admob/ios/test-ads). The older fixed-size banner
+    /// test unit serves 320x50 / 320x100 creatives that letterbox with black bars inside
+    /// an adaptive slot (Plan on 8c851ce). This unit is sized for adaptive requests.
+    static let testBannerID = "ca-app-pub-3940256099942544/2435281174"
     /// Ghost Lap's real banner unit (same AdMob publisher as `AdConfig.applicationID`).
     static let productionBannerID = "ca-app-pub-7377182278016021/2226188484"
 

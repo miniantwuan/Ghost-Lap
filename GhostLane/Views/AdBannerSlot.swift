@@ -99,8 +99,7 @@ private struct BannerContainer: UIViewRepresentable {
         let banner = BannerView(adSize: Self.size(width))
         banner.adUnitID = unitID
         banner.delegate = context.coordinator
-        // Theme.background, not the SDK's default black, so a narrower creative has no black bars.
-        banner.backgroundColor = UIColor(Theme.background)
+        Self.applyBackground(banner)
         context.coordinator.loadedWidth = Double(width)
         banner.load(AdsSDK.request())
         return banner
@@ -112,7 +111,7 @@ private struct BannerContainer: UIViewRepresentable {
         if banner.rootViewController == nil {
             banner.rootViewController = banner.window?.rootViewController
         }
-        banner.backgroundColor = UIColor(Theme.background)
+        Self.applyBackground(banner)
         let unitChanged = banner.adUnitID != unitID
         if unitChanged { banner.adUnitID = unitID }
         if unitChanged || AdPlacementPolicy.needsReload(loadedWidth: context.coordinator.loadedWidth, newWidth: Double(width)) {
@@ -133,6 +132,12 @@ private struct BannerContainer: UIViewRepresentable {
         size(width).size.height
     }
 
+    /// Theme.background, never the SDK's default black, so a narrower creative cannot show black bars.
+    static func applyBackground(_ banner: BannerView) {
+        banner.isOpaque = false
+        banner.backgroundColor = UIColor(Theme.background)
+    }
+
     final class Coordinator: NSObject, BannerViewDelegate {
         var onLoad: () -> Void
         var onFail: () -> Void
@@ -144,10 +149,12 @@ private struct BannerContainer: UIViewRepresentable {
         }
 
         func bannerViewDidReceiveAd(_ bannerView: BannerView) {
-            // Keep the request size even if the SDK reports a creative of a different size.
+            // Keep the request size even if the SDK reports a creative of a different size, and
+            // re-apply the background: the SDK can reset it to black when the creative arrives.
             if let width = loadedWidth {
                 bannerView.adSize = BannerContainer.size(CGFloat(width))
             }
+            BannerContainer.applyBackground(bannerView)
             onLoad()
         }
 

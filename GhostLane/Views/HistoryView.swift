@@ -304,7 +304,9 @@ struct DurationChart: View {
     let drives: [Drive]
     let mode: HistoryView.ChartMode
     let bestID: UUID
-    @ScaledMetric(relativeTo: .body) private var chartHeight: CGFloat = 268
+    /// 180 pt leaves the All-drives header and at least one drive row above the banner on a 6.1-inch
+    /// screen. 268 pt ended the visible area at the header once the banner took real height (8c851ce).
+    @ScaledMetric(relativeTo: .body) private var chartHeight: CGFloat = 180
 
     private struct Dot: Identifiable {
         let id: UUID

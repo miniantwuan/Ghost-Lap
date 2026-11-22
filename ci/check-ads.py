@@ -38,7 +38,13 @@ from pathlib import Path
 PRODUCT_ID = "com.ghostlane.mini.removeads"
 PRIVACY_URL = "https://miniantwuan.github.io/ghostlap-privacy/"
 GOOGLE_TEST_PUBLISHER = "ca-app-pub-3940256099942544"
-GOOGLE_TEST_BANNER = "ca-app-pub-3940256099942544/2934735716"
+# Anchored / inline adaptive banner test unit, not the fixed-size units
+# (…/2934735716 or …/6300978111) which return 320x50 / 320x100 creatives.
+GOOGLE_TEST_BANNER = "ca-app-pub-3940256099942544/2435281174"
+GOOGLE_FIXED_SIZE_TEST_BANNERS = (
+    "ca-app-pub-3940256099942544/2934735716",
+    "ca-app-pub-3940256099942544/6300978111",
+)
 # Ghost Lap's real AdMob IDs (Release builds).
 REAL_APP_ID = "ca-app-pub-7377182278016021~5835415952"
 REAL_BANNER = "ca-app-pub-7377182278016021/2226188484"
@@ -213,7 +219,10 @@ def run(repo: Path, release: bool) -> list[str]:
             if not re.fullmatch(r"ca-app-pub-\d{16}/\d{10}", unit):
                 errors.append(f"banner unit looks malformed: {unit}")
         if test_unit.group(1) != GOOGLE_TEST_BANNER:
-            errors.append(f"AdUnitSelector.testBannerID must be Google's test banner {GOOGLE_TEST_BANNER}")
+            errors.append(f"AdUnitSelector.testBannerID must be Google's anchored adaptive test banner {GOOGLE_TEST_BANNER}")
+        for fixed in GOOGLE_FIXED_SIZE_TEST_BANNERS:
+            if fixed in selector:
+                errors.append(f"AdUnitSelector.swift still references the fixed-size test unit {fixed}; use {GOOGLE_TEST_BANNER}")
         if real_unit.group(1).startswith(GOOGLE_TEST_PUBLISHER):
             errors.append("AdUnitSelector.productionBannerID must not be a Google test ID")
         if real_unit.group(1).split("/")[0] != app_id.group(1).split("~")[0]:

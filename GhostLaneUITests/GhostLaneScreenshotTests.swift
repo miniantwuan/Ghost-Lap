@@ -174,8 +174,8 @@ final class GhostLaneScreenshotTests: XCTestCase {
         let app = launch()
         showTab(app, UIID.tabHistory, title: "History")
         let root = tabRoot(app, UIID.rootHistory)
-        let row = inRoot(root, UIID.historyDriveRow, of: app)
-        XCTAssertTrue(row.waitForExistence(timeout: 10), "demo drives listed")
+        let row = scrollUntilHistoryRowExists(app, root: root)
+        XCTAssertTrue(row.waitForExistence(timeout: 2), "demo drives listed")
         snap("05-history")
         scrollUntilHittable(app, row, avoiding: element(app, UIID.tabBar))
         XCTAssertTrue(row.isHittable, "a drive row can be reached above the tab bar")
@@ -185,8 +185,8 @@ final class GhostLaneScreenshotTests: XCTestCase {
         let app = launch()
         showTab(app, UIID.tabHistory, title: "History")
         let root = tabRoot(app, UIID.rootHistory)
-        let row = inRoot(root, UIID.historyDriveRow, of: app)
-        XCTAssertTrue(row.waitForExistence(timeout: 10), "demo drives listed")
+        let row = scrollUntilHistoryRowExists(app, root: root)
+        XCTAssertTrue(row.waitForExistence(timeout: 2), "demo drives listed")
         scrollUntilHittable(app, row, avoiding: element(app, UIID.tabBar))
         XCTAssertTrue(row.isHittable, "a drive row can be tapped")
         row.tap()
@@ -225,8 +225,8 @@ final class GhostLaneScreenshotTests: XCTestCase {
         showTab(app, UIID.tabHistory, title: "History")
         let bar = element(app, UIID.tabBar)
         let root = tabRoot(app, UIID.rootHistory)
-        let row = inRoot(root, UIID.historyDriveRow, of: app)
-        XCTAssertTrue(row.waitForExistence(timeout: 10), "demo drives listed")
+        let row = scrollUntilHistoryRowExists(app, root: root)
+        XCTAssertTrue(row.waitForExistence(timeout: 2), "demo drives listed")
         let screen = app.windows.firstMatch.frame
         let list = visibleScroll(in: root, screen: screen)
         for _ in 0..<6 {
@@ -519,6 +519,23 @@ final class GhostLaneScreenshotTests: XCTestCase {
 
     /// Drags the lower part of the screen upward (above the tab band, and below the map on the drive detail, so the
     /// map does not take the drag) until `e` is hittable and clear of `bar`.
+    /// Swipes the on-screen History list (scoped to `root.history`) until a drive row exists in the tree.
+    /// After the banner took real height, a lazy List does not create off-screen rows, so a bare
+    /// `waitForExistence` on `historyDriveRow` timed out in test05 / test10 (8c851ce).
+    @discardableResult
+    private func scrollUntilHistoryRowExists(_ app: XCUIApplication, root: XCUIElement, limit: Int = 8) -> XCUIElement {
+        let screen = app.windows.firstMatch.frame
+        var row = inRoot(root, UIID.historyDriveRow, of: app)
+        if row.waitForExistence(timeout: 1) { return row }
+        let list = visibleScroll(in: root, screen: screen)
+        for _ in 0..<limit {
+            if list.exists { list.swipeUp() } else { root.swipeUp() }
+            row = inRoot(root, UIID.historyDriveRow, of: app)
+            if row.waitForExistence(timeout: 1) { return row }
+        }
+        return row
+    }
+
     private func scrollUntilHittable(_ app: XCUIApplication, _ e: XCUIElement, avoiding bar: XCUIElement? = nil) {
         var tries = 0
         while tries < 8 && (!e.isHittable || (bar.map { e.frame.intersects($0.frame) } ?? false)) {

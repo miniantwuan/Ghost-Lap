@@ -16,7 +16,7 @@
 
     | Build | Where it was installed (`AppTransaction` environment) | Banner |
     | --- | --- | --- |
-    | DEBUG (Xcode, simulator) | any | Google test `ca-app-pub-3940256099942544/2934735716` |
+    | DEBUG (Xcode, simulator) | any | Google adaptive test `ca-app-pub-3940256099942544/2435281174` |
     | Release | TestFlight (`sandbox`), Xcode StoreKit (`xcode`), unknown, unverified or error | Google test |
     | Release | App Store (`production`, verified) | real `ca-app-pub-7377182278016021/2226188484` |
 
@@ -101,7 +101,11 @@ same placements, same Remove Ads gating.
 ## Consistent strip and scroll clearance (after 3d7b1a4)
 
 The slot is locked to the anchored adaptive size (`currentOrientationAnchoredAdaptiveBanner`) at the screen's width,
-on `Theme.background`. It no longer grows to a creative's own size (a 320x100 test ad opened a taller strip with
-black bars on History). `.adBanner` stacks the slot in a `VStack` under the screen so it takes real height above the
-tab bar; a `safeAreaInset` left Plan's "Dashed line = arrival..." caption sitting under the banner. History, Routes
-and Plan (and the after-session summary) should all show the same full-width ~50–60 pt strip.
+on `Theme.background`. DEBUG and TestFlight now use Google's anchored-adaptive test unit
+(`ca-app-pub-3940256099942544/2435281174`). The older fixed-size test unit served a rotation of 320x50 / 320x100
+creatives: History and Routes could look like a full-width strip while Plan letterboxed the 320x100 creative with
+black bars, even with the slot height locked. The BannerView's `backgroundColor` is `Theme.background` (re-applied
+when an ad loads) so a narrower creative cannot show black. `.adBanner` stacks the slot in a `VStack` under the
+screen so it takes real height above the tab bar; a `safeAreaInset` left Plan's "Dashed line = arrival..." caption
+sitting under the banner. History, Routes and Plan (and the after-session summary) should all show the same
+full-width ~50–60 pt strip. The App Store path still uses the real banner unit.
