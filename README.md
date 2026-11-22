@@ -38,7 +38,7 @@ before, on the days and times you reported them.
    based only on your own markers. See [docs/markers.md](docs/markers.md).
 5. **UI** – dark ghost theme, `Info.plist` location string. Location is **While Using only**: Ghost Lap tracks only while it is open on screen.
 6. **Ads** – non-personalized AdMob banners on History, Routes, Plan and the after-session summary only (never on a live
-   screen or during a session), Remove Ads + Restore Purchases + Privacy Policy at the bottom of Routes. See [docs/ads.md](docs/ads.md).
+   screen or during a session), Remove Ads + Restore Purchases + Privacy Policy in Settings (gear on Routes). See [docs/ads.md](docs/ads.md).
 
 Tuning knobs live in `PredictionConfig` (`Logic/PredictionEngine.swift`) and `SightingAnalyzer`
 (`Logic/SightingAnalyzer.swift`).

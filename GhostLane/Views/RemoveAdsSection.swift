@@ -1,7 +1,7 @@
 import SwiftUI
 import StoreKit
 
-/// Routes tab, last section: Remove Ads ($0.99, non-consumable), Restore Purchases and the Privacy Policy link.
+/// Settings, last section: Remove Ads ($0.99, non-consumable), Restore Purchases and the Privacy Policy link.
 /// Buying and restoring are off while a session is being timed (no tapping through store sheets while driving).
 struct RemoveAdsSection: View {
     let locked: Bool

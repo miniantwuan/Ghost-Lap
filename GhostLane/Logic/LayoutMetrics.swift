@@ -41,16 +41,26 @@ enum TabBarPlacement {
     }
 }
 
-/// Shared sizes for the live Drive screen, tied to the tab pill so the controls line up.
+/// Shared sizes for the live Drive screen.
+///
+/// Drop a marker and Stop are two compact buttons side by side in the live map's bottom-right corner (marker first,
+/// then Stop), transparent over the map and above the tab band. The map has no content margins, so MapKit keeps the
+/// Apple Maps logo and Legal link at its default bottom-left, clear of the buttons (Anthony: stop moving the logo).
 enum DriveControlMetrics {
     /// Side margin of the tab pill (`ModeTabBarMetrics.sideMargin` is built from this, so there is one number).
     static let sideMargin: Double = TabBarLabelLayout.sideMargin
-    /// Stop button height: a normal large button, not the ~120 pt it rendered at.
-    static let stopHeight: Double = 56
-    /// Drop a marker button height (same width and margins as Stop and the pill).
-    static let markerHeight: Double = 56
-    /// Gap between the marker button and Stop, and between the stack and the band above the pill.
+    /// Height (and the marker's width) of the corner buttons. Above Apple's 44 pt minimum hit target.
+    static let controlSize: Double = 52
+    /// Apple's minimum hit target; `controlSize` must never go below it.
+    static let minHitTarget: Double = 44
+    /// Stop is a capsule with its label, at least this wide (the marker is a `controlSize` circle).
+    static let stopMinWidth: Double = 96
+    static var stopHeight: Double { controlSize }
+    static var markerHeight: Double { controlSize }
+    /// Gap between the two corner buttons, and between them and the band below.
     static let stackSpacing: Double = 8
+    /// Inset of the corner buttons from the screen's right edge.
+    static let cornerInset: Double = 16
     /// Light outer stroke shared by the stats card and the round map buttons (color is `Theme.cardStroke`).
     static let chromeStrokeWidth: Double = 1
     /// Vertical padding around the compact "Drive" title row that replaces the 44 pt navigation bar.
@@ -58,21 +68,27 @@ enum DriveControlMetrics {
     /// Round map buttons (More, orientation) and toolbar icon circles.
     static let roundButtonSize: Double = 44
 
-    /// Width of the Stop button on a screen `screenWidth` wide: the same as the pill.
-    static func stopWidth(screenWidth: Double) -> Double { screenWidth - sideMargin * 2 }
+    /// Height the corner buttons take above the tab band (one row plus the gaps above and below).
+    static var bottomStackHeight: Double { controlSize + stackSpacing * 2 }
 
-    /// Height of the bottom stack above the tab band while a drive runs: Drop a marker, a gap, Stop. The stack is a
-    /// bottom `safeAreaInset` of the live map, inside a tab root whose frame ends at the band, so it can never
-    /// reach the pill.
-    static var bottomStackHeight: Double { markerHeight + stackSpacing + stopHeight }
-
-    /// Laid-out height of the marker + Stop stack (Drop a marker when shown, Stop, 8 pt above the stack and 8 pt
-    /// between the stack and the band). The live map is full bleed to the band; `.contentMargins(.bottom, this height)`
-    /// on the Map tells MapKit to draw the Apple Maps logo and Legal link above Drop a marker (or above Stop when the
-    /// marker is hidden). `.safeAreaPadding` is not used: it shrank the map's frame (08413a1).
-    static func controlsHeight(markerVisible: Bool, bottomPadding: Double = stackSpacing) -> Double {
-        (markerVisible ? markerHeight + stackSpacing : 0) + stopHeight + stackSpacing + bottomPadding
+    /// Width of the corner row from the right edge: marker, gap, Stop, inset. The rest of the bottom edge (the
+    /// Apple Maps logo and Legal link at the bottom-left) stays clear.
+    static func cornerRowWidth(markerVisible: Bool) -> Double {
+        (markerVisible ? controlSize + stackSpacing : 0) + stopMinWidth + cornerInset
     }
+
+    /// Room left at the bottom-left for MapKit's attribution on a screen `screenWidth` wide.
+    static func attributionRoom(screenWidth: Double) -> Double {
+        screenWidth - cornerRowWidth(markerVisible: true)
+    }
+}
+
+/// Horizontal chip rows (route chips, marker filters, marker tags): one shared `ChipRow` whose content starts and
+/// ends `screenMargin` from the screen edge, so the first chip lines up with the cards and the row scrolls edge to
+/// edge with nothing clipped at either end.
+enum ChipRowMetrics {
+    static let screenMargin: Double = 16
+    static let spacing: Double = 8
 }
 
 /// Bottom content margin of every scrolling tab root (History, Plan, Routes, Markers, idle Drive). Their scroll views
@@ -98,7 +114,6 @@ enum DriveScreenBudget {
     /// Height left for the map between the stats card and the Drop a marker button.
     static var mapHeight: Double {
         screenHeight - safeTop - titleBar - tabBand - statsRow - DriveControlMetrics.bottomStackHeight
-            - DriveControlMetrics.stackSpacing
     }
 }
 

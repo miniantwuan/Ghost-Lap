@@ -16,6 +16,14 @@ enum AccessibilityID {
     static let driveStartButton = "driveStartButton"
     static let historyDriveRow = "historyDriveRow"
     static let driveDetailSegments = "driveDetailSegments"
+    /// Gear on the Routes tab that opens Settings, the Settings list, and its "Show the tutorial" row.
+    static let settingsButton = "settingsButton"
+    static let settingsScreen = "settingsScreen"
+    static let settingsTutorialButton = "settingsTutorialButton"
+    /// The first-launch tutorial and its Skip / Next buttons.
+    static let tutorial = "tutorial"
+    static let tutorialSkip = "tutorialSkip"
+    static let tutorialNext = "tutorialNext"
 
     /// One per tab button: "tab.history", "tab.plan", "tab.drive", "tab.markers", "tab.routes".
     static func tab(_ tab: RootTab) -> String { "tab." + tab.rawValue }
@@ -24,8 +32,12 @@ enum AccessibilityID {
     /// list queries to the on-screen root so they do not swipe a parked (10,000 pt off-screen) sibling.
     static func tabRoot(_ tab: RootTab) -> String { "root." + tab.rawValue }
 
+    /// One per tutorial card: "tutorialCard.0" ... "tutorialCard.3".
+    static func tutorialCard(_ index: Int) -> String { "tutorialCard.\(index)" }
+
     static var all: [String] {
         [tabBar, driveStopButton, dropMarkerButton, liveMap, modeHoldOverlay, driveStartButton, historyDriveRow,
-         driveDetailSegments] + RootTab.allCases.map(tab) + RootTab.allCases.map(tabRoot)
+         driveDetailSegments, settingsButton, settingsScreen, settingsTutorialButton, tutorial, tutorialSkip, tutorialNext]
+            + RootTab.allCases.map(tab) + RootTab.allCases.map(tabRoot) + Tutorial.cards.map { tutorialCard($0.id) }
     }
 }

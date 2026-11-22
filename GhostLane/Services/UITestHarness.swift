@@ -66,6 +66,8 @@ enum UITestHarness {
         for key in [AppMode.storageKey, AppMode.legacyStorageKey, MapOrientation.storageKey] {
             defaults.removeObject(forKey: key)
         }
+        // A demo run counts as having seen the tutorial (-uitest-show-tutorial shows it anyway).
+        defaults.set(true, forKey: Tutorial.seenKey)
     }
 
     static func seed(_ context: ModelContext) {

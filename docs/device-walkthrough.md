@@ -134,7 +134,7 @@ TestFlight and Xcode builds always use Google's **test** ads, labelled "Test Ad"
 - **No ad, no gap.** Turn on Airplane Mode and open History: there is no banner and no empty band.
 - **Never live.** Start a drive, walk, run or track session, then visit every tab. No banner anywhere until you stop. The Drive tab and Markers never show a banner, even when idle.
 - **No tracking prompt.** On first launch, iOS shows only the location prompt. There is no "Allow to track" prompt, and Settings > Privacy & Security > Tracking does not list Ghost Lap.
-- **Remove Ads.** At the bottom of Routes, the **Ghost Lap** section shows **Remove Ads** with the price, **Restore Purchases** and **Privacy Policy**, which opens https://miniantwuan.github.io/ghostlap-privacy/ in Safari. In TestFlight, purchases use the sandbox and are free. Buy Remove Ads: every banner disappears at once, and the row reads "Ads removed". Force-quit and reopen: still no ads. Delete and reinstall, then tap **Restore Purchases**: ads go away again. During a session, both buttons are disabled.
+- **Remove Ads.** In **Settings** (gear at the top left of Routes), the last section, **Ghost Lap**, shows **Remove Ads** with the price, **Restore Purchases** and **Privacy Policy**, which opens https://miniantwuan.github.io/ghostlap-privacy/ in Safari. In TestFlight, purchases use the sandbox and are free. Buy Remove Ads: every banner disappears at once, and the row reads "Ads removed". Force-quit and reopen: still no ads. Delete and reinstall, then tap **Restore Purchases**: ads go away again. During a session, both buttons are disabled.
 - **Xcode StoreKit testing.** Running from Xcode uses StoreKit/RemoveAds.storekit. Debug > StoreKit > Manage Transactions lets you refund the purchase: the banners come back without a relaunch.
 
 ## Markers tab
@@ -150,9 +150,15 @@ TestFlight and Xcode builds always use Google's **test** ads, labelled "Test Ad"
 - In the name field or the address search field, swipe down on the form to dismiss the keyboard, or tap the keyboard **Done** button.
 - In a start/destination sheet, Done in the navigation bar closes the sheet; keyboard Done only dismisses the keyboard.
 
+## Settings, tutorial and chip rows (build-29 notes)
+
+- **Tutorial.** Delete the app and install it fresh: four cards appear once (pick a route or Free drive and Start; race your ghost; hold the center tab to switch modes; drop markers, which stay on this phone only). Swipe or tap **Next**; **Get started** on the last card or **Skip** on any card closes it. It never asks for location; the usual location prompt appears as before. Relaunch: no tutorial.
+- **Settings.** On Routes, tap the gear (top left). Settings has the default app mode (disabled during a session), map orientation (North up / Heading up, the same setting as the Drive map button), History order, the Drop a marker tag, Speak lap times, **Show the tutorial**, and the **Ghost Lap** section (Remove Ads, Restore Purchases, Privacy Policy). Routes itself no longer has those three rows. Settings never shows a banner.
+- **Chip rows.** On Markers (filters), History and Plan (route pickers) and the Drive marker snackbar, the first chip starts 16 pt from the screen edge, the row scrolls edge to edge, and the last chip is never cut off by padding.
+
 ## Tab band and visual gate (after 23af9f5)
 
-- Start a free drive on a 6.1" phone: Drop a marker sits directly above Stop, both fully above the tab pill with a small gap; Stop is not hidden behind the bar and both respond to a tap. Scroll History, Routes, Plan and Markers to the bottom: the last row ends above the band, nothing behind it.
+- Start a free drive on a 6.1" phone: Drop a marker (pin icon) and Stop sit side by side in the map's bottom-right corner, marker on the left, both fully above the tab pill with a small gap; both respond to a tap. The Apple Maps logo and Legal link are at the map's bottom-left, not covered. Scroll History, Routes, Plan and Markers to the bottom: the last row ends above the band, nothing behind it.
 - Touch and hold the center tab: the Drive / Walk/Run / Track boxes appear above the pill while you hold, sliding still switches the mode, and the boxes vanish when you lift.
-- In Codemagic, start **iOS UI screenshots (simulator, no signing)** (`ios-ui-screenshots`). On the build page, Artifacts lists screenshots.zip, the PNGs (01-drive-idle ... 09-markers) and UITestResults.xcresult. A red build means a layout assertion failed; the screenshot of that screen shows why.
+- In Codemagic, start **iOS UI screenshots (simulator, no signing)** (`ios-ui-screenshots`). On the build page, Artifacts lists screenshots.zip, the PNGs (01-drive-idle ... 14-tutorial-replay; the script warns about any missing one) and UITestResults.xcresult. A red build means a layout assertion failed; the screenshot of that screen shows why.
 - Tap each tab in turn (History, Plan, Drive, Markers, Routes): the screen under the pill must match the highlighted tab every time, never the Drive card, and only that tab is highlighted (Drive is not left highlighted). Scroll History, Routes, Plan and Markers to the very end: the last row sits fully above the bar. Switch away from a drive detail and back: the tab is still where you left it.

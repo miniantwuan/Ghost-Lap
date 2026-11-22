@@ -37,6 +37,9 @@ struct RootView: View {
     @State private var shell = AppShellModel(
         modeRaw: UserDefaults.standard.string(forKey: AppMode.storageKey) ?? "",
         defaults: UserDefaults.standard)
+    /// The first-launch tutorial: shown once, then never again unless replayed from Settings.
+    @AppStorage(Tutorial.seenKey) private var tutorialSeen = false
+    @State private var tutorialDismissed = false
     /// DEBUG UI tests only (`-uitest-hold-linger-ms`): the picker stays up briefly after a real hold ends.
     @State private var lingerPicker = false
     #if DEBUG
@@ -47,6 +50,29 @@ struct RootView: View {
     private var displayedMode: AppMode {
         ModeTabBar.displayedMode(sessionActive: coordinator.active != nil,
                                  sessionMode: coordinator.sessionMode.appMode, modeRaw: modeRaw)
+    }
+
+    private var tutorialShown: Binding<Bool> {
+        Binding(
+            get: {
+                !tutorialDismissed && Tutorial.shouldShow(seen: tutorialSeen, isUITest: Self.isUITest,
+                                                          forced: Self.forceTutorial)
+            },
+            set: { shown in
+                if !shown {
+                    tutorialDismissed = true
+                    tutorialSeen = true
+                }
+            })
+    }
+
+    /// DEBUG UI tests only: show the tutorial (`-uitest-show-tutorial`); a demo run never shows it otherwise.
+    private static var forceTutorial: Bool {
+        #if DEBUG
+        return UITestLaunch.showTutorial
+        #else
+        return false
+        #endif
     }
 
     private var pickerShown: Bool { shell.hold.pickerVisible || forcePickerVisible || lingerPicker }
@@ -113,6 +139,9 @@ struct RootView: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(ms)) { lingerPicker = false }
             }
             #endif
+        }
+        .fullScreenCover(isPresented: tutorialShown) {
+            TutorialView { tutorialShown.wrappedValue = false }
         }
         .onChange(of: scenePhase) { _, newPhase in
             coordinator.setPresence(Self.presence(newPhase))
@@ -210,6 +239,8 @@ struct RoutePickerBar: View {
     var isFreeSelected: Bool = false
     var onSelectFree: (() -> Void)? = nil
     var onSelectRoute: (() -> Void)? = nil
+    /// How far the parent pads this row (a 16 pt card stack): the row bleeds back out to the screen edges.
+    var bleed: CGFloat = CGFloat(ChipRowMetrics.screenMargin)
     @Environment(DriveCoordinator.self) private var coordinator
     @SceneStorage("ghostlane.userPickedRoute") private var userPickedRoute = false
 
@@ -217,14 +248,12 @@ struct RoutePickerBar: View {
         if routes.isEmpty && freeTitle == nil {
             EmptyView()
         } else {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    if let freeTitle {
-                        freeChip(freeTitle)
-                    }
-                    ForEach(routes, id: \.id) { route in
-                        chip(route)
-                    }
+            ChipRow(bleed: bleed) {
+                if let freeTitle {
+                    freeChip(freeTitle)
+                }
+                ForEach(routes, id: \.id) { route in
+                    chip(route)
                 }
             }
             .accessibilityElement(children: .contain)

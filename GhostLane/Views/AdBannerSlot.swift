@@ -40,16 +40,22 @@ struct AdBannerSlot: View {
             // No banner (and no SDK start) until the ad unit is chosen: never the real unit before production is confirmed.
             if allowed, let unitID = adUnits.bannerID,
                let width = AdPlacementPolicy.bannerWidth(containerWidth: containerWidth) {
+                // The banner view always gets its real ad size, even while the slot is still 0 pt tall: the slot
+                // used to squeeze it to a 0-pt-tall frame, the Google SDK then never delivered an ad (not even the
+                // always-fill test unit in the DEBUG simulator runs), so the slot never opened. The slot below still
+                // clips it to 0 pt (no blank band) until `bannerViewDidReceiveAd`.
                 BannerContainer(unitID: unitID,
                                 width: CGFloat(width),
                                 onLoad: { loadedAdHeight = $0 },
                                 onFail: { loadedAdHeight = nil })
-                    .frame(width: CGFloat(width))
+                    .frame(width: CGFloat(width), height: BannerContainer.height(for: CGFloat(width)))
             }
         }
         .frame(maxWidth: .infinity)
         .frame(height: slotHeight, alignment: .top)
         .clipped()
+        // Not tappable while it is collapsed (the full-size banner view sits under the 0-pt slot until it loads).
+        .allowsHitTesting(slotHeight > 0)
         .background(slotHeight > 0 ? Theme.background : Color.clear)
         .overlay(alignment: .top) {
             if slotHeight > 0 {
@@ -113,6 +119,11 @@ private struct BannerContainer: UIViewRepresentable {
     /// large (up to 150 pt) size, which would not fit the 6.1" summary; the deprecation is a warning only.
     private static func size(_ width: CGFloat) -> AdSize {
         currentOrientationAnchoredAdaptiveBanner(width: width)
+    }
+
+    /// The anchored adaptive banner's height at `width` (about 50–60 pt on an iPhone), for the view's frame.
+    static func height(for width: CGFloat) -> CGFloat {
+        size(width).size.height
     }
 
     final class Coordinator: NSObject, BannerViewDelegate {

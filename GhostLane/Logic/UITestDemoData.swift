@@ -15,6 +15,9 @@ enum UITestLaunch {
     /// many milliseconds, so a UI test can look at it from the main thread. A short tap never shows it.
     static let holdLingerArgument = "-uitest-hold-linger-ms"
 
+    /// Show the first-launch tutorial (a demo run marks it as seen and never shows it otherwise).
+    static let showTutorialArgument = "-uitest-show-tutorial"
+
     static func isDemo(_ arguments: [String]) -> Bool { arguments.contains(demoArgument) }
     static func wantsFreeDrive(_ arguments: [String]) -> Bool { isDemo(arguments) && arguments.contains(freeDriveArgument) }
     static func wantsModePicker(_ arguments: [String]) -> Bool { arguments.contains(showModePickerArgument) }
@@ -28,7 +31,10 @@ enum UITestLaunch {
 
     static var holdLingerMs: Int? { holdLingerMilliseconds(ProcessInfo.processInfo.arguments) }
 
+    static func wantsTutorial(_ arguments: [String]) -> Bool { arguments.contains(showTutorialArgument) }
+
     static var isUITest: Bool { isDemo(ProcessInfo.processInfo.arguments) }
+    static var showTutorial: Bool { wantsTutorial(ProcessInfo.processInfo.arguments) }
     static var freeDrive: Bool { wantsFreeDrive(ProcessInfo.processInfo.arguments) }
     static var showModePicker: Bool { wantsModePicker(ProcessInfo.processInfo.arguments) }
 }

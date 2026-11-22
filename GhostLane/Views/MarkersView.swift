@@ -42,6 +42,9 @@ struct MarkersView: View {
             GeometryReader { geo in
                 VStack(spacing: 0) {
                     map(height: max(420, geo.size.height * 0.48))
+                    // Outside the List, so the row runs edge to edge with the 16 pt content margin.
+                    filterChips
+                        .padding(.vertical, 6)
                     list
                 }
             }
@@ -131,9 +134,6 @@ struct MarkersView: View {
     private var list: some View {
         List {
             Section {
-                filterChips
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                 noteCard
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
@@ -256,8 +256,7 @@ struct MarkersView: View {
     }
 
     private var filterChips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+        ChipRow {
                 ForEach(MarkerFilter.allCases) { item in
                     let selected = filter == item
                     Button {
@@ -275,7 +274,6 @@ struct MarkersView: View {
                     .accessibilityLabel(item.title)
                     .accessibilityAddTraits(selected ? [.isSelected, .isButton] : [.isButton])
                 }
-            }
         }
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .accessibilityLabel("Filter markers by tag")

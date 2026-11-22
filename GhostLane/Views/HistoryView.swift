@@ -74,8 +74,7 @@ struct HistoryView: View {
                                       rejoinMeters: $0.rejoinMeters)
         })
         VStack(spacing: 0) {
-            RoutePickerBar(routes: modeRoutes, selectedID: $selectedRouteID)
-                .padding(.horizontal, 16)
+            RoutePickerBar(routes: modeRoutes, selectedID: $selectedRouteID, bleed: 0)
                 .padding(.top, 6)
                 .padding(.bottom, 8)
             List {

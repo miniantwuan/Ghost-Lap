@@ -30,19 +30,22 @@ final class LayoutMetricsTests: XCTestCase {
         }
     }
 
-    func testStopIsTheSameWidthAsThePill() {
-        XCTAssertEqual(DriveControlMetrics.sideMargin, TabBarLabelLayout.sideMargin)
-        XCTAssertEqual(DriveControlMetrics.sideMargin, 24)
-        XCTAssertEqual(DriveControlMetrics.stopWidth(screenWidth: 390), 342)
-        // Pill width on 390 pt: 390 - 24 * 2 (its items fill that width).
-        XCTAssertEqual(DriveControlMetrics.stopWidth(screenWidth: 390), TabBarLabelLayout.screenWidth6_1 - TabBarLabelLayout.sideMargin * 2)
+    func testCornerButtonsAreAtLeastTheMinimumHitTarget() {
+        XCTAssertGreaterThanOrEqual(DriveControlMetrics.controlSize, DriveControlMetrics.minHitTarget)
+        XCTAssertEqual(DriveControlMetrics.minHitTarget, 44)
+        XCTAssertEqual(DriveControlMetrics.stopHeight, DriveControlMetrics.controlSize)
+        XCTAssertEqual(DriveControlMetrics.markerHeight, DriveControlMetrics.controlSize)
+        XCTAssertGreaterThanOrEqual(DriveControlMetrics.stopMinWidth, DriveControlMetrics.minHitTarget)
+        XCTAssertLessThan(DriveControlMetrics.controlSize, 56, "smaller than the old full-width 56 pt buttons")
     }
 
-    func testStopAndMarkerAreNormalButtonsThatDoNotOverlap() {
-        XCTAssertEqual(DriveControlMetrics.stopHeight, 56)
-        XCTAssertEqual(DriveControlMetrics.markerHeight, 56)
-        XCTAssertEqual(DriveControlMetrics.bottomStackHeight, 56 + 8 + 56, "marker, gap, Stop")
-        XCTAssertGreaterThan(DriveControlMetrics.stackSpacing, 0, "a gap between the two buttons")
+    func testCornerRowLeavesTheBottomLeftForTheMapsAttribution() {
+        // The Apple Maps logo plus Legal is about 90 pt wide at the bottom-left; the corner row must leave room.
+        let row = DriveControlMetrics.cornerRowWidth(markerVisible: true)
+        XCTAssertEqual(row, 52 + 8 + 96 + 16)
+        XCTAssertLessThan(DriveControlMetrics.cornerRowWidth(markerVisible: false), row)
+        XCTAssertGreaterThan(DriveControlMetrics.attributionRoom(screenWidth: 375), 150)
+        XCTAssertEqual(DriveControlMetrics.bottomStackHeight, 52 + 8 * 2, "one row plus the gaps")
     }
 
     func testMapStillHasRoomOnA61InchPhoneWithMarkerAndStop() {

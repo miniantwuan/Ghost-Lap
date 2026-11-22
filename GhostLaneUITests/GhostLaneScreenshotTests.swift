@@ -21,6 +21,14 @@ enum UIID {
     static let rootDrive = "root.drive"
     static let rootMarkers = "root.markers"
     static let rootRoutes = "root.routes"
+    static let settingsButton = "settingsButton"
+    static let settingsScreen = "settingsScreen"
+    static let settingsTutorialButton = "settingsTutorialButton"
+    static let tutorial = "tutorial"
+    static let tutorialSkip = "tutorialSkip"
+    static let tutorialNext = "tutorialNext"
+    static func tutorialCard(_ index: Int) -> String { "tutorialCard.\(index)" }
+    static let tutorialCardCount = 4
 }
 
 /// Visual gate for the ios-ui-screenshots Codemagic workflow: launches the app on a 6.1" iPhone simulator with
@@ -49,9 +57,12 @@ final class GhostLaneScreenshotTests: XCTestCase {
         XCTAssertFalse(element(app, UIID.driveStopButton).exists, "no Stop while idle")
         XCTAssertFalse(element(app, UIID.dropMarkerButton).exists, "no marker button while idle")
         XCTAssertFalse(app.buttons["Allow location"].exists, "demo mode never shows the Allow location card")
+        XCTAssertFalse(element(app, UIID.tutorial).exists, "a demo launch marks the tutorial as seen")
         snap("01-drive-idle")
     }
 
+    /// Drop a marker and Stop are compact buttons side by side in the live map's bottom-right corner (marker left of
+    /// Stop), at least 44 x 44, above the tab band, and clear of the Apple Maps Legal link at the bottom-left.
     func test02FreeDriveMarkerAndStopClearTheTabBar() throws {
         let app = launch(["-uitest-free-drive"])
         tap(app, UIID.tabDrive)
@@ -62,20 +73,29 @@ final class GhostLaneScreenshotTests: XCTestCase {
         XCTAssertTrue(marker.waitForExistence(timeout: 5), "Drop a marker shows during a free drive")
         sleep(2)  // a couple of scripted fixes, so the map and stats settle for the screenshot
         snap("02-drive-free-drive")
+        snap("02b-drive-corner-buttons")
         assertClear(stop, of: bar, "Stop")
         assertClear(marker, of: bar, "Drop a marker")
-        XCTAssertLessThanOrEqual(marker.frame.maxY, stop.frame.minY + 0.5, "marker sits above Stop, not on it")
-        // The live map is full bleed: it runs down behind the marker and Stop to the top of the tab band (no dark strip).
+        XCTAssertTrue(stop.isHittable && marker.isHittable, "Stop and Drop a marker are hittable")
+        for (e, name) in [(stop, "Stop"), (marker, "Drop a marker")] {
+            XCTAssertGreaterThanOrEqual(e.frame.width, 44, "\(name) \(e.frame) is at least 44 pt wide")
+            XCTAssertGreaterThanOrEqual(e.frame.height, 44, "\(name) \(e.frame) is at least 44 pt tall")
+        }
+        XCTAssertLessThanOrEqual(marker.frame.maxX, stop.frame.minX + 0.5, "the marker sits left of Stop")
+        XCTAssertFalse(marker.frame.intersects(stop.frame), "the marker and Stop do not overlap")
+        XCTAssertEqual(marker.frame.midY, stop.frame.midY, accuracy: 2, "the marker and Stop sit side by side")
+        // The live map is full bleed: it runs down behind the buttons to the top of the tab band (no dark strip),
+        // and both buttons are in its bottom-right quadrant.
         let map = element(app, UIID.liveMap)
         XCTAssertTrue(map.waitForExistence(timeout: 5), "live map exists")
-        XCTAssertGreaterThanOrEqual(map.frame.maxY, marker.frame.maxY,
-                                    "map \(map.frame) runs behind Drop a marker \(marker.frame)")
-        XCTAssertGreaterThanOrEqual(map.frame.maxY, stop.frame.maxY, "map runs behind Stop \(stop.frame)")
-        XCTAssertGreaterThanOrEqual(map.frame.maxY, bar.frame.minY - 1,
-                                    "map reaches the top of the tab band \(bar.frame)")
+        XCTAssertGreaterThanOrEqual(map.frame.maxY, stop.frame.maxY, "map \(map.frame) runs behind Stop \(stop.frame)")
+        XCTAssertGreaterThanOrEqual(map.frame.maxY, bar.frame.minY - 1, "map reaches the top of the tab band \(bar.frame)")
         XCTAssertLessThanOrEqual(map.frame.maxY, bar.frame.minY + 1, "map does not go behind the tab band")
-        // Apple requires the Maps logo and Legal link to stay visible. `.contentMargins` on the full-bleed map
-        // should place Legal above Drop a marker (soft: MapKit does not always expose the link).
+        for (e, name) in [(stop, "Stop"), (marker, "Drop a marker")] {
+            XCTAssertGreaterThan(e.frame.midX, map.frame.midX, "\(name) \(e.frame) is in the right half of \(map.frame)")
+            XCTAssertGreaterThan(e.frame.midY, map.frame.midY, "\(name) \(e.frame) is in the bottom half of \(map.frame)")
+            XCTAssertLessThanOrEqual(e.frame.maxX, map.frame.maxX + 0.5, "\(name) stays on the map")
+        }
         checkLegal(app, marker: marker, stop: stop, bar: bar, name: "02")
     }
 
@@ -236,6 +256,67 @@ final class GhostLaneScreenshotTests: XCTestCase {
         XCTAssertFalse(element(app, UIID.tabDrive).isSelected, "tab.drive is not selected (\(state))")
     }
 
+    /// Settings opens from the gear on Routes and holds the defaults, the tutorial replay, Remove Ads, Restore
+    /// Purchases and the Privacy Policy.
+    func test12Settings() throws {
+        let app = launch()
+        showTab(app, UIID.tabRoutes, title: "Routes")
+        tap(app, UIID.settingsButton)
+        let settings = element(app, UIID.settingsScreen)
+        XCTAssertTrue(settings.waitForExistence(timeout: 10), "Settings opens from the gear")
+        XCTAssertTrue(app.navigationBars["Settings"].firstMatch.waitForExistence(timeout: 5), "Settings title")
+        sleep(1)
+        snap("12-settings")
+        for label in ["App mode", "Map orientation"] {
+            XCTAssertTrue(app.staticTexts[label].firstMatch.exists || app.buttons[label].firstMatch.exists,
+                          "Settings has \(label)")
+        }
+        XCTAssertTrue(element(app, UIID.settingsTutorialButton).exists, "Settings can replay the tutorial")
+        // The store rows are at the end of the list.
+        let restore = app.buttons["Restore Purchases"].firstMatch
+        var tries = 0
+        while !restore.isHittable && tries < 6 { app.swipeUp(); tries += 1 }
+        snap("12-settings-store")
+        XCTAssertTrue(restore.exists, "Restore Purchases moved into Settings")
+        XCTAssertTrue(app.links["Privacy Policy"].firstMatch.exists || app.buttons["Privacy Policy"].firstMatch.exists,
+                      "Privacy Policy moved into Settings")
+    }
+
+    /// The tutorial (forced with -uitest-show-tutorial): four cards, Next on each, Get started closes it.
+    func test13TutorialCards() throws {
+        let app = launch(["-uitest-show-tutorial"])
+        let tutorial = element(app, UIID.tutorial)
+        XCTAssertTrue(tutorial.waitForExistence(timeout: 10), "the tutorial shows when asked for")
+        let next = element(app, UIID.tutorialNext)
+        for index in 0..<UIID.tutorialCardCount {
+            let card = element(app, UIID.tutorialCard(index))
+            XCTAssertTrue(card.waitForExistence(timeout: 5), "tutorial card \(index + 1) shows")
+            sleep(1)
+            snap("13-tutorial-\(index + 1)")
+            let screen = app.windows.firstMatch.frame
+            XCTAssertTrue(screen.insetBy(dx: -1, dy: -1).contains(next.frame), "Next / Get started is on screen")
+            next.tap()
+        }
+        waitUntilGone(tutorial, timeout: 5, "Get started closes the tutorial")
+        XCTAssertTrue(element(app, UIID.tabBar).exists, "the app is behind it")
+    }
+
+    /// Skip closes the tutorial from the first card; replay from Settings shows it again.
+    func test14TutorialSkipAndReplay() throws {
+        let app = launch(["-uitest-show-tutorial"])
+        let tutorial = element(app, UIID.tutorial)
+        XCTAssertTrue(tutorial.waitForExistence(timeout: 10))
+        tap(app, UIID.tutorialSkip)
+        waitUntilGone(tutorial, timeout: 5, "Skip closes the tutorial")
+        showTab(app, UIID.tabRoutes, title: "Routes")
+        tap(app, UIID.settingsButton)
+        tap(app, UIID.settingsTutorialButton)
+        XCTAssertTrue(tutorial.waitForExistence(timeout: 10), "Settings replays the tutorial")
+        snap("14-tutorial-replay")
+        tap(app, UIID.tutorialSkip)
+        waitUntilGone(tutorial, timeout: 5, "Skip closes the replayed tutorial")
+    }
+
     // MARK: Helpers
 
     /// The on-screen tab root (`root.history`, and so on). Inactive roots are parked 10,000 pt off screen.
@@ -272,7 +353,8 @@ final class GhostLaneScreenshotTests: XCTestCase {
     }
 
     /// The Apple Maps Legal link (soft: MapKit does not always expose it; a missing link is reported, not failed).
-    /// When the link is queryable it must sit above Drop a marker, or above Stop when the marker is not on screen.
+    /// The map has no content margins, so Legal stays at its default bottom-left, and neither corner button may
+    /// cover it.
     private func checkLegal(_ app: XCUIApplication, marker: XCUIElement, stop: XCUIElement, bar: XCUIElement,
                             name: String,
                             file: StaticString = #filePath, line: UInt = #line) {
@@ -280,12 +362,14 @@ final class GhostLaneScreenshotTests: XCTestCase {
         let note: String
         if legal.waitForExistence(timeout: 3) {
             note = "Legal \(legal.frame), marker \(marker.frame), Stop \(stop.frame), bar \(bar.frame)"
-            let ceiling = marker.exists && marker.frame.height > 0 ? marker.frame.minY : stop.frame.minY
-            let above = marker.exists && marker.frame.height > 0 ? "Drop a marker" : "Stop"
-            XCTAssertLessThanOrEqual(legal.frame.maxY, ceiling + 0.5,
-                                     "\(name): Legal must sit above \(above) (\(note))", file: file, line: line)
             XCTAssertFalse(legal.frame.intersects(stop.frame), "\(name): Stop covers Legal (\(note))",
                            file: file, line: line)
+            XCTAssertFalse(legal.frame.intersects(marker.frame), "\(name): Drop a marker covers Legal (\(note))",
+                           file: file, line: line)
+            XCTAssertLessThanOrEqual(legal.frame.maxX, marker.frame.minX, "\(name): Legal is left of the buttons (\(note))",
+                                     file: file, line: line)
+            XCTAssertLessThanOrEqual(legal.frame.maxY, bar.frame.minY + 0.5, "\(name): Legal is above the band (\(note))",
+                                     file: file, line: line)
         } else {
             note = "Legal link not exposed to accessibility; check the \(name) screenshot by eye."
         }

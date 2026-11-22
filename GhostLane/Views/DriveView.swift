@@ -295,12 +295,10 @@ struct DriveView: View {
             .accessibilityLabel("Live drive map")
             .accessibilityIdentifier(AccessibilityID.liveMap)
             .allowsHitTesting(false)
-            // Full bleed: the map's frame runs down to the top of the tab band, behind Drop a marker and Stop (the
-            // stack has no background). Only the map ignores the bottom container safe area (the stack's inset below).
-            // `.contentMargins` insets MapKit's logo and Legal link above the controls; `.safeAreaPadding` is not used
-            // because it shrank the map's frame (08413a1). Stop stays the normal 8 pt above the band.
-            .contentMargins(.bottom, CGFloat(DriveControlMetrics.controlsHeight(markerVisible: showsReportButton)),
-                            for: .automatic)
+            // Full bleed: the map's frame runs down to the top of the tab band, behind the corner buttons (no
+            // background). Only the map ignores the bottom container safe area (the buttons' inset below). No
+            // content margins: MapKit keeps the Apple Maps logo and Legal link at its default bottom-left, and the
+            // buttons sit in the bottom-right corner, clear of them.
             .ignoresSafeArea(.container, edges: .bottom)
 
             VStack(spacing: 0) {
@@ -512,33 +510,39 @@ struct DriveView: View {
         }
     }
 
-    /// Marker 56 + gap 8 + Stop 56 (`DriveControlMetrics.bottomStackHeight`), with the pill's side margins.
+    /// The marker snackbar (full width) above two compact buttons in the bottom-right corner: Drop a marker, then
+    /// Stop. Transparent over the map (no background), 8 pt above the band. The bottom-left stays free for the Apple
+    /// Maps logo and Legal link.
     private var driveBottomStack: some View {
-        VStack(spacing: CGFloat(DriveControlMetrics.stackSpacing)) {
+        VStack(alignment: .trailing, spacing: CGFloat(DriveControlMetrics.stackSpacing)) {
             if let notice = coordinator.reportNotice, rootTab == .drive {
                 reportSnackbar(notice)
+                    .padding(.leading, CGFloat(DriveControlMetrics.cornerInset))
             }
-            if showsReportButton {
-                reportButton
+            HStack(spacing: CGFloat(DriveControlMetrics.stackSpacing)) {
+                Spacer(minLength: 0)
+                if showsReportButton {
+                    reportButton
+                }
+                stopButton
             }
-            stopButton
         }
-        .padding(.horizontal, ModeTabBarMetrics.sideMargin)
+        .padding(.trailing, CGFloat(DriveControlMetrics.cornerInset))
         .padding(.top, CGFloat(DriveControlMetrics.stackSpacing))
         .padding(.bottom, CGFloat(DriveControlMetrics.stackSpacing))
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
-    /// Normal-height Stop (56 pt) as wide as the tab pill: the parent stack has the pill's side margins.
-    /// (`.borderedProminent` + `.large` + minHeight 72 rendered about 120 pt tall.)
+    /// Compact Stop: a capsule `DriveControlMetrics.controlSize` tall (above the 44 pt minimum), in the corner.
     private var stopButton: some View {
         Button {
             coordinator.requestStop()
         } label: {
             Label("Stop", systemImage: "stop.fill")
-                .font(.title3.weight(.bold))
+                .font(.headline.weight(.bold))
                 .foregroundStyle(Theme.onAccent)
-                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 16)
+                .frame(minWidth: CGFloat(DriveControlMetrics.stopMinWidth))
                 .frame(height: CGFloat(DriveControlMetrics.stopHeight))
                 .background(Theme.accent, in: Capsule())
                 .contentShape(Capsule())
@@ -839,28 +843,14 @@ struct DriveView: View {
             customDraft = ""
             coordinator.dropMarker(tag: nil)
         } label: {
-            // 56 pt tall (`DriveControlMetrics.markerHeight`): shown only during a drive, above Stop, at the
-            // pill's width, so Stop stays above the fold and the two never overlap.
-            HStack(spacing: 14) {
-                Image(systemName: tag.systemImage)
-                    .font(.system(size: 26))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Drop a marker")
-                        .font(.headline.weight(.bold))
-                    Text(tag.displayName)
-                        .font(.caption)
-                }
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(tag == .police ? Theme.onAccent : tag.onColor)
-            .padding(.horizontal, 18)
-            .frame(maxWidth: .infinity)
-            .frame(height: CGFloat(DriveControlMetrics.markerHeight))
-            // Larger accessibility text sizes would make the pinned area eat the screen: cap it here.
-            .dynamicTypeSize(...DynamicTypeSize.xLarge)
-            .background(
-                fill,
-                in: RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous))
+            // A `DriveControlMetrics.controlSize` circle left of Stop, with the Markers tab's icon (the tag is in
+            // the VoiceOver label and the snackbar). Police keeps its red fill; other tags use their own color.
+            Image(systemName: "mappin.and.ellipse")
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(tag == .police ? Theme.onAccent : tag.onColor)
+                .frame(width: CGFloat(DriveControlMetrics.markerHeight), height: CGFloat(DriveControlMetrics.markerHeight))
+                .background(fill, in: Circle())
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .disabled(!markerButtonEnabled)
@@ -878,15 +868,14 @@ struct DriveView: View {
     private func reportSnackbar(_ notice: ReportNotice) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             if notice.canUndo {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(MarkerTag.presets, id: \.storageRaw) { tag in
-                            tagChip(tag, selected: notice.tag == tag)
-                        }
-                        tagChip(.custom(customDraft.isEmpty ? "Custom" : MarkerTag.sanitizeLabel(customDraft)),
-                                selected: notice.tag?.isCustom == true,
-                                title: "Custom")
+                // The snackbar pads 14 pt: the row bleeds to the card's edges and keeps the same 14 pt margin.
+                ChipRow(margin: 14, bleed: 14) {
+                    ForEach(MarkerTag.presets, id: \.storageRaw) { tag in
+                        tagChip(tag, selected: notice.tag == tag)
                     }
+                    tagChip(.custom(customDraft.isEmpty ? "Custom" : MarkerTag.sanitizeLabel(customDraft)),
+                            selected: notice.tag?.isCustom == true,
+                            title: "Custom")
                 }
                 .dynamicTypeSize(...DynamicTypeSize.xLarge)
                 if showingCustomField {

@@ -10,11 +10,14 @@ invisible). This check keeps the fixes in place and the visual gate wired (comme
     (RootTabPresentation) as well as hidden, so the Drive root cannot stay drawn over the other tabs (7540dc0).
   * ModeTabBar: no negative bottom padding; the band's padding is TabBarPlacement.bandBottomPadding; the picker is
     not inside the band; the side margin comes from DriveControlMetrics.
-  * DriveView: Drop a marker above Stop in `driveBottomStack`, a bottom safeAreaInset of the live screen with the
-    pill's side margins, no offsets and NO background (the live map is full bleed behind it: the map alone ignores
-    the bottom container safe area); Stop uses DriveControlMetrics.stopHeight (not .borderedProminent); the
+  * DriveView: Drop a marker then Stop side by side (HStack) in the map's bottom-right corner (`driveBottomStack`,
+    a bottom safeAreaInset of the live screen, DriveControlMetrics.cornerInset), no offsets and NO background (the
+    live map is full bleed behind it: the map alone ignores the bottom container safe area); no .contentMargins on
+    the map (the Maps logo and Legal stay bottom-left); the marker uses mappin.and.ellipse; Stop uses
+    DriveControlMetrics.stopHeight (not .borderedProminent); the
     marker is gated by MarkerDropVisibility.showsButton(session:); compact title; shared map-button stroke;
     north-up re-applies a heading-0 camera.
+  * Horizontal rows: ScrollView(.horizontal appears only in Views/ChipRow.swift (16 pt content margins).
   * DriveDetailView scrolls with a bottom content margin and has the Segments add/edit controls.
   * The pill highlights only the selected tab (TabBarHighlight), has no matchedGeometryEffect and is re-created per
     selection (`.id(tab)`); tab buttons carry the selected trait.
@@ -267,9 +270,11 @@ def check_drive_view(path: str, src: str) -> list[str]:
         if pos_stop < 0 or pos_report < 0:
             errs.append(f"{path}: driveBottomStack must hold reportButton and stopButton")
         elif pos_report > pos_stop:
-            errs.append(f"{path}: Drop a marker must be above Stop")
-        if "ModeTabBarMetrics.sideMargin" not in stack:
-            errs.append(f"{path}: the Stop stack must use ModeTabBarMetrics.sideMargin (same width as the pill)")
+            errs.append(f"{path}: Drop a marker must come before (left of) Stop")
+        if "HStack(" not in stack:
+            errs.append(f"{path}: Drop a marker and Stop sit side by side in an HStack (bottom-right corner)")
+        if "DriveControlMetrics.cornerInset" not in stack:
+            errs.append(f"{path}: the corner buttons use DriveControlMetrics.cornerInset from the map's right edge")
         if ".offset(" in stack or NEG_BOTTOM.search(stack):
             errs.append(f"{path}: no manual offsets or negative padding in the Stop stack")
         if ".background(" in stack:
@@ -282,14 +287,15 @@ def check_drive_view(path: str, src: str) -> list[str]:
                         "carry AccessibilityID.liveMap")
     if screen is not None and ".safeAreaPadding(" in release_only(screen):
         errs.append(f"{path}: no .safeAreaPadding on the live map: it shrank the map's frame (08413a1)")
-    if screen is not None and ("contentMargins(.bottom" not in screen or "controlsHeight(" not in screen):
-        errs.append(f"{path}: the live map must use .contentMargins(.bottom, DriveControlMetrics.controlsHeight(...)) "
-                    "so the Apple Maps logo and Legal link sit above Drop a marker, without shrinking the map frame")
+    if screen is not None and ".contentMargins(" in screen:
+        errs.append(f"{path}: no .contentMargins on the live map: the Apple Maps logo and Legal link stay at their "
+                    "default bottom-left, beside the corner buttons (build-29 notes)")
     stack_b = block(c, "private var driveBottomStack")
-    if stack_b is not None and ".padding(.bottom, CGFloat(DriveControlMetrics.stackSpacing))" not in stack_b:
-        errs.append(f"{path}: the Stop stack sits the normal 8 pt (DriveControlMetrics.stackSpacing) above the band")
+    if stack_b is not None and ".padding(.bottom, CGFloat(DriveControlMetrics.stackSpacing))" not in stack_b \
+            and ".padding(.bottom, 8)" not in stack_b:
+        errs.append(f"{path}: the corner buttons sit the normal 8 pt (DriveControlMetrics.stackSpacing) above the band")
     if "attributionClearance" in release_only(c) or "attributionBelowStop: true" in c:
-        errs.append(f"{path}: do not lift Stop by attributionClearance; MapKit attribution is inset with contentMargins")
+        errs.append(f"{path}: do not lift Stop by attributionClearance; the buttons sit in the bottom-right corner")
     if ".tabRootScrollMargin()" not in c:
         errs.append(f"{path}: the idle Drive scroll needs .tabRootScrollMargin()")
     if len(re.findall(r"ignoresSafeArea", c)) != 1:
@@ -299,6 +305,9 @@ def check_drive_view(path: str, src: str) -> list[str]:
     report = block(c, "private var reportButton")
     if report is None or "DriveControlMetrics.markerHeight" not in report or "AccessibilityID.dropMarkerButton" not in report:
         errs.append(f"{path}: reportButton must use DriveControlMetrics.markerHeight and AccessibilityID.dropMarkerButton")
+    raw_report = block(src, "private var reportButton")
+    if raw_report is not None and ('"mappin.and.ellipse"' not in raw_report or "shield" in raw_report):
+        errs.append(f"{path}: Drop a marker uses the mappin.and.ellipse symbol (the Markers tab icon), not the shield")
     if ".toolbar(.hidden, for: .navigationBar)" not in c or "compactTitle" not in c:
         errs.append(f"{path}: the Drive screen uses a compact title row with the navigation bar hidden")
     for name in ("private var discardMenu", "private var orientationButton"):
@@ -424,13 +433,17 @@ def check_ui_tests(ui_src: str) -> list[str]:
         ("HistoryScrolledToTheEnd", "scroll History to the end and check the last row clears the tab bar"),
         ("BarTracksSelectionA", "assert the shipped bar tracks the selection"),
         ("root.history", "scope History list queries to the on-screen root"),
+        ("UIID.settingsButton", "open Settings from the gear on Routes"),
+        ("-uitest-show-tutorial", "launch with the tutorial forced on"),
+        ("UIID.tutorialSkip", "check the tutorial can be skipped"),
+        ("frame.midX", "assert the Drive buttons are in the map's bottom-right corner"),
     ):
         if needle not in ui_src:
             errs.append(f"GhostLaneUITests: {why} ({needle})")
     if "DispatchQueue" in ui_src or "Thread." in ui_src:
         errs.append("GhostLaneUITests: XCUI calls must stay on the main thread (no DispatchQueue / Thread)")
     for shot in ("drive-idle", "free-drive", "mode-hold-overlay", "history", "drive-detail-segments", "routes", "plan",
-                 "markers"):
+                 "markers", "corner-buttons", "settings", "tutorial-"):
         if shot not in ui_src:
             errs.append(f"GhostLaneUITests: missing screenshot '{shot}'")
     return errs
@@ -489,6 +502,20 @@ def check_project(project_yml: str, pbxproj: str, scheme_exists: bool) -> list[s
 HARNESS = re.compile(r"\b(UITestHarness|UITestLaunch|UITestDemoData)\b")
 
 
+CHIP_ROW_FILE = "Views/ChipRow.swift"
+
+
+def check_chip_rows(path: str, src: str) -> list[str]:
+    """Every horizontal row uses ChipRow (16 pt content margins, edge-to-edge scrolling, no clipping padding)."""
+    if path.endswith(CHIP_ROW_FILE):
+        return []
+    errs: list[str] = []
+    for i, line in enumerate(blank(src).splitlines(), 1):
+        if re.search(r"ScrollView\s*\(\s*\.horizontal", line) or re.search(r"ScrollView\s*\(\s*\[\s*\.horizontal", line):
+            errs.append(f"{path}:{i}: horizontal rows must use ChipRow ({CHIP_ROW_FILE}), not ScrollView(.horizontal")
+    return errs
+
+
 def check_debug_gate(path: str, src: str) -> list[str]:
     """Harness files are wholly #if DEBUG; every other use sits inside an #if DEBUG block."""
     c = blank(src)
@@ -534,6 +561,9 @@ def scan_repo(repo: Path) -> list[str]:
         errs += check_ignore(path, src)
     for p in sorted((repo / "GhostLane").rglob("*.swift")):
         errs += check_debug_gate(str(p.relative_to(repo)), p.read_text(encoding="utf-8"))
+        errs += check_chip_rows(str(p.relative_to(repo)), p.read_text(encoding="utf-8"))
+    if not (repo / "GhostLane" / CHIP_ROW_FILE).exists():
+        errs.append(f"GhostLane/{CHIP_ROW_FILE} (the shared horizontal chip row) is missing")
     ui_files = sorted((repo / "GhostLaneUITests").rglob("*.swift"))
     ui_src = "\n".join(p.read_text(encoding="utf-8") for p in ui_files)
     if not ui_files:
@@ -559,7 +589,6 @@ struct DriveView: View {
     private func drivingScreen(_ s: Int) -> some View {
         ZStack { Map(position: $cam) { }
             .accessibilityIdentifier(AccessibilityID.liveMap)
-            .contentMargins(.bottom, CGFloat(DriveControlMetrics.controlsHeight(markerVisible: showsReportButton)), for: .automatic)
             .ignoresSafeArea(.container, edges: .bottom) }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             driveBottomStack
@@ -567,19 +596,19 @@ struct DriveView: View {
     }
     private var idleScroll: some View { ScrollView { }.tabRootScrollMargin() }
     private var driveBottomStack: some View {
-        VStack(spacing: CGFloat(DriveControlMetrics.stackSpacing)) {
+        HStack(spacing: 8) {
             if showsReportButton { reportButton }
             stopButton
         }
-        .padding(.horizontal, ModeTabBarMetrics.sideMargin)
-        .padding(.bottom, CGFloat(DriveControlMetrics.stackSpacing))
+        .padding(.trailing, CGFloat(DriveControlMetrics.cornerInset))
+        .padding(.bottom, 8)
     }
     private var stopButton: some View {
         Button { } label: { Text("Stop").frame(height: CGFloat(DriveControlMetrics.stopHeight)) }
             .accessibilityIdentifier(AccessibilityID.driveStopButton)
     }
     private var reportButton: some View {
-        Button { } label: { Text("x").frame(height: CGFloat(DriveControlMetrics.markerHeight)) }
+        Button { } label: { Image(systemName: "mappin.and.ellipse").frame(height: CGFloat(DriveControlMetrics.markerHeight)) }
             .accessibilityIdentifier(AccessibilityID.dropMarkerButton)
     }
     private var orientationButton: some View { Button { } label: { Image().mapRoundButtonChrome() } }
@@ -679,17 +708,22 @@ def self_test() -> int:
     expect("prominent stop", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
         ".accessibilityIdentifier(AccessibilityID.driveStopButton)",
         ".accessibilityIdentifier(AccessibilityID.driveStopButton).buttonStyle(.borderedProminent)")), "borderedProminent")
-    expect("stop not in pill margins", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
-        ".padding(.horizontal, ModeTabBarMetrics.sideMargin)", ".padding(.horizontal, 16)")), "sideMargin")
+    expect("corner without inset", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
+        ".padding(.trailing, CGFloat(DriveControlMetrics.cornerInset))", ".padding(.trailing, 16)")), "cornerInset")
+    expect("buttons stacked", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
+        "HStack(spacing: 8) {\n            if showsReportButton", "VStack(spacing: 8) {\n            if showsReportButton")),
+        "side by side")
+    expect("shield marker", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
+        '"mappin.and.ellipse"', '"shield.lefthalf.filled"')), "mappin.and.ellipse")
     expect("stack not an inset", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
         ".safeAreaInset(edge: .bottom, spacing: 0) {\n            driveBottomStack\n        }",
         ".overlay(alignment: .bottom) {\n            driveBottomStack\n        }")), "safeAreaInset")
     expect("stack offset", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
-        ".padding(.horizontal, ModeTabBarMetrics.sideMargin)\n",
-        ".padding(.horizontal, ModeTabBarMetrics.sideMargin)\n        .offset(y: -90)\n")), "offsets")
+        ".padding(.trailing, CGFloat(DriveControlMetrics.cornerInset))\n",
+        ".padding(.trailing, CGFloat(DriveControlMetrics.cornerInset))\n        .offset(y: -90)\n")), "offsets")
     expect("marker below stop", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
         "if showsReportButton { reportButton }\n            stopButton",
-        "stopButton\n            if showsReportButton { reportButton }")), "above Stop")
+        "stopButton\n            if showsReportButton { reportButton }")), "left of) Stop")
     expect("old marker gate", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
         "MarkerDropVisibility.showsButton(session: coordinator.active, tab: rootTab)",
         "MarkerDropVisibility.showsButton(sessionActive: true, allowsMarkers: m, tab: rootTab)")), "showsButton(session:")
@@ -799,6 +833,16 @@ struct DriveDetailView {
     expect("no scheme", check_project("GhostLaneUITests:\n  type: bundle.ui-testing\n",
                                       "com.apple.product-type.bundle.ui-testing", False), "scheme")
 
+    expect("chip row file", check_chip_rows("GhostLane/Views/ChipRow.swift",
+                                            "ScrollView(.horizontal, showsIndicators: false) { }"), None)
+    expect("chip row used", check_chip_rows("GhostLane/Views/MarkersView.swift", "ChipRow { Text(\"a\") }"), None)
+    expect("ad-hoc horizontal row", check_chip_rows("GhostLane/Views/MarkersView.swift",
+                                                    "ScrollView(.horizontal, showsIndicators: false) { HStack { } }"),
+           "must use ChipRow")
+    expect("ad-hoc row in array form", check_chip_rows("GhostLane/Views/PlanView.swift", "ScrollView( [.horizontal]) { }"),
+           "must use ChipRow")
+    expect("horizontal row in a comment", check_chip_rows("GhostLane/Views/PlanView.swift",
+                                                          "// ScrollView(.horizontal) was here\nChipRow { }"), None)
     expect("gated use", check_debug_gate("Views/RootView.swift",
                                          "#if DEBUG\nUITestHarness.start()\n#endif\n"), None)
     expect("ungated use", check_debug_gate("Views/RootView.swift", "UITestHarness.start()\n"), "outside #if DEBUG")
@@ -813,7 +857,9 @@ struct DriveDetailView {
         "frame.intersects isHittable modeHoldOverlay .keepAlways pngRepresentation -uitest-demo -uitest-free-drive "
         "UIID.driveStartButton navigationBars[title] isSelected press(forDuration thenDragTo "
         "-uitest-hold-linger-ms UIID.liveMap debugState links[\"Legal\"] HistoryScrolledToTheEnd BarTracksSelectionA root.history "
-        "drive-idle free-drive mode-hold-overlay history drive-detail-segments routes plan markers"), None)
+        "UIID.settingsButton -uitest-show-tutorial UIID.tutorialSkip frame.midX "
+        "drive-idle free-drive mode-hold-overlay history drive-detail-segments routes plan markers corner-buttons settings "
+        "tutorial-"), None)
     expect("ui tests no frame check", check_ui_tests("isHittable modeHoldOverlay"), "intersect")
     ui_ok = ("frame.intersects isHittable modeHoldOverlay .keepAlways pngRepresentation -uitest-demo -uitest-free-drive "
              "UIID.driveStartButton navigationBars[title] isSelected press(forDuration thenDragTo "
@@ -846,11 +892,12 @@ struct DriveDetailView {
     expect("map padding shrinks", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
         ".ignoresSafeArea(.container, edges: .bottom) }",
         ".safeAreaPadding(.bottom, 140)\n            .ignoresSafeArea(.container, edges: .bottom) }")), "shrank")
-    expect("no map content margins", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
-        ".contentMargins(.bottom, CGFloat(DriveControlMetrics.controlsHeight(markerVisible: showsReportButton)), for: .automatic)\n            ",
-        "")), "contentMargins")
+    expect("map content margins", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
+        ".ignoresSafeArea(.container, edges: .bottom) }",
+        ".contentMargins(.bottom, 140, for: .automatic)\n            .ignoresSafeArea(.container, edges: .bottom) }")),
+        "no .contentMargins")
     expect("stop lifted for attribution", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
-        ".padding(.bottom, CGFloat(DriveControlMetrics.stackSpacing))",
+        ".padding(.bottom, 8)",
         ".padding(.bottom, CGFloat(DriveControlMetrics.attributionClearance))")), "attributionClearance")
     expect("idle drive no margin", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(".tabRootScrollMargin()", "")),
            "tabRootScrollMargin")
@@ -860,8 +907,8 @@ struct DriveDetailView {
            "TabBarHighlight")
     expect("no selected trait", check_tabbar("ModeTabBar.swift", GOOD_BAR.replace(".isSelected", ".isHeader")), ".isSelected")
     expect("stack has background", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
-        "        .padding(.bottom, CGFloat(DriveControlMetrics.stackSpacing))\n    }",
-        "        .padding(.bottom, CGFloat(DriveControlMetrics.stackSpacing))\n        .background(Theme.background)\n    }")),
+        "        .padding(.bottom, 8)\n    }",
+        "        .padding(.bottom, 8)\n        .background(Theme.background)\n    }")),
            "no background")
     expect("map not full bleed", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
         ".ignoresSafeArea(.container, edges: .bottom)", "")), "full bleed")

@@ -77,6 +77,20 @@ fi
 
 echo "=== Screenshots ==="
 find "$SHOTS" -name '*.png' -print | sort || true
+
+# The screenshots the CEO reviews (all of them are in the screenshots.zip artifact). A missing one is reported here
+# (the failing test explains why); it does not change the exit status.
+EXPECTED=(
+  01-drive-idle 02-drive-free-drive 02b-drive-corner-buttons 03-mode-hold-overlay-live 03-mode-switched-to-walk
+  04-mode-hold-overlay 05-history 06-drive-detail-segments 07-routes 08-plan 09-markers 10-history-end
+  11-bar-tracks-history 12-settings 12-settings-store 13-tutorial-1 13-tutorial-2 13-tutorial-3 13-tutorial-4
+  14-tutorial-replay
+)
+for name in "${EXPECTED[@]}"; do
+  if [ -z "$(find "$SHOTS" -name "$name*.png" -print -quit)" ]; then
+    echo "WARNING: expected screenshot $name.png is missing"
+  fi
+done
 cd build && zip -qr screenshots.zip screenshots && cd ..
 
 exit $STATUS

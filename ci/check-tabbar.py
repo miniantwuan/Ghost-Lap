@@ -3,7 +3,8 @@
 
 iOS 26 draws a Liquid Glass tab bar for TabView even when `.toolbar(.hidden, for: .tabBar)`
 is applied on the TabView itself (abcba7d: Anthony saw two bars). RootView must use a custom
-container only. This check also requires every `glassEffect(` in those files to sit inside
+container only. The one exception is the tutorial's PAGE-style TabView (TutorialView.swift,
+`.tabViewStyle(.page`, no .tabItem): a paging TabView draws page dots, never a tab bar. This check also requires every `glassEffect(` in those files to sit inside
 an `#available(iOS 26`, and that ModeTabBar.swift uses `Theme.background` for the
 opaque band behind the pill (comments / string literals are ignored).
 
@@ -25,6 +26,14 @@ TABVIEW = re.compile(r"\bTabView\b")
 TABITEM = re.compile(r"\btabItem\b")
 GLASS = re.compile(r"\bglassEffect\s*\(")
 AVAILABLE_IOS_26 = re.compile(r"#available\s*\(\s*iOS\s*26")
+PAGE_STYLE = re.compile(r"\.tabViewStyle\s*\(\s*\.page\b")
+PAGED_TABVIEW_FILES = ("TutorialView.swift",)
+
+
+def paged_tabview_allowed(path: str, cleaned: str) -> bool:
+    """Only the tutorial may use a TabView, and only in page style (no tab bar is drawn)."""
+    return (path.endswith(PAGED_TABVIEW_FILES) and PAGE_STYLE.search(cleaned) is not None
+            and not TABITEM.search(cleaned) and not re.search(r"\.tabViewStyle\s*\(\s*\.(automatic|sidebarAdaptable|tabBarOnly)", cleaned))
 
 
 def repo_root() -> Path:
@@ -82,8 +91,9 @@ def blank_comments_and_strings(src: str) -> str:
 def findings(path: str, src: str) -> list[str]:
     cleaned = blank_comments_and_strings(src)
     errors: list[str] = []
+    paged_ok = paged_tabview_allowed(path, cleaned)
     for i, line in enumerate(cleaned.splitlines(), 1):
-        if TABVIEW.search(line):
+        if TABVIEW.search(line) and not paged_ok:
             errors.append(f"{path}:{i}: system TabView is banned in Views (use RootView's custom container)")
         if TABITEM.search(line):
             errors.append(f"{path}:{i}: .tabItem is banned in Views (it belongs to TabView)")
@@ -119,6 +129,28 @@ struct RootView: View {
     got = findings("BadTab.swift", bad_tab)
     if len(got) < 2 or not any("TabView" in e for e in got) or not any("tabItem" in e for e in got):
         failures.append(f"bad TabView sample not fully flagged: {got}")
+
+    paged = '''
+import SwiftUI
+struct TutorialView: View {
+    var body: some View {
+        TabView(selection: $page) { Text("1").tag(0) }
+            .tabViewStyle(.page(indexDisplayMode: .always))
+    }
+}
+'''
+    got = findings("GhostLane/Views/TutorialView.swift", paged)
+    if got:
+        failures.append(f"tutorial page-style TabView flagged: {got}")
+    got = findings("GhostLane/Views/HistoryView.swift", paged)
+    if not any("TabView" in e for e in got):
+        failures.append(f"page-style TabView outside the tutorial not flagged: {got}")
+    got = findings("GhostLane/Views/TutorialView.swift", paged.replace(".tabViewStyle(.page(indexDisplayMode: .always))", ""))
+    if not any("TabView" in e for e in got):
+        failures.append(f"tutorial TabView without page style not flagged: {got}")
+    got = findings("GhostLane/Views/TutorialView.swift", paged.replace('Text("1")', 'Text("1").tabItem { Text("x") }'))
+    if not any("tabItem" in e for e in got):
+        failures.append(f"tutorial tabItem not flagged: {got}")
 
     bad_glass = '''
 import SwiftUI
@@ -189,7 +221,7 @@ struct ModeTabBar: View {
             print(f"  - {f}")
         return 1
     print(
-        "check-tabbar --self-test: OK — flags TabView and tabItem in Views, glassEffect "
+        "check-tabbar --self-test: OK — flags TabView and tabItem in Views (only the tutorial's page-style TabView is allowed), glassEffect "
         "without #available(iOS 26, and ModeTabBar missing Theme.background; allows comments, "
         "strings, and guarded glass."
     )

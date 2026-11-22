@@ -53,17 +53,14 @@ final class VisualGateTests: XCTestCase {
         XCTAssertTrue(TabBarHighlight.isHighlighted(.drive, selected: .drive))
     }
 
-    /// Shipped map layout: Stop sits the normal 8 pt above the band; `.contentMargins` on the Map, sized to the
-    /// control stack, places the Apple Maps logo and Legal link above Drop a marker.
-    func testControlStackSitsEightPointsAboveTheBand() {
+    /// The corner buttons sit one 8 pt gap above the band, and the map keeps its full height.
+    func testCornerButtonsSitEightPointsAboveTheBand() {
         XCTAssertEqual(DriveControlMetrics.stackSpacing, 8)
-        XCTAssertEqual(DriveControlMetrics.controlsHeight(markerVisible: true)
-                       - DriveControlMetrics.controlsHeight(markerVisible: false),
-                       DriveControlMetrics.markerHeight + DriveControlMetrics.stackSpacing, accuracy: 1e-9)
-        XCTAssertEqual(DriveControlMetrics.controlsHeight(markerVisible: false),
-                       DriveControlMetrics.stopHeight + DriveControlMetrics.stackSpacing * 2, accuracy: 1e-9)
+        XCTAssertEqual(DriveControlMetrics.bottomStackHeight,
+                       DriveControlMetrics.controlSize + DriveControlMetrics.stackSpacing * 2, accuracy: 1e-9)
         XCTAssertGreaterThan(DriveScreenBudget.mapHeight, 250, "the live map still has room on a 6.1-inch phone")
         XCTAssertGreaterThan(TabRootScrollMetrics.bottomMargin, 0)
+        XCTAssertEqual(ChipRowMetrics.screenMargin, 16)
     }
 
     /// One shared model for the content and the bar: selection, center tap after a hold, hold-and-slide with the chip

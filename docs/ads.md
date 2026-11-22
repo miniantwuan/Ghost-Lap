@@ -52,7 +52,7 @@
   - family-shared purchases count
 - **Ads hide immediately:** a verified purchase flips `adsRemoved` right away.
 - **Cached at launch:** the last answer is cached in UserDefaults (`ghostlane.removeAdsEntitled`) so ads stay hidden until StoreKit answers.
-- **UI:** the Remove Ads row, Restore Purchases (`AppStore.sync()`) and the Privacy Policy link are in the last section of the Routes tab ("Ghost Lap"). Buying and restoring are disabled while a session is being timed.
+- **UI:** the Remove Ads row, Restore Purchases (`AppStore.sync()`) and the Privacy Policy link are in the last section of Settings ("Ghost Lap"; gear at the top of Routes). Settings has no banner. Buying and restoring are disabled while a session is being timed.
 - **Local testing:** `StoreKit/RemoveAds.storekit` is referenced by the shared scheme's Run action (and `storeKitConfiguration` in project.yml). It isn't bundled.
 
 ## Privacy
@@ -88,3 +88,12 @@
 4. **Privacy Policy URL:** `https://miniantwuan.github.io/ghostlap-privacy/`
 5. **AdMob:** the app and banner unit exist, and their IDs are in the build (see above). Add `app-ads.txt` to the developer website listed in App Store Connect. Registering test devices is optional; TestFlight already gets test ads.
 6. **US-only launch, so no UMP for now.** Ghost Lap launches in the United States only, so this build has no consent flow (Google's User Messaging Platform). AdMob requires a Google-certified consent message for users in the EEA, the UK and Switzerland, even for non-personalized ads. **Add the UMP consent flow before any EEA, UK or Swiss release.** Until then, keep the App Store availability to the US (and/or block those regions in AdMob).
+
+## Why no banner showed (build 29) and the fix
+
+`AdBannerSlot` keeps its slot 0 pt tall (and clipped) until an ad loads, so there is never an empty band. Until build 29
+the `BannerView` inside it was laid out at that same 0 pt height, and a banner view with no height never gets an ad
+from the Google SDK, not even the always-fill test unit, so the slot never opened (TestFlight, and the DEBUG simulator
+screenshots too). Now the banner view always gets its adaptive ad size (`BannerContainer.height(for:)`), while the
+slot still clips it to 0 pt and ignores touches until `bannerViewDidReceiveAd`. Nothing else changed: same units,
+same placements, same Remove Ads gating.
