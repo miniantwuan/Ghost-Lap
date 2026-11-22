@@ -14,7 +14,8 @@ What is checked (the old name with a space or hyphen, any case: "Ghost Lane", "g
     AppShortcut phrases, spoken text (AVSpeech, Siri dialogs), messages. Comments are not checked.
   * every <string> value in GhostLane/Info.plist, and any .strings / .xcstrings file in the app;
   * every value in project.yml (Info.plist properties such as usage descriptions and CFBundleDisplayName);
-  * README.md and the app/user docs in docs/ (not the other team roles' review files, listed below).
+  * README.md and the app/user docs in docs/ (not the other team roles' review files, listed below,
+    and not docs/reviews/, where those reviews live).
 It also requires CFBundleDisplayName to be "Ghost Lap" in both Info.plist and project.yml.
 
 Internal identifiers are allowed on purpose and never match, because they have no space: the bundle ID
@@ -35,6 +36,9 @@ OLD_NAME = re.compile(r"ghost[ \t\u00a0-]+lane", re.IGNORECASE)
 NEW_DISPLAY_NAME = "Ghost Lap"
 
 # Other team roles own these review files; the Developer does not edit them, so they are not checked.
+# Whole-folder exception: only docs/reviews/ (committed reviews that quote the old name as a finding).
+REVIEWS_DIR = Path("docs") / "reviews"
+
 OTHER_ROLE_DOC_PREFIXES = (
     "privacy-review",
     "compliance-review",
@@ -160,6 +164,12 @@ def is_other_role_doc(name: str) -> bool:
     return name in OTHER_ROLE_DOCS_EXACT or name.startswith(OTHER_ROLE_DOC_PREFIXES)
 
 
+def is_reviews_doc(rel: str) -> bool:
+    """True only for paths under docs/reviews/. A similarly named file in docs/ is still checked."""
+    parts = Path(rel).parts
+    return len(parts) >= 2 and parts[0] == "docs" and parts[1] == "reviews"
+
+
 def run(repo: Path) -> tuple[list[str], dict[str, int]]:
     errors: list[str] = []
     counts = {"swift": 0, "docs": 0}
@@ -179,12 +189,15 @@ def run(repo: Path) -> tuple[list[str], dict[str, int]]:
     check_lines("project.yml", project_yml, errors, [], skip_comments=True)
     display_name_ok(plist, project_yml, errors)
 
-    docs = [repo / "README.md"] + sorted((repo / "docs").glob("*.md"))
+    docs = [repo / "README.md"]
+    docs_root = repo / "docs"
+    if docs_root.is_dir():
+        docs += sorted(docs_root.rglob("*.md"))
     for path in docs:
-        if not path.is_file() or is_other_role_doc(path.name):
+        rel = str(path.relative_to(repo))
+        if not path.is_file() or is_other_role_doc(path.name) or is_reviews_doc(rel):
             continue
         counts["docs"] += 1
-        rel = str(path.relative_to(repo))
         allowed = [sub for (f, sub, _why) in ALLOWED_DOC_LINES if f == rel]
         text = path.read_text(encoding="utf-8")
         check_lines(rel, text, errors, allowed)
@@ -248,13 +261,41 @@ def self_test() -> int:
            and is_other_role_doc("ui-audit.md") and not is_other_role_doc("ui-audit-fixes.md")
            and not is_other_role_doc("track-mode.md"), "other-role doc filter")
 
+    expect(is_reviews_doc("docs/reviews/ui-release-audit.md")
+           and is_reviews_doc("docs/reviews/nested/note.md")
+           and not is_reviews_doc("docs/device-walkthrough.md")
+           and not is_reviews_doc("docs/reviews-notes.md"),
+           "only the docs/reviews/ folder is allowlisted")
+
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / "GhostLane").mkdir()
+        (root / "docs" / "reviews").mkdir(parents=True)
+        (root / "GhostLane" / "Info.plist").write_text(
+            "<key>CFBundleDisplayName</key>\n<string>Ghost Lap</string>\n", encoding="utf-8")
+        (root / "project.yml").write_text("CFBundleDisplayName: Ghost Lap\n", encoding="utf-8")
+        (root / "README.md").write_text("Ghost Lap\n", encoding="utf-8")
+        (root / "GhostLane" / "App.swift").write_text(
+            'Text("Welcome to Ghost Lane")\n', encoding="utf-8")
+        (root / "docs" / "guide.md").write_text("Ghost Lane in a user doc\n", encoding="utf-8")
+        (root / "docs" / "reviews" / "audit.md").write_text(
+            "Ghost Lane in a review finding\n", encoding="utf-8")
+        scan_errs, _ = run(root)
+        expect(any("App.swift" in e and "Welcome to Ghost Lane" in e for e in scan_errs),
+               "docs/reviews/ allowlist must not stop app sources being checked")
+        expect(any("docs/guide.md" in e for e in scan_errs), "user-facing docs are still checked")
+        expect(not any("docs/reviews/" in e for e in scan_errs),
+               "docs/reviews/ is allowlisted")
+
     if failures:
         print("check-branding --self-test: FAILED")
         for f in failures:
             print(f"  - {f}")
         return 1
     print("check-branding --self-test: OK — flags the old name in Swift literals (plain, multi-line, raw), "
-          "plist values, project.yml values and docs; ignores comments and internal identifiers; honours the allowlist.")
+          "plist values, project.yml values and docs; ignores comments and internal identifiers; honours the allowlist; "
+          "skips only docs/reviews/ while still flagging app sources.")
     return 0
 
 
