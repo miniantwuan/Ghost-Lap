@@ -63,8 +63,11 @@ enum DriveControlMetrics {
     static let cornerInset: Double = 16
     /// Light outer stroke shared by the stats card and the round map buttons (color is `Theme.cardStroke`).
     static let chromeStrokeWidth: Double = 1
-    /// Vertical padding around the compact "Drive" title row that replaces the 44 pt navigation bar.
-    static let titleVerticalPadding: Double = 2
+    /// Height of the "Drive" title row that replaces the navigation bar: the same 44 pt as the inline bar on the other
+    /// tabs, so the Settings gear sits in the same place on every tab (it was a ~20 pt compact row before the gear).
+    static let titleRowHeight: Double = 44
+    /// Leading inset of the Settings gear circle on Drive, matching the toolbar gear's position on the other tabs.
+    static let gearLeadingInset: Double = 16
     /// Round map buttons (More, orientation) and toolbar icon circles.
     static let roundButtonSize: Double = 44
 

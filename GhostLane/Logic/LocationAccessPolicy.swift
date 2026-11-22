@@ -33,6 +33,33 @@ enum LocationAccessPolicy {
         state == .notDetermined
     }
 
+    /// What RootView does about location right now (`launchStep`).
+    enum LaunchStep: Equatable {
+        case none
+        /// Call `requestWhenInUseAuthorization` (the system prompt; iOS only shows it while the status is notDetermined).
+        case requestWhenInUse
+        /// Show the "Location is off" alert with an Open Settings button (denied or restricted).
+        case showSettingsPrompt
+    }
+
+    /// The step to take at launch, when the app comes back to the foreground, when the first-launch tutorial is
+    /// dismissed, and when the Drive tab opens. The same rule everywhere, so an UPDATED install behaves like a fresh
+    /// one: there is no "asked" flag to be left over from an older build (the only gate is the live system status).
+    /// - Never while the tutorial is up (the prompt waits until it is dismissed) or during a session the user started.
+    /// - UI tests (`-uitest-demo`) never prompt: the workflow grants location with simctl.
+    /// - The Settings alert shows at most once per launch (`settingsPromptShown`).
+    static func launchStep(_ state: LocationAuthState, tutorialShowing: Bool, sessionActive: Bool,
+                           isUITest: Bool, settingsPromptShown: Bool) -> LaunchStep {
+        guard !tutorialShowing, !sessionActive, !isUITest else { return .none }
+        switch state {
+        case .notDetermined: return .requestWhenInUse
+        case .denied, .restricted: return settingsPromptShown ? .none : .showSettingsPrompt
+        case .whenInUse, .always: return .none
+        }
+    }
+
+    static let settingsPromptTitle = "Location is off"
+
     /// What the "Allow location" button does.
     static func buttonAction(_ state: LocationAuthState) -> PermissionAction {
         switch state {

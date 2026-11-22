@@ -77,7 +77,7 @@ One non-scrolling column for a mounted phone (rule 6.17: fits a 6.1" screen abov
 green ahead, amber behind, never red); **Last / Best / Laps** tiles; the current lap's sector boxes when the track has
 sectors; the normal 72 pt **Stop**. No map, no markers. The gap is spoken at each lap
 ("Lap 3, 1 minute 2 point 4 seconds, 0 point 8 seconds slower than your best lap") unless turned off
-(`TrackPreferences.speakLapsKey`, default on; the toggle is on the live screen and the idle card). The session ends
+(`TrackPreferences.speakLapsKey`, default off, kept if the user changed it; the toggle is on the live screen and the idle card). The session ends
 only with Stop: there is no auto-finish circle, no start gate, no runaway guard. A session without a complete lap is
 not saved.
 

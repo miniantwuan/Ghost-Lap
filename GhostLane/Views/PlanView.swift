@@ -53,6 +53,7 @@ struct PlanView: View {
             }
             .tabRootScrollMargin()
             .ghostChrome(title: "Plan")
+            .settingsGearToolbar()
             .adBanner(.plan)
             .sheet(isPresented: $showingNewRoute) {
                 RouteEditorView(route: nil)

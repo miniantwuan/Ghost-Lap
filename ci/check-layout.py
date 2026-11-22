@@ -439,6 +439,8 @@ def check_ui_tests(ui_src: str) -> list[str]:
         ("frame.midX", "assert the Drive buttons are in the map's bottom-right corner"),
         ("UIID.adBanner", "assert the last History row ends above the banner when one is showing"),
         ("UIID.rootDrive", "scope the Legal link to the on-screen Drive root"),
+        ("SettingsFromEveryTab", "open Settings from the gear on every tab and compare the gear positions"),
+        ("Speak lap times", "assert Speak lap times is off on a fresh demo launch"),
     ):
         if needle not in ui_src:
             errs.append(f"GhostLaneUITests: {why} ({needle})")
@@ -593,6 +595,7 @@ def scan_repo(repo: Path) -> list[str]:
     if not ui_files:
         errs.append("GhostLaneUITests/ has no Swift files")
     ids = repo / "GhostLane/Logic/AccessibilityID.swift"
+    errs += check_settings_gear(views)
     errs += check_ids(ids.read_text(encoding="utf-8") if ids.exists() else "", ui_src, views)
     errs += check_ui_tests(ui_src)
     script = repo / "ci/ui_screenshots.sh"
@@ -603,6 +606,71 @@ def scan_repo(repo: Path) -> list[str]:
                           (repo / "GhostLane.xcodeproj/xcshareddata/xcschemes/GhostLaneUITests.xcscheme").exists())
     return errs
 
+
+TAB_ROOT_FILES = ("HistoryView.swift", "RoutesView.swift", "PlanView.swift", "MarkersView.swift")
+
+
+def check_settings_gear(views: dict[str, str]) -> list[str]:
+    """Every tab root shows the ONE shared Settings gear, and ONE sheet (owned by RootView) opens Settings."""
+    errs: list[str] = []
+    cleaned = {path: blank(src) for path, src in views.items()}
+    gear = next((c for path, c in cleaned.items() if path.endswith("SettingsGear.swift")), None)
+    if gear is None:
+        errs.append("Views/SettingsGear.swift (the shared Settings gear) is missing")
+    else:
+        if "struct SettingsGearButton" not in gear or "func settingsGearToolbar" not in gear:
+            errs.append("SettingsGear.swift: needs SettingsGearButton and the settingsGearToolbar() modifier")
+        if "AccessibilityID.settingsButton" not in gear or "showingSettings = true" not in gear:
+            errs.append("SettingsGear.swift: the gear needs AccessibilityID.settingsButton and must set shell.showingSettings")
+        if ".sheet(" in gear or "SettingsView(" in gear:
+            errs.append("SettingsGear.swift: the gear must not present Settings itself; RootView owns the one sheet")
+    for name in TAB_ROOT_FILES:
+        found = [(path, c) for path, c in cleaned.items() if path.endswith("/" + name) or path == name]
+        if not found:
+            errs.append(f"{name}: tab root not found for the Settings gear check")
+            continue
+        path, c = found[0]
+        if ".settingsGearToolbar()" not in c:
+            errs.append(f"{path}: every tab root needs the shared Settings gear (.settingsGearToolbar()), "
+                        "the same spot on every tab")
+        if re.search(r"gearshape|\bSettingsView\(|showingSettings\b", c):
+            errs.append(f"{path}: no local gear or Settings sheet here; use .settingsGearToolbar() (RootView presents Settings)")
+    drive = next((c for path, c in cleaned.items() if path.endswith("/DriveView.swift")), "")
+    title = block(drive, "private var compactTitle")
+    if title is None or "SettingsGearButton(" not in title:
+        errs.append("DriveView.swift: the compactTitle row must hold the shared SettingsGearButton (Drive has no navigation bar)")
+    elif "DriveControlMetrics.titleRowHeight" not in title:
+        errs.append("DriveView.swift: compactTitle must use DriveControlMetrics.titleRowHeight (44 pt, the other tabs' bar row)")
+    root = next((c for path, c in cleaned.items() if path.endswith("RootView.swift")), "")
+    if not re.search(r"\.sheet\(isPresented: Bindable\(shell\)\.showingSettings\)[^{]*\{\s*SettingsView\(\)", root):
+        errs.append("RootView.swift: present the one Settings sheet from AppShellModel.showingSettings")
+    for path, c in cleaned.items():
+        if "SettingsView(" in c and not path.endswith(("RootView.swift", "SettingsView.swift")):
+            errs.append(f"{path}: only RootView presents SettingsView (one sheet for every tab)")
+    return errs
+
+
+GOOD_GEAR = """
+struct SettingsGearButton: View {
+    @Environment(AppShellModel.self) private var shell
+    var body: some View {
+        Button { shell.showingSettings = true } label: { ToolbarCircleIcon(systemName: "gearshape") }
+            .accessibilityIdentifier(AccessibilityID.settingsButton)
+    }
+}
+extension View { func settingsGearToolbar() -> some View { toolbar { ToolbarItem(placement: .topBarLeading) { SettingsGearButton() } } } }
+"""
+
+GOOD_GEAR_ROOT = """
+struct RootView: View {
+    var body: some View {
+        VStack { }
+            .sheet(isPresented: Bindable(shell).showingSettings) {
+                SettingsView()
+            }
+    }
+}
+"""
 
 GOOD_DRIVE = """
 struct DriveView: View {
@@ -619,6 +687,10 @@ struct DriveView: View {
         }
     }
     private var idleScroll: some View { ScrollView { }.tabRootScrollMargin() }
+    private var compactTitle: some View {
+        ZStack { Text("Drive"); SettingsGearButton(chrome: true) }
+            .frame(height: CGFloat(DriveControlMetrics.titleRowHeight))
+    }
     private var driveBottomStack: some View {
         HStack(spacing: 8) {
             if showsReportButton { reportButton }
@@ -908,18 +980,46 @@ struct DriveDetailView {
     expect("harness file ungated", check_debug_gate("Services/UITestHarness.swift",
                                                     "import Foundation\nenum UITestHarness {}\n"), "wrapped")
 
+    gear_views = {
+        "GhostLane/Views/SettingsGear.swift": GOOD_GEAR,
+        "GhostLane/Views/HistoryView.swift": "struct HistoryView { var body: some View { List {}.settingsGearToolbar() } }",
+        "GhostLane/Views/RoutesView.swift": "struct RoutesView { var body: some View { List {}.settingsGearToolbar() } }",
+        "GhostLane/Views/PlanView.swift": "struct PlanView { var body: some View { List {}.settingsGearToolbar() } }",
+        "GhostLane/Views/MarkersView.swift": "struct MarkersView { var body: some View { List {}.settingsGearToolbar() } }",
+        "GhostLane/Views/DriveView.swift": GOOD_DRIVE,
+        "GhostLane/Views/RootView.swift": GOOD_GEAR_ROOT,
+    }
+    expect("gear good", check_settings_gear(gear_views), None)
+    expect("gear missing on a tab", check_settings_gear({**gear_views, "GhostLane/Views/PlanView.swift":
+           "struct PlanView { var body: some View { List {} } }"}), "PlanView.swift: every tab root needs the shared Settings gear")
+    expect("gear local on a tab", check_settings_gear({**gear_views, "GhostLane/Views/RoutesView.swift":
+           "struct RoutesView { @State var showingSettings = false; var body: some View { List {}.settingsGearToolbar() } }"}),
+           "no local gear")
+    expect("gear drive missing", check_settings_gear({**gear_views, "GhostLane/Views/DriveView.swift": GOOD_DRIVE.replace(
+           "SettingsGearButton(chrome: true)", "EmptyView()")}), "compactTitle row must hold")
+    expect("gear drive thin row", check_settings_gear({**gear_views, "GhostLane/Views/DriveView.swift": GOOD_DRIVE.replace(
+           "DriveControlMetrics.titleRowHeight", "2")}), "titleRowHeight")
+    expect("gear second sheet", check_settings_gear({**gear_views, "GhostLane/Views/PlanView.swift":
+           "struct PlanView { var body: some View { List {}.settingsGearToolbar().sheet(isPresented: $x) { SettingsView() } } }"}),
+           "only RootView presents SettingsView")
+    expect("gear root no sheet", check_settings_gear({**gear_views, "GhostLane/Views/RootView.swift": "struct RootView {}"}),
+           "one Settings sheet")
+    expect("gear presents itself", check_settings_gear({**gear_views, "GhostLane/Views/SettingsGear.swift":
+           GOOD_GEAR + "\nx.sheet(isPresented: $y) { SettingsView() }\n"}), "must not present Settings itself")
+    expect("gear file missing", check_settings_gear({k: v for k, v in gear_views.items() if "SettingsGear" not in k}), "is missing")
+
     expect("ui tests complete", check_ui_tests(
         "frame.intersects isHittable modeHoldOverlay .keepAlways pngRepresentation -uitest-demo -uitest-free-drive "
         "UIID.driveStartButton navigationBars[title] isSelected press(forDuration thenDragTo "
         "-uitest-hold-linger-ms UIID.liveMap debugState links[\"Legal\"] HistoryScrolledToTheEnd BarTracksSelectionA root.history "
-        "UIID.settingsButton -uitest-show-tutorial UIID.tutorialSkip frame.midX UIID.adBanner UIID.rootDrive "
+        "UIID.settingsButton -uitest-show-tutorial UIID.tutorialSkip frame.midX UIID.adBanner UIID.rootDrive SettingsFromEveryTab Speak lap times "
         "drive-idle free-drive mode-hold-overlay history drive-detail-segments routes plan markers corner-buttons settings "
         "tutorial-"), None)
     expect("ui tests no frame check", check_ui_tests("isHittable modeHoldOverlay"), "intersect")
     ui_ok = ("frame.intersects isHittable modeHoldOverlay .keepAlways pngRepresentation -uitest-demo -uitest-free-drive "
              "UIID.driveStartButton navigationBars[title] isSelected press(forDuration thenDragTo "
              "-uitest-hold-linger-ms UIID.liveMap debugState links[\"Legal\"] HistoryScrolledToTheEnd BarTracksSelectionA root.history "
-             "UIID.settingsButton -uitest-show-tutorial UIID.tutorialSkip frame.midX UIID.adBanner UIID.rootDrive "
+             "UIID.settingsButton -uitest-show-tutorial UIID.tutorialSkip frame.midX UIID.adBanner UIID.rootDrive SettingsFromEveryTab Speak lap times "
              "drive-idle free-drive mode-hold-overlay history drive-detail-segments routes plan markers corner-buttons settings tutorial-")
     expect("ui tests background thread", check_ui_tests(ui_ok + " DispatchQueue.global().async { }"), "main thread")
     expect("ui tests no selected assert", check_ui_tests(ui_ok.replace("isSelected", "")), "selected trait")

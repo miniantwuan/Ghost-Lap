@@ -251,8 +251,16 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         }
     }
 
-    /// Asks for "When In Use" location the first time (the only level the app uses).
+    /// Re-reads the live system status (it can change while the app is away, for example in the Settings app).
+    func refreshAuthorization() {
+        authorization = manager.authorizationStatus
+    }
+
+    /// Asks for "When In Use" location when the system has not asked yet (the only level the app uses). Reads the
+    /// live status first, so it also works on an app that was updated over an older build. Main actor, like every
+    /// CLLocationManager call here.
     func requestPermissions() {
+        authorization = manager.authorizationStatus
         if manager.authorizationStatus == .notDetermined {
             manager.requestWhenInUseAuthorization()
         }
@@ -1626,9 +1634,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
 
     // MARK: Track mode (docs/track-mode.md)
 
-    /// Spoken lap times: on unless turned off on the track screen (`TrackPreferences.speakLapsKey`).
+    /// Spoken lap times: off unless the user turned them on (Settings, or the track screen); `TrackPreferences`.
     private var speaksLaps: Bool {
-        UserDefaults.standard.object(forKey: TrackPreferences.speakLapsKey) as? Bool ?? true
+        TrackPreferences.speaksLaps(stored: UserDefaults.standard.object(forKey: TrackPreferences.speakLapsKey))
     }
 
     /// Builds the lap timer for a track session, loads the best lap on this track from earlier sessions, and replays

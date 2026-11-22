@@ -14,7 +14,6 @@ struct RoutesView: View {
     /// A drive started while an editor was open: the editor was closed and its unsaved edits were not kept.
     @State private var editorClosedByDrive = false
     @State private var pendingDelete: SavedRoute?
-    @State private var showingSettings = false
     /// Counts, ghosts, distances and segment bests are for the selected mode (the start button's).
     @AppStorage(AppMode.storageKey) private var modeRaw: String = ""
 
@@ -120,17 +119,9 @@ struct RoutesView: View {
             } message: { _ in
                 Text("This also deletes the drives saved on this route.")
             }
+            // Settings gear at the top left (same on every tab; the sheet is presented by RootView).
+            .settingsGearToolbar()
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    // Settings: defaults, the tutorial, Remove Ads, Restore Purchases and the Privacy Policy.
-                    Button {
-                        showingSettings = true
-                    } label: {
-                        ToolbarCircleIcon(systemName: "gearshape")
-                    }
-                    .accessibilityLabel("Settings")
-                    .accessibilityIdentifier(AccessibilityID.settingsButton)
-                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button {
@@ -149,9 +140,6 @@ struct RoutesView: View {
                     .disabled(locked)
                     .accessibilityLabel("Add route or track")
                 }
-            }
-            .sheet(isPresented: $showingSettings) {
-                SettingsView()
             }
             .sheet(isPresented: $showingNew) {
                 RouteEditorView(route: nil)

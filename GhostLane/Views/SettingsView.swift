@@ -9,7 +9,7 @@ struct SettingsView: View {
     @Environment(DriveCoordinator.self) private var coordinator
     @AppStorage(AppMode.storageKey) private var modeRaw: String = ""
     @AppStorage(MapOrientation.storageKey) private var mapHeadingUp = false
-    @AppStorage(TrackPreferences.speakLapsKey) private var speakLaps = true
+    @AppStorage(TrackPreferences.speakLapsKey) private var speakLaps = TrackPreferences.speakLapsDefault
     @AppStorage(HistorySort.storageKey) private var sortRaw: String = HistorySort.newest.rawValue
     @AppStorage(MarkerPreferences.tagRawKey) private var lastTagRaw: String = "police"
     @State private var showingTutorial = false

@@ -16,7 +16,7 @@ struct DriveView: View {
     @State private var confirmDiscard = false
     @State private var showingNewRoute = false
     @State private var showingTrackEditor = false
-    @AppStorage(TrackPreferences.speakLapsKey) private var speakLaps = true
+    @AppStorage(TrackPreferences.speakLapsKey) private var speakLaps = TrackPreferences.speakLapsDefault
     @State private var now = Date()
     @State private var driveCamera: MapCameraPosition = .userLocation(followsHeading: false, fallback: .automatic)
     /// North-up (default) or heading-up for the live map (`MapOrientation`, persisted).
@@ -145,15 +145,25 @@ struct DriveView: View {
         }
     }
 
-    /// Compact "Drive" title: small type and 2 pt of padding instead of a 44 pt navigation bar.
+    /// "Drive" title row in place of the navigation bar: small centered type and the shared Settings gear at the top
+    /// left, in a row as tall as the other tabs' inline bar (44 pt), so the gear is in the same spot on every tab. It
+    /// sits ABOVE the map and the idle cards, so it never covers the Apple Maps logo or Legal (bottom-left), the
+    /// corner Stop and marker buttons (bottom-right) or the route chip row.
     private var compactTitle: some View {
-        Text("Drive")
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(Theme.textSecondary)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, DriveControlMetrics.titleVerticalPadding)
-            .background(Theme.background)
-            .accessibilityAddTraits(.isHeader)
+        ZStack {
+            Text("Drive")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.textSecondary)
+                .frame(maxWidth: .infinity)
+                .accessibilityAddTraits(.isHeader)
+            HStack {
+                SettingsGearButton(chrome: true)
+                    .padding(.leading, CGFloat(DriveControlMetrics.gearLeadingInset))
+                Spacer(minLength: 0)
+            }
+        }
+        .frame(height: CGFloat(DriveControlMetrics.titleRowHeight))
+        .background(Theme.background)
     }
 
     @ViewBuilder

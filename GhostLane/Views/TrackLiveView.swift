@@ -6,7 +6,7 @@ import SwiftUI
 /// One non-scrolling column that fits a 6.1" screen above the tab bar; numbers shrink to fit rather than clip.
 struct TrackLiveView: View {
     @Environment(DriveCoordinator.self) private var coordinator
-    @AppStorage(TrackPreferences.speakLapsKey) private var speakLaps = true
+    @AppStorage(TrackPreferences.speakLapsKey) private var speakLaps = TrackPreferences.speakLapsDefault
     @State private var confirmDiscard = false
 
     let state: ActiveDriveState

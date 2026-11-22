@@ -63,7 +63,7 @@ enum UITestHarness {
     /// switches to Walk/Run), so tests never depend on each other or on an earlier failed run.
     static func resetPreferences() {
         let defaults = UserDefaults.standard
-        for key in [AppMode.storageKey, AppMode.legacyStorageKey, MapOrientation.storageKey] {
+        for key in [AppMode.storageKey, AppMode.legacyStorageKey, MapOrientation.storageKey, TrackPreferences.speakLapsKey] {
             defaults.removeObject(forKey: key)
         }
         // A demo run counts as having seen the tutorial (-uitest-show-tutorial shows it anyway).

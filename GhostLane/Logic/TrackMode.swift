@@ -460,8 +460,17 @@ extension ModeFiltering {
 
 /// Track-mode settings in UserDefaults (plain values, read by the views' `@AppStorage` and the coordinator).
 enum TrackPreferences {
-    /// Speak each lap time and the gap to the best lap (default on).
+    /// Speak each lap time and the gap to the best lap. Default OFF (Anthony, a7ef969 on-device test): a fresh install, or
+    /// anyone who never touched the toggle, hears nothing. The key is only ever written by the user's own toggle (no
+    /// `register(defaults:)`, and `@AppStorage` does not write its default), so a stored value is always a choice and
+    /// is kept: someone who turned it ON keeps hearing laps.
     static let speakLapsKey = "trackSpeakLaps"
+    static let speakLapsDefault = false
+
+    /// The effective setting from a stored value (nil = never set).
+    static func speaksLaps(stored: Any?) -> Bool {
+        (stored as? Bool) ?? speakLapsDefault
+    }
 }
 
 // MARK: - Live status

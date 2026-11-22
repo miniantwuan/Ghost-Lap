@@ -49,6 +49,7 @@ struct HistoryView: View {
                 }
             }
             .ghostChrome(title: "History")
+            .settingsGearToolbar()
             .adBanner(.history)
             .sheet(isPresented: $showingNewRoute) {
                 RouteEditorView(route: nil)

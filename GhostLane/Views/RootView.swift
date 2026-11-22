@@ -40,6 +40,9 @@ struct RootView: View {
     /// The first-launch tutorial: shown once, then never again unless replayed from Settings.
     @AppStorage(Tutorial.seenKey) private var tutorialSeen = false
     @State private var tutorialDismissed = false
+    /// "Location is off" alert (denied or restricted), at most once per launch.
+    @State private var showLocationAlert = false
+    @State private var settingsPromptShown = false
     /// DEBUG UI tests only (`-uitest-hold-linger-ms`): the picker stays up briefly after a real hold ends.
     @State private var lingerPicker = false
     #if DEBUG
@@ -73,6 +76,28 @@ struct RootView: View {
         #else
         return false
         #endif
+    }
+
+    /// Location authorization, decided by `LocationAccessPolicy.launchStep` from the LIVE system status (no stored
+    /// "asked" flag, so an update over an older build is treated like a fresh install): request When In Use while
+    /// notDetermined, or show the Open Settings alert once per launch when denied or restricted. Never Always.
+    private func runLocationStep() {
+        coordinator.refreshAuthorization()
+        // A sheet (Settings, an editor) would swallow the alert; the Drive tab's own card still explains it.
+        guard !shell.showingSettings else { return }
+        switch LocationAccessPolicy.launchStep(coordinator.authState,
+                                               tutorialShowing: tutorialShown.wrappedValue,
+                                               sessionActive: coordinator.active != nil,
+                                               isUITest: Self.isUITest,
+                                               settingsPromptShown: settingsPromptShown) {
+        case .none:
+            break
+        case .requestWhenInUse:
+            coordinator.requestPermissions()
+        case .showSettingsPrompt:
+            settingsPromptShown = true
+            showLocationAlert = true
+        }
     }
 
     private var pickerShown: Bool { shell.hold.pickerVisible || forcePickerVisible || lingerPicker }
@@ -121,10 +146,9 @@ struct RootView: View {
             shell.modeRaw = modeRaw
             SegmentCleanup.run(in: modelContext)
             coordinator.setPresence(Self.presence(scenePhase))
-            // First launch: show the system When In Use prompt. requestPermissions() is a no-op after that.
-            if LocationAccessPolicy.shouldRequestOnLaunch(coordinator.authState), !Self.isUITest {
-                coordinator.requestPermissions()
-            }
+            // The system When In Use prompt (or the Open Settings alert), unless the tutorial is up: it runs when the
+            // tutorial is dismissed. The same check runs on every foreground and on the first Drive open.
+            runLocationStep()
             #if DEBUG
             UITestHarness.startIfRequested(coordinator: coordinator)
             #endif
@@ -140,11 +164,28 @@ struct RootView: View {
             }
             #endif
         }
-        .fullScreenCover(isPresented: tutorialShown) {
+        .fullScreenCover(isPresented: tutorialShown, onDismiss: {
+            // After the tutorial has gone (not while it is up): ask for location, or explain how to turn it on.
+            runLocationStep()
+        }) {
             TutorialView { tutorialShown.wrappedValue = false }
+        }
+        // The one Settings sheet, opened by the gear on every tab root (`SettingsGearButton`).
+        .sheet(isPresented: Bindable(shell).showingSettings) {
+            SettingsView()
+        }
+        .alert(LocationAccessPolicy.settingsPromptTitle, isPresented: $showLocationAlert) {
+            Button("Open Settings") { coordinator.allowLocationTapped() }
+            Button("Not now", role: .cancel) {}
+        } message: {
+            Text(LocationAccessPolicy.permissionMessage(coordinator.authState))
         }
         .onChange(of: scenePhase) { _, newPhase in
             coordinator.setPresence(Self.presence(newPhase))
+            if newPhase == .active { runLocationStep() }
+        }
+        .onChange(of: shell.tab) { _, newTab in
+            if newTab == .drive { runLocationStep() }
         }
         .onChange(of: modeRaw) { _, new in
             if shell.modeRaw != new { shell.modeRaw = new }

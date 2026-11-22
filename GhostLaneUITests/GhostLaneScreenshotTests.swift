@@ -98,6 +98,17 @@ final class GhostLaneScreenshotTests: XCTestCase {
             XCTAssertLessThanOrEqual(e.frame.maxX, map.frame.maxX + 0.5, "\(name) stays on the map")
         }
         checkLegal(app, marker: marker, stop: stop, bar: bar, name: "02")
+        // The Settings gear sits in the title row ABOVE the map: it does not cover the map (so not the logo or Legal at
+        // the bottom-left, nor the bottom-right buttons, nor anything in the map's top row).
+        let gear = settingsGear(app, root: UIID.rootDrive)
+        XCTAssertTrue(gear.exists, "the Drive tab has the Settings gear")
+        XCTAssertLessThanOrEqual(gear.frame.maxY, map.frame.minY + 1,
+                                 "the gear \(gear.frame) is above the map \(map.frame), not over it")
+        XCTAssertFalse(gear.frame.intersects(stop.frame) || gear.frame.intersects(marker.frame),
+                       "the gear does not touch Stop or Drop a marker")
+        XCTAssertGreaterThanOrEqual(gear.frame.width, 44, "the gear is at least 44 pt wide")
+        XCTAssertGreaterThanOrEqual(gear.frame.height, 44, "the gear is at least 44 pt tall")
+        snap("02c-drive-gear")
     }
 
     /// A plain tap on the center tab must NOT show the hold picker (only a real hold, 0.4 s, does).
@@ -331,7 +342,73 @@ final class GhostLaneScreenshotTests: XCTestCase {
         waitUntilGone(tutorial, timeout: 5, "Skip closes the replayed tutorial")
     }
 
+    /// The Settings gear is on every tab root, in the same spot, and opens the same Settings sheet.
+    func test15SettingsFromEveryTab() throws {
+        let app = launch()
+        var gears: [(String, CGRect)] = []
+        let tabs: [(id: String, root: String, title: String)] = [
+            (UIID.tabHistory, UIID.rootHistory, "History"),
+            (UIID.tabPlan, UIID.rootPlan, "Plan"),
+            (UIID.tabDrive, UIID.rootDrive, "Drive"),
+            (UIID.tabMarkers, UIID.rootMarkers, "Markers"),
+            (UIID.tabRoutes, UIID.rootRoutes, "Routes"),
+        ]
+        for tab in tabs {
+            if tab.title == "Drive" {
+                tap(app, tab.id)
+                XCTAssertTrue(waitHittable(element(app, UIID.driveStartButton)), "Drive is the visible tab")
+            } else {
+                showTab(app, tab.id, title: tab.title)
+            }
+            let gear = settingsGear(app, root: tab.root)
+            XCTAssertTrue(gear.waitForExistence(timeout: 10), "\(tab.title) has the Settings gear")
+            XCTAssertTrue(gear.isHittable, "the \(tab.title) gear can be tapped")
+            XCTAssertGreaterThanOrEqual(gear.frame.width, 44, "\(tab.title) gear is at least 44 pt wide")
+            XCTAssertGreaterThanOrEqual(gear.frame.height, 44, "\(tab.title) gear is at least 44 pt tall")
+            gears.append((tab.title, gear.frame))
+            gear.tap()
+            XCTAssertTrue(element(app, UIID.settingsScreen).waitForExistence(timeout: 10),
+                          "the gear on \(tab.title) opens Settings")
+            XCTAssertTrue(app.navigationBars["Settings"].firstMatch.waitForExistence(timeout: 5), "Settings title")
+            sleep(1)
+            snap("15-settings-from-\(tab.title.lowercased())")
+            app.buttons["Done"].firstMatch.tap()
+            waitUntilGone(element(app, UIID.settingsScreen), timeout: 5, "Done closes Settings on \(tab.title)")
+        }
+        // Same spot on every tab (the system bar button and Drive's title-row button are both centered in the 44 pt row).
+        let first = gears[0]
+        for (title, frame) in gears.dropFirst() {
+            XCTAssertEqual(frame.midY, first.1.midY, accuracy: 12, "\(title) gear \(frame) vs \(first.0) gear \(first.1)")
+            XCTAssertEqual(frame.midX, first.1.midX, accuracy: 12, "\(title) gear \(frame) vs \(first.0) gear \(first.1)")
+        }
+    }
+
+    /// Speak lap times is OFF on a fresh install (a demo launch clears the key); the stored value of anyone who
+    /// changed it is kept (logic tests).
+    func test16SpeakLapTimesIsOffByDefault() throws {
+        let app = launch()
+        showTab(app, UIID.tabRoutes, title: "Routes")
+        settingsGear(app, root: UIID.rootRoutes).tap()
+        XCTAssertTrue(element(app, UIID.settingsScreen).waitForExistence(timeout: 10), "Settings opens")
+        let toggle = app.switches["Speak lap times"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5), "Settings has the Speak lap times switch")
+        XCTAssertEqual(toggle.value as? String, "0", "Speak lap times is off by default (value \(String(describing: toggle.value)))")
+        snap("16-speak-laps-off")
+    }
+
     // MARK: Helpers
+
+    /// The Settings gear on an on-screen tab root (every root has one with the same identifier; parked roots are
+    /// off screen and hidden from accessibility).
+    private func settingsGear(_ app: XCUIApplication, root id: String) -> XCUIElement {
+        let screen = app.windows.firstMatch.frame
+        let root = element(app, id)
+        let scoped = onScreen(in: root, identifier: UIID.settingsButton, screen: screen)
+        if let gear = scoped.first { return gear }
+        return app.buttons.matching(identifier: UIID.settingsButton).allElementsBoundByIndex
+            .first(where: { $0.exists && screen.insetBy(dx: -1, dy: -1).intersects($0.frame) })
+            ?? element(app, UIID.settingsButton)
+    }
 
     /// The on-screen tab root (`root.history`, and so on). Inactive roots are parked 10,000 pt off screen.
     private func tabRoot(_ app: XCUIApplication, _ id: String) -> XCUIElement {

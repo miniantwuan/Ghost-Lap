@@ -13,6 +13,8 @@ import Observation
 final class AppShellModel {
     private(set) var state: AppShellState
     @ObservationIgnored private let defaults: UserDefaults
+    /// The one Settings sheet. Every tab root's gear (`SettingsGearButton`) sets this; RootView presents it.
+    var showingSettings = false
 
     init(modeRaw: String, defaults: UserDefaults) {
         var initial = AppShellState()

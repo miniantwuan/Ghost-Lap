@@ -49,6 +49,7 @@ struct MarkersView: View {
                 }
             }
             .ghostChrome(title: "Markers")
+            .settingsGearToolbar()
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button("Drop at center") { dropAtCenter() }
