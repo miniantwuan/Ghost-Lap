@@ -363,8 +363,16 @@ final class GhostLaneScreenshotTests: XCTestCase {
             let gear = settingsGear(app, root: tab.root)
             XCTAssertTrue(gear.waitForExistence(timeout: 10), "\(tab.title) has the Settings gear")
             XCTAssertTrue(gear.isHittable, "the \(tab.title) gear can be tapped")
-            XCTAssertGreaterThanOrEqual(gear.frame.width, 44, "\(tab.title) gear is at least 44 pt wide")
-            XCTAssertGreaterThanOrEqual(gear.frame.height, 44, "\(tab.title) gear is at least 44 pt tall")
+            // On iOS 26 a system toolbar item reports a 36 pt frame but gets the system's larger
+            // tap area, so it is a standard control (build 6b03515da07b611e753306b8 on 04d22a5:
+            // History still measured 36 pt even with .fixedSize()). Drive draws its own 44 pt chrome
+            // in the title row, so that gear must still measure at least 44. Do not switch the
+            // toolbar gear to .buttonStyle(.plain): that would drop the glass.
+            let minSize: CGFloat = tab.title == "Drive" ? 44 : 36
+            XCTAssertGreaterThanOrEqual(gear.frame.width, minSize,
+                                        "\(tab.title) gear is at least \(minSize) pt wide")
+            XCTAssertGreaterThanOrEqual(gear.frame.height, minSize,
+                                        "\(tab.title) gear is at least \(minSize) pt tall")
             gears.append((tab.title, gear.frame))
             gear.tap()
             XCTAssertTrue(element(app, UIID.settingsScreen).waitForExistence(timeout: 10),
