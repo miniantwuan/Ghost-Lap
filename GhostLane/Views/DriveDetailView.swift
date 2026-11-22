@@ -32,8 +32,6 @@ struct DriveDetailView: View {
     @State private var showingNameAlert = false
     @State private var placementMessage: String?
     @State private var cameraCenter: GeoPoint?
-    /// Height of the summary banner (0 until an ad loads); the map gives up that much so nothing clips (6.17).
-    @State private var adBannerHeight: CGFloat = 0
     @Query(sort: \SavedSegment.createdAt) private var allSegments: [SavedSegment]
     @Query(sort: \PoliceSighting.timestamp, order: .reverse) private var sightings: [PoliceSighting]
     @Environment(\.modelContext) private var modelContext
@@ -90,7 +88,7 @@ struct DriveDetailView: View {
             .contentMargins(.bottom, CGFloat(DriveDetailLayout.scrollBottomMargin), for: .scrollContent)
         }
         .ghostChrome(title: TimeUtils.driveSummaryTitle(departure: drive.departure, arrival: drive.arrival))
-        .adBanner(AdPlacementPolicy.summaryScreen(for: mode), height: $adBannerHeight)
+        .adBanner(AdPlacementPolicy.summaryScreen(for: mode))
         .task { loadTrack(resetCamera: true) }
         .onChange(of: sightings.map(\.id)) { _, _ in
             refreshMapPins()
@@ -584,7 +582,7 @@ struct DriveDetailView: View {
             onWholeDrive: { showWholeDrive() }
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .frame(minHeight: CGFloat(AdPlacementPolicy.summaryMapMinHeight(bannerHeight: Double(adBannerHeight))))
+        .frame(minHeight: CGFloat(AdPlacementPolicy.summaryMapMinHeight(bannerHeight: 0)))
         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous))
         .accessibilityLabel(mapAccessibilityLabel)
         .accessibilityHint(draft.isPlacing ? SegmentCopy.placementHint : "")

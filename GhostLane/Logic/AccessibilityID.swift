@@ -16,6 +16,8 @@ enum AccessibilityID {
     static let driveStartButton = "driveStartButton"
     static let historyDriveRow = "historyDriveRow"
     static let driveDetailSegments = "driveDetailSegments"
+    /// The AdMob banner slot on History, Routes, Plan and the after-session summary (hidden while height is 0).
+    static let adBanner = "adBanner"
     /// Gear on the Routes tab that opens Settings, the Settings list, and its "Show the tutorial" row.
     static let settingsButton = "settingsButton"
     static let settingsScreen = "settingsScreen"
@@ -37,7 +39,7 @@ enum AccessibilityID {
 
     static var all: [String] {
         [tabBar, driveStopButton, dropMarkerButton, liveMap, modeHoldOverlay, driveStartButton, historyDriveRow,
-         driveDetailSegments, settingsButton, settingsScreen, settingsTutorialButton, tutorial, tutorialSkip, tutorialNext]
+         driveDetailSegments, adBanner, settingsButton, settingsScreen, settingsTutorialButton, tutorial, tutorialSkip, tutorialNext]
             + RootTab.allCases.map(tab) + RootTab.allCases.map(tabRoot) + Tutorial.cards.map { tutorialCard($0.id) }
     }
 }

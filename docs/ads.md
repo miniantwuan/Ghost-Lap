@@ -97,3 +97,11 @@ from the Google SDK, not even the always-fill test unit, so the slot never opene
 screenshots too). Now the banner view always gets its adaptive ad size (`BannerContainer.height(for:)`), while the
 slot still clips it to 0 pt and ignores touches until `bannerViewDidReceiveAd`. Nothing else changed: same units,
 same placements, same Remove Ads gating.
+
+## Consistent strip and scroll clearance (after 3d7b1a4)
+
+The slot is locked to the anchored adaptive size (`currentOrientationAnchoredAdaptiveBanner`) at the screen's width,
+on `Theme.background`. It no longer grows to a creative's own size (a 320x100 test ad opened a taller strip with
+black bars on History). `.adBanner` stacks the slot in a `VStack` under the screen so it takes real height above the
+tab bar; a `safeAreaInset` left Plan's "Dashed line = arrival..." caption sitting under the banner. History, Routes
+and Plan (and the after-session summary) should all show the same full-width ~50–60 pt strip.

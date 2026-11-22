@@ -3,11 +3,12 @@ import UIKit
 import GoogleMobileAds
 
 extension View {
-    /// Anchored adaptive banner pinned to the bottom of this screen, above the tab bar (a bottom `safeAreaInset`
-    /// inside the tab, so scroll content ends above it and nothing hides behind it). The slot is 0 pt until an ad
-    /// loads, so there is never a blank band, and it disappears during a session or after Remove Ads.
+    /// Anchored adaptive banner laid out in a `VStack` under this screen, so it takes real height above the tab
+    /// bar (a `safeAreaInset` sat over Plan's scroll content and cut off the chart caption). The slot is 0 pt until
+    /// an ad loads, so there is never a blank band, and it disappears during a session or after Remove Ads.
     func adBanner(_ screen: AdScreen, height: Binding<CGFloat>? = nil) -> some View {
-        safeAreaInset(edge: .bottom, spacing: 0) {
+        VStack(spacing: 0) {
+            self
             AdBannerSlot(screen: screen, reportedHeight: height)
         }
     }
@@ -20,7 +21,8 @@ struct AdBannerSlot: View {
     @Environment(PurchaseStore.self) private var purchases
     @Environment(AdUnitStore.self) private var adUnits
     @Environment(\.rootTabIsActive) private var rootTabIsActive
-    @State private var loadedAdHeight: Double?
+    /// True once the SDK has delivered an ad into the locked adaptive slot. Failures and a hidden placement clear it.
+    @State private var hasAd = false
     @State private var containerWidth: Double = 0
 
     private var allowed: Bool {
@@ -31,8 +33,13 @@ struct AdBannerSlot: View {
                                              adsRemoved: purchases.adsRemoved)
     }
 
+    /// Full-width anchored adaptive height, or 0 until an ad loads / if the placement is hidden. The slot never
+    /// follows a creative's own size (a 320x100 test ad used to open a taller strip with black bars).
     private var slotHeight: CGFloat {
-        allowed ? CGFloat(AdPlacementPolicy.reservedHeight(loadedAdHeight: loadedAdHeight)) : 0
+        guard allowed, hasAd,
+              let width = AdPlacementPolicy.bannerWidth(containerWidth: containerWidth) else { return 0 }
+        let h = BannerContainer.height(for: CGFloat(width))
+        return CGFloat(AdPlacementPolicy.reservedHeight(loadedAdHeight: Double(h)))
     }
 
     var body: some View {
@@ -40,21 +47,18 @@ struct AdBannerSlot: View {
             // No banner (and no SDK start) until the ad unit is chosen: never the real unit before production is confirmed.
             if allowed, let unitID = adUnits.bannerID,
                let width = AdPlacementPolicy.bannerWidth(containerWidth: containerWidth) {
-                // The banner view always gets its real ad size, even while the slot is still 0 pt tall: the slot
-                // used to squeeze it to a 0-pt-tall frame, the Google SDK then never delivered an ad (not even the
-                // always-fill test unit in the DEBUG simulator runs), so the slot never opened. The slot below still
-                // clips it to 0 pt (no blank band) until `bannerViewDidReceiveAd`.
+                // The banner view always gets the anchored adaptive size, even while the slot is still 0 pt tall
+                // (a 0-pt-tall request never fills). The slot below clips it until `bannerViewDidReceiveAd`.
                 BannerContainer(unitID: unitID,
                                 width: CGFloat(width),
-                                onLoad: { loadedAdHeight = $0 },
-                                onFail: { loadedAdHeight = nil })
+                                onLoad: { hasAd = true },
+                                onFail: { hasAd = false })
                     .frame(width: CGFloat(width), height: BannerContainer.height(for: CGFloat(width)))
             }
         }
         .frame(maxWidth: .infinity)
-        .frame(height: slotHeight, alignment: .top)
+        .frame(height: slotHeight, alignment: .center)
         .clipped()
-        // Not tappable while it is collapsed (the full-size banner view sits under the 0-pt slot until it loads).
         .allowsHitTesting(slotHeight > 0)
         .background(slotHeight > 0 ? Theme.background : Color.clear)
         .overlay(alignment: .top) {
@@ -70,21 +74,22 @@ struct AdBannerSlot: View {
             }
         )
         .onChange(of: allowed) { _, nowAllowed in
-            if !nowAllowed { loadedAdHeight = nil }
+            if !nowAllowed { hasAd = false }
         }
         .onChange(of: slotHeight) { _, newHeight in
             if let reportedHeight { reportedHeight.wrappedValue = newHeight }
         }
         .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(AccessibilityID.adBanner)
         .accessibilityHidden(slotHeight == 0)
     }
 }
 
-/// UIKit `BannerView` in SwiftUI. Loads once per width; reports the loaded ad's height (or a failure).
+/// UIKit `BannerView` in SwiftUI. Requests and is framed to the anchored adaptive size at `width`.
 private struct BannerContainer: UIViewRepresentable {
     let unitID: String
     let width: CGFloat
-    let onLoad: (Double) -> Void
+    let onLoad: () -> Void
     let onFail: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(onLoad: onLoad, onFail: onFail) }
@@ -94,7 +99,8 @@ private struct BannerContainer: UIViewRepresentable {
         let banner = BannerView(adSize: Self.size(width))
         banner.adUnitID = unitID
         banner.delegate = context.coordinator
-        banner.backgroundColor = .clear
+        // Theme.background, not the SDK's default black, so a narrower creative has no black bars.
+        banner.backgroundColor = UIColor(Theme.background)
         context.coordinator.loadedWidth = Double(width)
         banner.load(AdsSDK.request())
         return banner
@@ -106,6 +112,7 @@ private struct BannerContainer: UIViewRepresentable {
         if banner.rootViewController == nil {
             banner.rootViewController = banner.window?.rootViewController
         }
+        banner.backgroundColor = UIColor(Theme.background)
         let unitChanged = banner.adUnitID != unitID
         if unitChanged { banner.adUnitID = unitID }
         if unitChanged || AdPlacementPolicy.needsReload(loadedWidth: context.coordinator.loadedWidth, newWidth: Double(width)) {
@@ -121,23 +128,27 @@ private struct BannerContainer: UIViewRepresentable {
         currentOrientationAnchoredAdaptiveBanner(width: width)
     }
 
-    /// The anchored adaptive banner's height at `width` (about 50–60 pt on an iPhone), for the view's frame.
+    /// The anchored adaptive banner's height at `width` (about 50–60 pt on an iPhone), for the slot and the request.
     static func height(for width: CGFloat) -> CGFloat {
         size(width).size.height
     }
 
     final class Coordinator: NSObject, BannerViewDelegate {
-        var onLoad: (Double) -> Void
+        var onLoad: () -> Void
         var onFail: () -> Void
         var loadedWidth: Double?
 
-        init(onLoad: @escaping (Double) -> Void, onFail: @escaping () -> Void) {
+        init(onLoad: @escaping () -> Void, onFail: @escaping () -> Void) {
             self.onLoad = onLoad
             self.onFail = onFail
         }
 
         func bannerViewDidReceiveAd(_ bannerView: BannerView) {
-            onLoad(Double(bannerView.adSize.size.height))
+            // Keep the request size even if the SDK reports a creative of a different size.
+            if let width = loadedWidth {
+                bannerView.adSize = BannerContainer.size(CGFloat(width))
+            }
+            onLoad()
         }
 
         func bannerView(_ bannerView: BannerView, didFailToReceiveAdWithError error: Error) {

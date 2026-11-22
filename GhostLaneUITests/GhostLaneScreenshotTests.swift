@@ -11,6 +11,7 @@ enum UIID {
     static let driveStartButton = "driveStartButton"
     static let historyDriveRow = "historyDriveRow"
     static let driveDetailSegments = "driveDetailSegments"
+    static let adBanner = "adBanner"
     static let tabHistory = "tab.history"
     static let tabPlan = "tab.plan"
     static let tabDrive = "tab.drive"
@@ -239,6 +240,19 @@ final class GhostLaneScreenshotTests: XCTestCase {
         XCTAssertLessThanOrEqual(last.frame.maxY, bar.frame.minY + 0.5,
                                  "the last drive row \(last.frame) must end above the tab bar \(bar.frame)")
         XCTAssertTrue(last.isHittable, "the last drive row can be tapped")
+        // Soft if no banner loaded (no-fill or the slot still at 0 pt). When one is on screen, the last row
+        // must end above it — the banner is stacked in the tab, not drawn over the list.
+        let banners = onScreen(in: root, identifier: UIID.adBanner, screen: screen)
+            .filter { $0.frame.height >= 1 }
+        if let banner = banners.max(by: { $0.frame.minY < $1.frame.minY }) {
+            XCTAssertLessThanOrEqual(last.frame.maxY, banner.frame.minY + 0.5,
+                                     "the last drive row \(last.frame) must end above the banner \(banner.frame)")
+        } else {
+            let note = XCTAttachment(string: "no on-screen adBanner in test10; last row \(last.frame), bar \(bar.frame)")
+            note.name = "adBanner-test10"
+            note.lifetime = .keepAlways
+            add(note)
+        }
     }
 
     /// The shipped bar (AppShellModel in the environment, stacked in a VStack) re-renders when the tab changes.
@@ -358,9 +372,16 @@ final class GhostLaneScreenshotTests: XCTestCase {
     private func checkLegal(_ app: XCUIApplication, marker: XCUIElement, stop: XCUIElement, bar: XCUIElement,
                             name: String,
                             file: StaticString = #filePath, line: UInt = #line) {
-        let legal = app.links["Legal"].firstMatch
+        // Scope to root.drive and keep only on-screen frames. `app.links["Legal"]` once matched a parked
+        // tab's Legal at x=10,000 (test02 on 3d7b1a4).
+        let drive = tabRoot(app, UIID.rootDrive)
+        let screen = app.windows.firstMatch.frame
+        _ = drive.links["Legal"].waitForExistence(timeout: 3)
+        let legales = drive.links.matching(NSPredicate(format: "label == %@", "Legal")).allElementsBoundByIndex
+            .filter { $0.exists && $0.frame.width > 0 && $0.frame.height > 0
+                && screen.insetBy(dx: -1, dy: -1).intersects($0.frame) && $0.frame.minX < 1_000 }
         let note: String
-        if legal.waitForExistence(timeout: 3) {
+        if let legal = legales.first {
             note = "Legal \(legal.frame), marker \(marker.frame), Stop \(stop.frame), bar \(bar.frame)"
             XCTAssertFalse(legal.frame.intersects(stop.frame), "\(name): Stop covers Legal (\(note))",
                            file: file, line: line)
@@ -371,7 +392,7 @@ final class GhostLaneScreenshotTests: XCTestCase {
             XCTAssertLessThanOrEqual(legal.frame.maxY, bar.frame.minY + 0.5, "\(name): Legal is above the band (\(note))",
                                      file: file, line: line)
         } else {
-            note = "Legal link not exposed to accessibility; check the \(name) screenshot by eye."
+            note = "Legal link not exposed on the Drive root; check the \(name) screenshot by eye."
         }
         let attachment = XCTAttachment(string: note)
         attachment.name = "legal-\(name)"

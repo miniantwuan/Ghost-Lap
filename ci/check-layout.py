@@ -437,6 +437,8 @@ def check_ui_tests(ui_src: str) -> list[str]:
         ("-uitest-show-tutorial", "launch with the tutorial forced on"),
         ("UIID.tutorialSkip", "check the tutorial can be skipped"),
         ("frame.midX", "assert the Drive buttons are in the map's bottom-right corner"),
+        ("UIID.adBanner", "assert the last History row ends above the banner when one is showing"),
+        ("UIID.rootDrive", "scope the Legal link to the on-screen Drive root"),
     ):
         if needle not in ui_src:
             errs.append(f"GhostLaneUITests: {why} ({needle})")
@@ -516,6 +518,26 @@ def check_chip_rows(path: str, src: str) -> list[str]:
     return errs
 
 
+def check_banner_slot(path: str, src: str) -> list[str]:
+    """The banner slot is a full-width anchored adaptive strip stacked in a VStack (real space, not an overlay)."""
+    if not path.endswith("AdBannerSlot.swift"):
+        return []
+    c = blank(src)
+    errs: list[str] = []
+    modifier = block(c, "func adBanner")
+    if modifier is None or "VStack(" not in modifier:
+        errs.append(f"{path}: adBanner must stack the slot in a VStack so it takes real space above the tab bar")
+    if modifier is not None and "safeAreaInset" in modifier:
+        errs.append(f"{path}: adBanner must not use safeAreaInset (it sat over Plan's scroll content)")
+    if "currentOrientationAnchoredAdaptiveBanner" not in c:
+        errs.append(f"{path}: the banner request and slot height must use currentOrientationAnchoredAdaptiveBanner")
+    if "AccessibilityID.adBanner" not in c:
+        errs.append(f"{path}: the slot must set AccessibilityID.adBanner")
+    if "Theme.background" not in c:
+        errs.append(f"{path}: the slot must sit on Theme.background (no black bars beside a narrower creative)")
+    return errs
+
+
 def check_debug_gate(path: str, src: str) -> list[str]:
     """Harness files are wholly #if DEBUG; every other use sits inside an #if DEBUG block."""
     c = blank(src)
@@ -550,6 +572,8 @@ def scan_repo(repo: Path) -> list[str]:
             errs += check_tabbar(path, src)
         if path.endswith("RootView.swift"):
             errs += check_root(path, src)
+        if path.endswith("AdBannerSlot.swift"):
+            errs += check_banner_slot(path, src)
         if path.endswith("/DriveView.swift"):
             errs += check_drive_view(path, src)
         if path.endswith("DriveDetailView.swift"):
@@ -691,6 +715,26 @@ GOOD_SCRIPT = ("pick_simulator.py --six-one\nxcodebuild CODE_SIGNING_ALLOWED=NO 
                "xcrun simctl install U app\nxcrun simctl privacy U grant location com.x\n"
                "TEST_RUNNER_SCREENSHOT_DIR=x xcodebuild -resultBundlePath r -only-testing:GhostLaneUITests "
                "test-without-building\n")
+
+
+GOOD_BANNER = """
+extension View {
+    func adBanner(_ screen: AdScreen, height: Binding<CGFloat>? = nil) -> some View {
+        VStack(spacing: 0) {
+            self
+            AdBannerSlot(screen: screen, reportedHeight: height)
+        }
+    }
+}
+struct AdBannerSlot: View {
+    var body: some View {
+        BannerContainer()
+            .frame(height: currentOrientationAnchoredAdaptiveBanner(width: width).size.height)
+            .background(Theme.background)
+            .accessibilityIdentifier(AccessibilityID.adBanner)
+    }
+}
+"""
 
 
 def self_test() -> int:
@@ -843,6 +887,17 @@ struct DriveDetailView {
            "must use ChipRow")
     expect("horizontal row in a comment", check_chip_rows("GhostLane/Views/PlanView.swift",
                                                           "// ScrollView(.horizontal) was here\nChipRow { }"), None)
+    expect("banner slot good", check_banner_slot("GhostLane/Views/AdBannerSlot.swift", GOOD_BANNER), None)
+    expect("banner as inset", check_banner_slot("GhostLane/Views/AdBannerSlot.swift", GOOD_BANNER.replace(
+        "VStack(spacing: 0) {", "safeAreaInset(edge: .bottom, spacing: 0) {")), "safeAreaInset")
+    expect("banner no adaptive size", check_banner_slot("GhostLane/Views/AdBannerSlot.swift", GOOD_BANNER.replace(
+        "currentOrientationAnchoredAdaptiveBanner(width: width).size.height", "100")),
+           "currentOrientationAnchoredAdaptiveBanner")
+    expect("banner no id", check_banner_slot("GhostLane/Views/AdBannerSlot.swift", GOOD_BANNER.replace(
+        ".accessibilityIdentifier(AccessibilityID.adBanner)", "")), "adBanner")
+    expect("banner other file", check_banner_slot("GhostLane/Views/PlanView.swift",
+                                                  "safeAreaInset(edge: .bottom) { AdBannerSlot() }"), None)
+
     expect("gated use", check_debug_gate("Views/RootView.swift",
                                          "#if DEBUG\nUITestHarness.start()\n#endif\n"), None)
     expect("ungated use", check_debug_gate("Views/RootView.swift", "UITestHarness.start()\n"), "outside #if DEBUG")
@@ -857,14 +912,15 @@ struct DriveDetailView {
         "frame.intersects isHittable modeHoldOverlay .keepAlways pngRepresentation -uitest-demo -uitest-free-drive "
         "UIID.driveStartButton navigationBars[title] isSelected press(forDuration thenDragTo "
         "-uitest-hold-linger-ms UIID.liveMap debugState links[\"Legal\"] HistoryScrolledToTheEnd BarTracksSelectionA root.history "
-        "UIID.settingsButton -uitest-show-tutorial UIID.tutorialSkip frame.midX "
+        "UIID.settingsButton -uitest-show-tutorial UIID.tutorialSkip frame.midX UIID.adBanner UIID.rootDrive "
         "drive-idle free-drive mode-hold-overlay history drive-detail-segments routes plan markers corner-buttons settings "
         "tutorial-"), None)
     expect("ui tests no frame check", check_ui_tests("isHittable modeHoldOverlay"), "intersect")
     ui_ok = ("frame.intersects isHittable modeHoldOverlay .keepAlways pngRepresentation -uitest-demo -uitest-free-drive "
              "UIID.driveStartButton navigationBars[title] isSelected press(forDuration thenDragTo "
              "-uitest-hold-linger-ms UIID.liveMap debugState links[\"Legal\"] HistoryScrolledToTheEnd BarTracksSelectionA root.history "
-             "drive-idle free-drive mode-hold-overlay history drive-detail-segments routes plan markers")
+             "UIID.settingsButton -uitest-show-tutorial UIID.tutorialSkip frame.midX UIID.adBanner UIID.rootDrive "
+             "drive-idle free-drive mode-hold-overlay history drive-detail-segments routes plan markers corner-buttons settings tutorial-")
     expect("ui tests background thread", check_ui_tests(ui_ok + " DispatchQueue.global().async { }"), "main thread")
     expect("ui tests no selected assert", check_ui_tests(ui_ok.replace("isSelected", "")), "selected trait")
 

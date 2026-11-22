@@ -51,34 +51,40 @@ struct TutorialView: View {
         .accessibilityIdentifier(AccessibilityID.tutorial)
     }
 
-    /// One card. Scrolls if large text needs more room, so nothing clips on a 6.1" screen (rule 6.17).
+    /// Room at the bottom of each page for the TabView page dots, so the card is centered between Skip and the dots.
+    private let dotsClearance: CGFloat = 44
+
+    /// One card, vertically centered between Skip and the page dots. Scrolls if large text needs more room (rule 6.17).
     private func cardView(_ card: Tutorial.Card) -> some View {
-        ScrollView {
-            VStack(spacing: 20) {
-                Image(systemName: card.systemImage)
-                    .font(.system(size: 56, weight: .semibold))
-                    .foregroundStyle(Theme.accent)
-                    .frame(height: 80)
-                    .accessibilityHidden(true)
-                Text(card.title)
-                    .font(.title2.weight(.bold))
-                    .foregroundStyle(Theme.textPrimary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(card.body)
-                    .font(.body)
-                    .foregroundStyle(Theme.textSecondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+        GeometryReader { geo in
+            ScrollView {
+                VStack(spacing: 20) {
+                    Image(systemName: card.systemImage)
+                        .font(.system(size: 56, weight: .semibold))
+                        .foregroundStyle(Theme.accent)
+                        .frame(height: 80)
+                        .accessibilityHidden(true)
+                    Text(card.title)
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(Theme.textPrimary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(card.body)
+                        .font(.body)
+                        .foregroundStyle(Theme.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 24)
+                .ghostCard()
+                .padding(.horizontal, 16)
+                .frame(minHeight: max(0, geo.size.height - dotsClearance), alignment: .center)
+                .padding(.bottom, dotsClearance)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 24)
-            .padding(.top, 40)
-            .padding(.bottom, 56)  // room for the page dots
-            .ghostCard()
-            .padding(.horizontal, 16)
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .scrollBounceBehavior(.basedOnSize)
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.tutorialCard(card.id))
