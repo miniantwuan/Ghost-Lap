@@ -7,6 +7,7 @@ enum UIID {
     static let driveStopButton = "driveStopButton"
     static let dropMarkerButton = "dropMarkerButton"
     static let liveMap = "liveMap"
+    static let driveHUD = "driveHUD"
     static let modeHoldOverlay = "modeHoldOverlay"
     static let driveStartButton = "driveStartButton"
     static let historyDriveRow = "historyDriveRow"
@@ -60,6 +61,7 @@ final class GhostLaneScreenshotTests: XCTestCase {
         XCTAssertFalse(app.buttons["Allow location"].exists, "demo mode never shows the Allow location card")
         XCTAssertFalse(element(app, UIID.tutorial).exists, "a demo launch marks the tutorial as seen")
         snap("01-drive-idle")
+        snap("01b-drive-header")
     }
 
     /// Drop a marker and Stop are compact buttons side by side in the live map's bottom-right corner (marker left of
@@ -98,17 +100,23 @@ final class GhostLaneScreenshotTests: XCTestCase {
             XCTAssertLessThanOrEqual(e.frame.maxX, map.frame.maxX + 0.5, "\(name) stays on the map")
         }
         checkLegal(app, marker: marker, stop: stop, bar: bar, name: "02")
-        // The Settings gear sits in the title row ABOVE the map: it does not cover the map (so not the logo or Legal at
-        // the bottom-left, nor the bottom-right buttons, nor anything in the map's top row).
+        // The Settings gear is the same system toolbar item as on History: it sits in the inline bar ABOVE the map,
+        // so it does not cover the logo or Legal at the bottom-left, and it does not touch the corner buttons.
+        // On iOS 26 a toolbar item reports a 36 pt frame but gets the system's larger tap area.
         let gear = settingsGear(app, root: UIID.rootDrive)
         XCTAssertTrue(gear.exists, "the Drive tab has the Settings gear")
         XCTAssertLessThanOrEqual(gear.frame.maxY, map.frame.minY + 1,
                                  "the gear \(gear.frame) is above the map \(map.frame), not over it")
         XCTAssertFalse(gear.frame.intersects(stop.frame) || gear.frame.intersects(marker.frame),
                        "the gear does not touch Stop or Drop a marker")
-        XCTAssertGreaterThanOrEqual(gear.frame.width, 44, "the gear is at least 44 pt wide")
-        XCTAssertGreaterThanOrEqual(gear.frame.height, 44, "the gear is at least 44 pt tall")
+        XCTAssertGreaterThanOrEqual(gear.frame.width, 36, "the gear is at least 36 pt wide")
+        XCTAssertGreaterThanOrEqual(gear.frame.height, 36, "the gear is at least 36 pt tall")
+        let hud = element(app, UIID.driveHUD)
+        XCTAssertTrue(hud.waitForExistence(timeout: 5), "the live HUD is on screen")
+        XCTAssertGreaterThanOrEqual(hud.frame.minY, gear.frame.maxY - 0.5,
+                                    "the live HUD " + String(describing: hud.frame) + " sits below the gear " + String(describing: gear.frame))
         snap("02c-drive-gear")
+        snap("02d-drive-live-header")
     }
 
     /// A plain tap on the center tab must NOT show the hold picker (only a real hold, 0.4 s, does).
@@ -342,10 +350,12 @@ final class GhostLaneScreenshotTests: XCTestCase {
         waitUntilGone(tutorial, timeout: 5, "Skip closes the replayed tutorial")
     }
 
-    /// The Settings gear is on every tab root, in the same spot, and opens the same Settings sheet.
+    /// The Settings gear is on every tab root, in the same spot, and opens the same Settings sheet. Drive uses the
+    /// same system toolbar as History, so the gear frame and title bar height match a toolbar tab within a few pt.
     func test15SettingsFromEveryTab() throws {
         let app = launch()
         var gears: [(String, CGRect)] = []
+        var bars: [(String, CGRect)] = []
         let tabs: [(id: String, root: String, title: String)] = [
             (UIID.tabHistory, UIID.rootHistory, "History"),
             (UIID.tabPlan, UIID.rootPlan, "Plan"),
@@ -365,15 +375,18 @@ final class GhostLaneScreenshotTests: XCTestCase {
             XCTAssertTrue(gear.isHittable, "the \(tab.title) gear can be tapped")
             // On iOS 26 a system toolbar item reports a 36 pt frame but gets the system's larger
             // tap area, so it is a standard control (build 6b03515da07b611e753306b8 on 04d22a5:
-            // History still measured 36 pt even with .fixedSize()). Drive draws its own 44 pt chrome
-            // in the title row, so that gear must still measure at least 44. Do not switch the
-            // toolbar gear to .buttonStyle(.plain): that would drop the glass.
-            let minSize: CGFloat = tab.title == "Drive" ? 44 : 36
+            // History still measured 36 pt even with .fixedSize()). Drive now uses that same
+            // toolbar item (no custom title-row chrome). Do not switch the toolbar gear to
+            // .buttonStyle(.plain): that would drop the glass.
+            let minSize: CGFloat = 36
             XCTAssertGreaterThanOrEqual(gear.frame.width, minSize,
                                         "\(tab.title) gear is at least \(minSize) pt wide")
             XCTAssertGreaterThanOrEqual(gear.frame.height, minSize,
                                         "\(tab.title) gear is at least \(minSize) pt tall")
             gears.append((tab.title, gear.frame))
+            let nav = app.navigationBars[tab.title].firstMatch
+            XCTAssertTrue(nav.waitForExistence(timeout: 5), "\(tab.title) has a navigation bar")
+            bars.append((tab.title, nav.frame))
             gear.tap()
             XCTAssertTrue(element(app, UIID.settingsScreen).waitForExistence(timeout: 10),
                           "the gear on \(tab.title) opens Settings")
@@ -383,12 +396,22 @@ final class GhostLaneScreenshotTests: XCTestCase {
             app.buttons["Done"].firstMatch.tap()
             waitUntilGone(element(app, UIID.settingsScreen), timeout: 5, "Done closes Settings on \(tab.title)")
         }
-        // Same spot on every tab (the system bar button and Drive's title-row button are both centered in the 44 pt row).
+        // Same spot on every tab (every gear is the same system toolbar item, centered in the inline bar).
         let first = gears[0]
         for (title, frame) in gears.dropFirst() {
             XCTAssertEqual(frame.midY, first.1.midY, accuracy: 12, "\(title) gear \(frame) vs \(first.0) gear \(first.1)")
             XCTAssertEqual(frame.midX, first.1.midX, accuracy: 12, "\(title) gear \(frame) vs \(first.0) gear \(first.1)")
         }
+        let driveGear = gears.first { $0.0 == "Drive" }!.1
+        let historyGear = gears.first { $0.0 == "History" }!.1
+        XCTAssertEqual(driveGear.width, historyGear.width, accuracy: 4,
+                       "Drive gear frame width matches History within a few pt")
+        XCTAssertEqual(driveGear.height, historyGear.height, accuracy: 4,
+                       "Drive gear frame height matches History within a few pt")
+        let driveBar = bars.first { $0.0 == "Drive" }!.1
+        let historyBar = bars.first { $0.0 == "History" }!.1
+        XCTAssertEqual(driveBar.height, historyBar.height, accuracy: 4,
+                       "Drive title bar height matches History within a few pt")
     }
 
     /// Speak lap times is OFF on a fresh install (a demo launch clears the key); the stored value of anyone who

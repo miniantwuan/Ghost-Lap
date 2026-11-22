@@ -63,11 +63,6 @@ enum DriveControlMetrics {
     static let cornerInset: Double = 16
     /// Light outer stroke shared by the stats card and the round map buttons (color is `Theme.cardStroke`).
     static let chromeStrokeWidth: Double = 1
-    /// Height of the "Drive" title row that replaces the navigation bar: the same 44 pt as the inline bar on the other
-    /// tabs, so the Settings gear sits in the same place on every tab (it was a ~20 pt compact row before the gear).
-    static let titleRowHeight: Double = 44
-    /// Leading inset of the Settings gear circle on Drive, matching the toolbar gear's position on the other tabs.
-    static let gearLeadingInset: Double = 16
     /// Round map buttons (More, orientation) and toolbar icon circles.
     static let roundButtonSize: Double = 44
 
@@ -106,6 +101,7 @@ enum TabRootScrollMetrics {
 enum DriveScreenBudget {
     static let screenHeight: Double = 844
     static let safeTop: Double = 59
+    /// Height of the system inline navigation bar (the same bar Drive now shares with History, Plan, Markers, Routes).
     static let titleBar: Double = 44
     static let safeBottom: Double = 34
     /// Stats card and top buttons.

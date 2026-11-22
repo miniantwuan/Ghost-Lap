@@ -36,7 +36,7 @@ before, on the days and times you reported them.
    patterns such as "Reported near here on 3 of the last 4 Tuesdays, usually 7:00 AM – 8:00 AM" are detected per
    weekday and tag, shown on the Markers tab, and trigger an on-screen warning and a short spoken cue (the app is always open on screen) for Police and Speed trap when you approach a matching spot on a matching day/time. Unpinned markers fade from the map after 30 days (data is kept); pinned markers stay. The Markers tab says clearly that this is
    based only on your own markers. See [docs/markers.md](docs/markers.md).
-5. **UI** – dark ghost theme, `Info.plist` location string. Location is **While Using only**: Ghost Lap tracks only while it is open on screen.
+5. **UI** – dark ghost theme, `Info.plist` location string. Location is **While Using only**: idle, Ghost Lap uses location only while it is open; a session you started keeps timing if you switch apps or lock the phone.
 6. **Ads** – non-personalized AdMob banners on History, Routes, Plan and the after-session summary only (never on a live
    screen or during a session), Remove Ads + Restore Purchases + Privacy Policy in Settings (gear on Routes). See [docs/ads.md](docs/ads.md).
 

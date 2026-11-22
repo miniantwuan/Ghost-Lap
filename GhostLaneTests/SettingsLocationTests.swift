@@ -78,7 +78,8 @@ final class SettingsLocationTests: XCTestCase {
     func testGearAndSettingsIdentifiersExist() {
         XCTAssertEqual(AccessibilityID.settingsButton, "settingsButton")
         XCTAssertEqual(AccessibilityID.settingsScreen, "settingsScreen")
-        XCTAssertEqual(DriveControlMetrics.gearLeadingInset, 16)
+        XCTAssertEqual(AccessibilityID.driveHUD, "driveHUD")
+        XCTAssertEqual(DriveScreenBudget.titleBar, 44)
     }
 
     func testLocationMessagesHaveNoErrorCodes() {

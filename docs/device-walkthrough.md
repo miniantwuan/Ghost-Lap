@@ -1,6 +1,6 @@
 # Ghost Lap device walkthrough
 
-A short hands-on checklist for a new TestFlight build on Anthony’s iPhone. The user-facing name is Ghost Lap. The app tracks only while it is open (When In Use location, never Always). Written 11 Nov 2026 (America/New_York); summary heat map, stretch chips, leftover-space, and look-2 (palette, casing, highlight) notes updated 12 Nov 2026.
+A short hands-on checklist for a new TestFlight build on Anthony’s iPhone. The user-facing name is Ghost Lap. Location is When In Use only (never Always): idle, it uses location only while the app is open; a drive, walk, run or track session you started keeps timing if you switch apps or lock the phone (the blue location pill shows it). Written 11 Nov 2026 (America/New_York); summary heat map, stretch chips, leftover-space, and look-2 (palette, casing, highlight) notes updated 12 Nov 2026.
 
 ## First launch
 
@@ -100,7 +100,7 @@ A short hands-on checklist for a new TestFlight build on Anthony’s iPhone. The
 - Finish at speed. The summary **Time** should end at the edge of the end circle. Saved **Distance** should match the readout you saw while driving.
 - Checkpoint splits, segment times and the alternate-route comparison should be steady run to run on the same line, with no ±1 s jumps from fix timing.
 - On a drive under heavy trees or downtown, the summary row above the cards should show **GPS ±N m** at the right (for example “GPS ±14 m”), without clipping or pushing anything off the 6.1" screen. On an open-sky drive it should not appear. Older drives never show it.
-- Location permission is still **When In Use**. Nothing tracks after you leave the app.
+- Location permission is still **When In Use**. A session you started keeps timing if you switch apps or lock the phone (the blue location pill shows it). Nothing tracks when idle. Only a real GPS-path break discards a run, not leaving the screen.
 
 ## Walk and run (see docs/modes.md)
 
@@ -111,11 +111,11 @@ A short hands-on checklist for a new TestFlight build on Anthony’s iPhone. The
 - Finish the walk. The summary shows **Avg pace** and **Best pace** instead of Average and Top speed, and the row above the cards reads "Whole walk · moving …" if you stopped. The heat-map legend reads in pace (for example "24:10 /mi" on the left, "15:40 /mi" on the right), with the fast colour still on the right.
 - History, Routes and Plan follow the center-tab mode. History lists only Walk/Run routes and runs (older walks and runs share a ghost). A walk/run is never the ghost of a drive and vice versa.
 - Switch back to Drive (hold the center tab) and do a normal drive: everything (mph, markers, warnings, distances) is exactly as before. Older drives are all drives.
-- Location permission is still **When In Use**. Nothing tracks after you leave the app.
+- Location permission is still **When In Use**. A session you started keeps timing if you switch apps or lock the phone (the blue location pill shows it). Nothing tracks when idle. Only a real GPS-path break discards a run, not leaving the screen.
 
 ## Track mode (see docs/track-mode.md)
 
-Do this at an outdoor kart track or circuit, phone mounted, screen on, Ghost Lap open.
+Do this at an outdoor kart track or circuit. You can mount the phone, but the session keeps timing if you lock the screen or switch apps (the blue location pill shows it). You do not need to keep Ghost Lap on screen.
 
 - **Set up.** Hold the center tab and choose Track. With no track yet, the Drive tab selects **Free session** and the card has **Set up a track**. Routes' **+** menu also has **New track**. The map is satellite. With **Two taps**, tap one edge of the track at the start/finish line, then the other edge: a mint line with an arrow appears. With **Point + heading**, tap the middle of the track and drag the heading slider until the arrow points the way you drive; the line is about 20 m wide. **Flip direction** reverses the arrow. **My spot** places a line where you stand. Add up to 3 sector lines with **+ Sector** (violet), name the track, Save. Routes lists it as "Track · start/finish line + N sector lines", and tapping it opens the track editor, not the route editor.
 - **Idle card.** In Track mode the route picker only shows tracks (plus the Free session chip). Drive and Walk/Run only show their own commute routes. The card shows the best lap and theoretical best once you have laps, a **Speak each lap** toggle (off by default; it stays on if you turned it on) and **New track**. No Drop a marker button, no police warnings.
@@ -124,7 +124,7 @@ Do this at an outdoor kart track or circuit, phone mounted, screen on, Ghost Lap
 - **Stop** ends the session at once (no destination, no auto-finish). A session with no complete lap is not saved and says so. Laps before the first crossing (out-lap) and after the last (in-lap) never count.
 - **Summary.** Below the heat map: Best lap (green), Theoretical (sum of best sectors, only with sector lines), Laps, and Track best if an earlier session was faster. The lap table lists each lap: time (best lap green with a green outline), delta to the session's best, top speed, sector times (best sectors green). Up to 3 rows show; with more laps the table scrolls inside itself only, and the screen still fits a 6.1" phone. Tap a lap: the heat map highlights that lap and zooms to it, the tiles show that lap's time (tenths), distance and speeds, the legend rescales, and the row above the tiles reads "Lap N". Tap it again for the whole session.
 - **History.** Hold the center tab and choose Track, then select the track: Best lap / Average lap / Worst lap tiles in tenths, "N laps counted", no chart. Each session row shows its best lap and lap count, and **BEST LAP** on the session holding the track's best. Plan in Track mode explains there are no leave times on a track.
-- **Accuracy expectations:** the phone gives about one fix per second with 3–5 m error, so lap times are good to roughly a tenth of a second (crossings are interpolated between fixes), but where exactly the line sits on the ground is approximate. A lap where the app left the screen does not count.
+- **Accuracy expectations:** the phone gives about one fix per second with 3–5 m error, so lap times are good to roughly a tenth of a second (crossings are interpolated between fixes), but where exactly the line sits on the ground is approximate. A lap with a GPS-path break (a long gap in fixes) does not count. Leaving the screen or locking the phone does not discard a lap if fixes keep coming.
 
 ## Ads and Remove Ads (see docs/ads.md)
 
@@ -153,7 +153,7 @@ TestFlight and Xcode builds always use Google's **test** ads, labelled "Test Ad"
 ## Settings, tutorial and chip rows (build-29 notes)
 
 - **Tutorial.** Delete the app and install it fresh: four cards appear once (pick a route or Free drive and Start; race your ghost; hold the center tab to switch modes; drop markers, which stay on this phone only). Swipe or tap **Next**; **Get started** on the last card or **Skip** on any card closes it. It never asks for location while it is up; the system location prompt appears right after it closes. Relaunch: no tutorial.
-- **Settings.** Every tab (Drive, History, Routes, Plan, Markers) has the same gear at the top left and opens the same Settings sheet. On Drive it sits in the title row above the map, so it never covers the Apple Maps logo or Legal link, the corner marker and Stop buttons, or the route chips. Settings has the default app mode (disabled during a session), map orientation (North up / Heading up, the same setting as the Drive map button), History order, the Drop a marker tag, Speak each lap and the gap to best (off on a fresh install, Track only), **Show the tutorial**, and the **Ghost Lap** section (Remove Ads, Restore Purchases, Privacy Policy). Routes itself no longer has those three rows. Settings never shows a banner.
+- **Settings.** Every tab (Drive, History, Routes, Plan, Markers) has the same gear at the top left of the system inline navigation bar and opens the same Settings sheet. On Drive the title and gear match the other tabs; the live HUD and idle cards sit below the bar, so they never cover the gear or title, the Apple Maps logo or Legal link, the corner marker and Stop buttons, or the route chips. Settings has the default app mode (disabled during a session), map orientation (North up / Heading up, the same setting as the Drive map button), History order, the Drop a marker tag, Speak each lap and the gap to best (off on a fresh install, Track only), **Show the tutorial**, and the **Ghost Lap** section (Remove Ads, Restore Purchases, Privacy Policy). Routes itself no longer has those three rows. Settings never shows a banner.
 - **Chip rows.** On Markers (filters), History and Plan (route pickers) and the Drive marker snackbar, the first chip starts 16 pt from the screen edge, the row scrolls edge to edge, and the last chip is never cut off by padding.
 
 ## Tab band and visual gate (after 23af9f5)
@@ -165,6 +165,6 @@ TestFlight and Xcode builds always use Google's **test** ads, labelled "Test Ad"
 
 ## Settings gear, speak laps and the location prompt (after a7ef969)
 
-- **Gear on every tab.** Tap History, Plan, Drive, Markers and Routes in turn: the gear is in the same top-left spot each time (a 44 pt round button; on Drive it is in the title row, a little below the status bar) and opens the same Settings sheet; **Done** closes it. On a 6.1" phone nothing is clipped, and on Drive the map's bottom-left logo and Legal link, the bottom-right buttons and the route chips are not covered.
+- **Gear on every tab.** Tap History, Plan, Drive, Markers and Routes in turn: the gear is in the same top-left spot each time (the system toolbar item; on iOS 26 it can report a 36 pt frame and still have a larger tap area) and opens the same Settings sheet; **Done** closes it. Drive's title and gear match History. On a 6.1" phone nothing is clipped, the live HUD sits below the gear, and on Drive the map's bottom-left logo and Legal link, the bottom-right buttons and the route chips are not covered.
 - **Speak each lap and the gap to best is off** on a fresh install and for anyone who never touched it. If you had switched it on, it stays on. The Settings toggle matches the Track card and notes that it is only used in Track mode.
 - **Location after an update.** iOS keeps the location choice across app updates, so an update over a build you already answered shows no prompt (expected). If the status was never decided, the prompt appears after the tutorial closes, and again when you open Drive or return to the app. If location is off (denied or restricted), a "Location is off" alert with **Open Settings** appears once per launch, and the Drive card keeps its **Open Settings** button. The app still asks only for While Using the App.

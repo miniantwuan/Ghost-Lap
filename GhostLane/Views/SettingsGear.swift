@@ -1,13 +1,16 @@
 import SwiftUI
 
 /// The Settings gear: ONE component for every tab root. It only flips `AppShellModel.showingSettings`; RootView
-/// presents the one Settings sheet, so every tab opens the same screen from the same spot (top left, 44 pt).
+/// presents the one Settings sheet, so every tab opens the same screen from the same spot (top left).
 ///
-/// On the four navigation-bar tabs it is the leading toolbar item (`settingsGearToolbar()`, the system draws the
-/// bar button chrome). Drive hides its navigation bar, so its title row hosts the same button with `chrome: true`
-/// (a matching round card), in the same row height and position.
+/// Every tab root, including Drive, places it as the leading toolbar item (`settingsGearToolbar()`). The system
+/// draws the bar button chrome. On iOS 26 a toolbar item can report a 36 pt frame and still have a larger system
+/// tap area. Do not switch it to `.buttonStyle(.plain)`: that would drop the glass. Drive no longer hides its
+/// navigation bar or draws its own title-row chrome, so the title and the gear match History, Plan, Markers and Routes.
 struct SettingsGearButton: View {
     @Environment(AppShellModel.self) private var shell
+    /// Unused by the tab roots (they all go through the toolbar). Kept so a future non-toolbar placement can opt in
+    /// to the 44 pt chrome circle instead of a plain toolbar item.
     var chrome = false
 
     var body: some View {

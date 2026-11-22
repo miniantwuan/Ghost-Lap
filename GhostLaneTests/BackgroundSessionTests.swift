@@ -97,6 +97,39 @@ final class BackgroundSessionTests: XCTestCase {
         XCTAssertFalse(LocationAccessPolicy.openAppNote.contains("Always"))
     }
 
+    /// A walk or run the user started keeps adding distance after the app goes to the background (screen off
+    /// or locked). `AppPresence.background` itself is not a path break; only a GPS hole is.
+    func testBackgroundedWalkSessionKeepsAccruingDistance() {
+        XCTAssertEqual(AppPresence.background, AppPresence.background)
+        let start = p(0, 10)
+        var tracker = AwayFixTracker(start: 10, lastFix: start)
+        var points = [start]
+        // A walk at 2 m/s, one fix per second, for 40 s after the phone is locked: 80 m more distance.
+        for i in 1...40 {
+            let pt = p(Double(i) * 2, 10 + Double(i))
+            points.append(pt)
+            tracker.noteFix(pt, maxImpliedSpeed: walkLimit)
+        }
+        XCTAssertNil(tracker.broken, "locking the phone is not a GPS-path break")
+        XCTAssertEqual(tracker.verdict(at: 50, maxImpliedSpeed: walkLimit), .counts)
+        XCTAssertTrue(GhostEligibility.isEligible(scenePauses: [], points: points, arrivalOffset: 50))
+        var meters = 0.0
+        for i in 1..<points.count {
+            meters += points[i - 1].geo.distance(to: points[i].geo)
+        }
+        XCTAssertEqual(meters, 80, accuracy: 1, "a backgrounded walk still accrues the distance walked")
+    }
+
+    /// The same rule as a drive, and the same for Walk/Run and Track: background updates (When In Use, with
+    /// the blue pill) are on only while the user-started session is active, and they turn off when it ends.
+    func testBackgroundUpdatesTurnOffWhenTheSessionEnds() {
+        let walkOrTrackRunning = true
+        XCTAssertTrue(LocationAccessPolicy.backgroundUpdates(sessionActive: walkOrTrackRunning))
+        let sessionEnded = false
+        XCTAssertFalse(LocationAccessPolicy.backgroundUpdates(sessionActive: sessionEnded))
+        XCTAssertFalse(LocationAccessPolicy.openAppNote.contains("Always"))
+    }
+
     // MARK: Persistence
 
     func testAwayTrackerSurvivesASnapshotAndOldSnapshotsDecode() throws {

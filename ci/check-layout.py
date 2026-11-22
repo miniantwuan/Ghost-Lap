@@ -15,7 +15,8 @@ invisible). This check keeps the fixes in place and the visual gate wired (comme
     live map is full bleed behind it: the map alone ignores the bottom container safe area); no .contentMargins on
     the map (the Maps logo and Legal stay bottom-left); the marker uses mappin.and.ellipse; Stop uses
     DriveControlMetrics.stopHeight (not .borderedProminent); the
-    marker is gated by MarkerDropVisibility.showsButton(session:); compact title; shared map-button stroke;
+    marker is gated by MarkerDropVisibility.showsButton(session:); shared system nav bar and Settings gear
+    (same as the other tabs, HUD below the bar); shared map-button stroke;
     north-up re-applies a heading-0 camera.
   * Horizontal rows: ScrollView(.horizontal appears only in Views/ChipRow.swift (16 pt content margins).
   * DriveDetailView scrolls with a bottom content margin and has the Segments add/edit controls.
@@ -308,8 +309,13 @@ def check_drive_view(path: str, src: str) -> list[str]:
     raw_report = block(src, "private var reportButton")
     if raw_report is not None and ('"mappin.and.ellipse"' not in raw_report or "shield" in raw_report):
         errs.append(f"{path}: Drop a marker uses the mappin.and.ellipse symbol (the Markers tab icon), not the shield")
-    if ".toolbar(.hidden, for: .navigationBar)" not in c or "compactTitle" not in c:
-        errs.append(f"{path}: the Drive screen uses a compact title row with the navigation bar hidden")
+    if ".toolbar(.hidden, for: .navigationBar)" in c or "compactTitle" in c:
+        errs.append(f"{path}: Drive uses the same system inline navigation bar as the other tabs, "
+                    "not a hidden bar or a compact title row")
+    if ".settingsGearToolbar()" not in c or "ghostChrome" not in c:
+        errs.append(f"{path}: Drive needs .ghostChrome and .settingsGearToolbar() (same header as the other tabs)")
+    if "AccessibilityID.driveHUD" not in c:
+        errs.append(f"{path}: the live HUD card needs AccessibilityID.driveHUD so tests can assert it sits below the gear")
     for name in ("private var discardMenu", "private var orientationButton"):
         b = block(c, name)
         if b is None:
@@ -441,13 +447,17 @@ def check_ui_tests(ui_src: str) -> list[str]:
         ("UIID.rootDrive", "scope the Legal link to the on-screen Drive root"),
         ("SettingsFromEveryTab", "open Settings from the gear on every tab and compare the gear positions"),
         ("Speak each lap", "assert Speak each lap is off on a fresh demo launch"),
+        ("UIID.driveHUD", "assert the live HUD sits below the Drive gear"),
+        ("title bar height", "assert the Drive header matches a toolbar tab"),
+        ("01b-drive-header", "screenshot the idle Drive header"),
+        ("02d-drive-live-header", "screenshot the live Drive header"),
     ):
         if needle not in ui_src:
             errs.append(f"GhostLaneUITests: {why} ({needle})")
     if "DispatchQueue" in ui_src or "Thread." in ui_src:
         errs.append("GhostLaneUITests: XCUI calls must stay on the main thread (no DispatchQueue / Thread)")
-    for shot in ("drive-idle", "free-drive", "mode-hold-overlay", "history", "drive-detail-segments", "routes", "plan",
-                 "markers", "corner-buttons", "settings", "tutorial-"):
+    for shot in ("drive-idle", "drive-header", "free-drive", "drive-live-header", "mode-hold-overlay", "history",
+                 "drive-detail-segments", "routes", "plan", "markers", "corner-buttons", "settings", "tutorial-"):
         if shot not in ui_src:
             errs.append(f"GhostLaneUITests: missing screenshot '{shot}'")
     return errs
@@ -607,7 +617,7 @@ def scan_repo(repo: Path) -> list[str]:
     return errs
 
 
-TAB_ROOT_FILES = ("HistoryView.swift", "RoutesView.swift", "PlanView.swift", "MarkersView.swift")
+TAB_ROOT_FILES = ("HistoryView.swift", "RoutesView.swift", "PlanView.swift", "MarkersView.swift", "DriveView.swift")
 
 
 def check_settings_gear(views: dict[str, str]) -> list[str]:
@@ -635,12 +645,6 @@ def check_settings_gear(views: dict[str, str]) -> list[str]:
                         "the same spot on every tab")
         if re.search(r"gearshape|\bSettingsView\(|showingSettings\b", c):
             errs.append(f"{path}: no local gear or Settings sheet here; use .settingsGearToolbar() (RootView presents Settings)")
-    drive = next((c for path, c in cleaned.items() if path.endswith("/DriveView.swift")), "")
-    title = block(drive, "private var compactTitle")
-    if title is None or "SettingsGearButton(" not in title:
-        errs.append("DriveView.swift: the compactTitle row must hold the shared SettingsGearButton (Drive has no navigation bar)")
-    elif "DriveControlMetrics.titleRowHeight" not in title:
-        errs.append("DriveView.swift: compactTitle must use DriveControlMetrics.titleRowHeight (44 pt, the other tabs' bar row)")
     root = next((c for path, c in cleaned.items() if path.endswith("RootView.swift")), "")
     if not re.search(r"\.sheet\(isPresented: Bindable\(shell\)\.showingSettings\)[^{]*\{\s*SettingsView\(\)", root):
         errs.append("RootView.swift: present the one Settings sheet from AppShellModel.showingSettings")
@@ -676,21 +680,19 @@ GOOD_DRIVE = """
 struct DriveView: View {
     private var showsReportButton: Bool { MarkerDropVisibility.showsButton(session: coordinator.active, tab: rootTab) }
     var body: some View {
-        content.toolbar(.hidden, for: .navigationBar).safeAreaInset(edge: .top) { compactTitle }
+        content.ghostChrome(title: "Drive").settingsGearToolbar()
     }
     private func drivingScreen(_ s: Int) -> some View {
         ZStack { Map(position: $cam) { }
             .accessibilityIdentifier(AccessibilityID.liveMap)
-            .ignoresSafeArea(.container, edges: .bottom) }
+            .ignoresSafeArea(.container, edges: .bottom)
+            VStack { liveStats }
+            .accessibilityIdentifier(AccessibilityID.driveHUD) }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             driveBottomStack
         }
     }
     private var idleScroll: some View { ScrollView { }.tabRootScrollMargin() }
-    private var compactTitle: some View {
-        ZStack { Text("Drive"); SettingsGearButton(chrome: true) }
-            .frame(height: CGFloat(DriveControlMetrics.titleRowHeight))
-    }
     private var driveBottomStack: some View {
         HStack(spacing: 8) {
             if showsReportButton { reportButton }
@@ -995,10 +997,14 @@ struct DriveDetailView {
     expect("gear local on a tab", check_settings_gear({**gear_views, "GhostLane/Views/RoutesView.swift":
            "struct RoutesView { @State var showingSettings = false; var body: some View { List {}.settingsGearToolbar() } }"}),
            "no local gear")
-    expect("gear drive missing", check_settings_gear({**gear_views, "GhostLane/Views/DriveView.swift": GOOD_DRIVE.replace(
-           "SettingsGearButton(chrome: true)", "EmptyView()")}), "compactTitle row must hold")
-    expect("gear drive thin row", check_settings_gear({**gear_views, "GhostLane/Views/DriveView.swift": GOOD_DRIVE.replace(
-           "DriveControlMetrics.titleRowHeight", "2")}), "titleRowHeight")
+    expect("gear missing on drive", check_settings_gear({**gear_views, "GhostLane/Views/DriveView.swift":
+           GOOD_DRIVE.replace(".settingsGearToolbar()", "")}),
+           "DriveView.swift: every tab root needs the shared Settings gear")
+    expect("drive hides bar", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
+           ".settingsGearToolbar()", ".toolbar(.hidden, for: .navigationBar)")),
+           "same system inline navigation bar")
+    expect("drive missing hud", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
+           "AccessibilityID.driveHUD", "AccessibilityID.liveMap")), "driveHUD")
     expect("gear second sheet", check_settings_gear({**gear_views, "GhostLane/Views/PlanView.swift":
            "struct PlanView { var body: some View { List {}.settingsGearToolbar().sheet(isPresented: $x) { SettingsView() } } }"}),
            "only RootView presents SettingsView")
@@ -1012,15 +1018,15 @@ struct DriveDetailView {
         "frame.intersects isHittable modeHoldOverlay .keepAlways pngRepresentation -uitest-demo -uitest-free-drive "
         "UIID.driveStartButton navigationBars[title] isSelected press(forDuration thenDragTo "
         "-uitest-hold-linger-ms UIID.liveMap debugState links[\"Legal\"] HistoryScrolledToTheEnd BarTracksSelectionA root.history "
-        "UIID.settingsButton -uitest-show-tutorial UIID.tutorialSkip frame.midX UIID.adBanner UIID.rootDrive SettingsFromEveryTab Speak each lap "
-        "drive-idle free-drive mode-hold-overlay history drive-detail-segments routes plan markers corner-buttons settings "
+        "UIID.settingsButton -uitest-show-tutorial UIID.tutorialSkip frame.midX UIID.adBanner UIID.rootDrive SettingsFromEveryTab Speak each lap UIID.driveHUD title bar height 01b-drive-header 02d-drive-live-header "
+        "drive-idle drive-header free-drive drive-live-header mode-hold-overlay history drive-detail-segments routes plan markers corner-buttons settings "
         "tutorial-"), None)
     expect("ui tests no frame check", check_ui_tests("isHittable modeHoldOverlay"), "intersect")
     ui_ok = ("frame.intersects isHittable modeHoldOverlay .keepAlways pngRepresentation -uitest-demo -uitest-free-drive "
              "UIID.driveStartButton navigationBars[title] isSelected press(forDuration thenDragTo "
              "-uitest-hold-linger-ms UIID.liveMap debugState links[\"Legal\"] HistoryScrolledToTheEnd BarTracksSelectionA root.history "
-             "UIID.settingsButton -uitest-show-tutorial UIID.tutorialSkip frame.midX UIID.adBanner UIID.rootDrive SettingsFromEveryTab Speak each lap "
-             "drive-idle free-drive mode-hold-overlay history drive-detail-segments routes plan markers corner-buttons settings tutorial-")
+             "UIID.settingsButton -uitest-show-tutorial UIID.tutorialSkip frame.midX UIID.adBanner UIID.rootDrive SettingsFromEveryTab Speak each lap UIID.driveHUD title bar height 01b-drive-header 02d-drive-live-header "
+             "drive-idle drive-header free-drive drive-live-header mode-hold-overlay history drive-detail-segments routes plan markers corner-buttons settings tutorial-")
     expect("ui tests background thread", check_ui_tests(ui_ok + " DispatchQueue.global().async { }"), "main thread")
     expect("ui tests no selected assert", check_ui_tests(ui_ok.replace("isSelected", "")), "selected trait")
 
@@ -1046,11 +1052,11 @@ struct DriveDetailView {
         "        #if DEBUG\n        .safeAreaInset(edge: .bottom) { ModeTabBar() }\n        #endif\n"
         "        .ignoresSafeArea(.container, edges: .bottom)\n        .environment(shell)")), "safeAreaInset")
     expect("map padding shrinks", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
-        ".ignoresSafeArea(.container, edges: .bottom) }",
-        ".safeAreaPadding(.bottom, 140)\n            .ignoresSafeArea(.container, edges: .bottom) }")), "shrank")
+        ".ignoresSafeArea(.container, edges: .bottom)\n            VStack { liveStats }",
+        ".safeAreaPadding(.bottom, 140)\n            .ignoresSafeArea(.container, edges: .bottom)\n            VStack { liveStats }")), "shrank")
     expect("map content margins", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
-        ".ignoresSafeArea(.container, edges: .bottom) }",
-        ".contentMargins(.bottom, 140, for: .automatic)\n            .ignoresSafeArea(.container, edges: .bottom) }")),
+        ".ignoresSafeArea(.container, edges: .bottom)\n            VStack { liveStats }",
+        ".contentMargins(.bottom, 140, for: .automatic)\n            .ignoresSafeArea(.container, edges: .bottom)\n            VStack { liveStats }")),
         "no .contentMargins")
     expect("stop lifted for attribution", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
         ".padding(.bottom, 8)",

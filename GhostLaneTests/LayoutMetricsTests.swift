@@ -58,10 +58,8 @@ final class LayoutMetricsTests: XCTestCase {
         XCTAssertEqual(DriveControlMetrics.chromeStrokeWidth, 1)
         XCTAssertEqual(DriveControlMetrics.roundButtonSize, 44)
         XCTAssertGreaterThan(DriveDetailLayout.scrollBottomMargin, 0)
-        // The Drive title row is as tall as the inline navigation bar of the other tabs (44 pt, the gear's row), which
-        // DriveScreenBudget already assumes, and the map still has room.
-        XCTAssertEqual(DriveControlMetrics.titleRowHeight, DriveControlMetrics.roundButtonSize)
-        XCTAssertEqual(DriveControlMetrics.titleRowHeight, DriveScreenBudget.titleBar)
+        // Drive uses the same 44 pt system inline navigation bar as the other tabs, and the map still has room.
+        XCTAssertEqual(DriveScreenBudget.titleBar, DriveControlMetrics.roundButtonSize)
         XCTAssertGreaterThan(DriveScreenBudget.mapHeight, 300)
     }
 }

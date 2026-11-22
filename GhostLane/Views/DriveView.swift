@@ -79,12 +79,10 @@ struct DriveView: View {
                 }
             }
             .ghostChrome(title: appMode.title)
-            // The inline nav bar reserved ~44 pt around a one-word title. Hide it and use a compact title row
-            // in its place so the map and the cards start higher (rule 6.17).
-            .toolbar(.hidden, for: .navigationBar)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                compactTitle
-            }
+            // Same inline navigation bar and Settings gear as History, Plan, Markers and Routes. The map and the
+            // HUD sit in the content area below the bar (the bar is not hidden, and there is no custom title row),
+            // so the live stats card and the idle cards cannot cover the gear or the title.
+            .settingsGearToolbar()
             .sheet(isPresented: $showingNewRoute) {
                 RouteEditorView(route: nil)
             }
@@ -143,27 +141,6 @@ struct DriveView: View {
                 if modeRoutes.isEmpty { freeSelected = true }
             }
         }
-    }
-
-    /// Title row in place of the navigation bar: the current mode name (Drive / Walk/Run / Track) and the shared
-    /// Settings gear at the top left, in a row as tall as the other tabs' inline bar (44 pt), so the gear is in the
-    /// same spot on every tab. It sits ABOVE the map and the idle cards, so it never covers the Apple Maps logo or
-    /// Legal (bottom-left), the corner Stop and marker buttons (bottom-right) or the route chip row.
-    private var compactTitle: some View {
-        ZStack {
-            Text(appMode.title)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(Theme.textSecondary)
-                .frame(maxWidth: .infinity)
-                .accessibilityAddTraits(.isHeader)
-            HStack {
-                SettingsGearButton(chrome: true)
-                    .padding(.leading, CGFloat(DriveControlMetrics.gearLeadingInset))
-                Spacer(minLength: 0)
-            }
-        }
-        .frame(height: CGFloat(DriveControlMetrics.titleRowHeight))
-        .background(Theme.background)
     }
 
     @ViewBuilder
@@ -342,6 +319,7 @@ struct DriveView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 4)
+                .accessibilityIdentifier(AccessibilityID.driveHUD)
                 Spacer(minLength: 0)
             }
         }
