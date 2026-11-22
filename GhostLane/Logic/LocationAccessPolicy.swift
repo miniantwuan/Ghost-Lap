@@ -78,9 +78,9 @@ enum LocationAccessPolicy {
         case .denied:
             return "Location is turned off for Ghost Lap. Open Settings, tap Location, and choose While Using the App."
         case .restricted:
-            return "Location is restricted on this phone (for example by Screen Time), so Ghost Lap cannot time drives."
+            return "Location is restricted on this phone (for example by Screen Time), so Ghost Lap cannot time a drive, walk, run or track session."
         default:
-            return "Ghost Lap needs location access to time your drives. Choose While Using the App."
+            return "Ghost Lap needs location access to time your drives, walks, runs and track sessions. Choose While Using the App."
         }
     }
 
@@ -96,7 +96,7 @@ enum LocationAccessPolicy {
         case 1:         // denied
             return "Location access is off for Ghost Lap. Open Settings to turn it on."
         default:
-            return "Location problem (code \(code)). Timing may be missing GPS points."
+            return "Location problem. Timing may be missing GPS points."
         }
     }
 
@@ -108,7 +108,7 @@ enum LocationAccessPolicy {
         case 5:
             return "iOS could not watch one of your start or end points. It allows only \(GeofenceBudget.regionLimit) watched places in total (2 per route). Turn off auto-detect on a route you do not use, or use the Start button."
         default:
-            return "Auto start and stop hit a problem (code \(code)). Use the Start button if a drive does not start by itself."
+            return "Auto start and stop hit a problem. Use the Start button if a session does not start by itself."
         }
     }
 }

@@ -78,7 +78,7 @@ struct DriveView: View {
                     idleScroll
                 }
             }
-            .ghostChrome(title: "Drive")
+            .ghostChrome(title: appMode.title)
             // The inline nav bar reserved ~44 pt around a one-word title. Hide it and use a compact title row
             // in its place so the map and the cards start higher (rule 6.17).
             .toolbar(.hidden, for: .navigationBar)
@@ -145,13 +145,13 @@ struct DriveView: View {
         }
     }
 
-    /// "Drive" title row in place of the navigation bar: small centered type and the shared Settings gear at the top
-    /// left, in a row as tall as the other tabs' inline bar (44 pt), so the gear is in the same spot on every tab. It
-    /// sits ABOVE the map and the idle cards, so it never covers the Apple Maps logo or Legal (bottom-left), the
-    /// corner Stop and marker buttons (bottom-right) or the route chip row.
+    /// Title row in place of the navigation bar: the current mode name (Drive / Walk/Run / Track) and the shared
+    /// Settings gear at the top left, in a row as tall as the other tabs' inline bar (44 pt), so the gear is in the
+    /// same spot on every tab. It sits ABOVE the map and the idle cards, so it never covers the Apple Maps logo or
+    /// Legal (bottom-left), the corner Stop and marker buttons (bottom-right) or the route chip row.
     private var compactTitle: some View {
         ZStack {
-            Text("Drive")
+            Text(appMode.title)
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(Theme.textSecondary)
                 .frame(maxWidth: .infinity)
@@ -457,9 +457,9 @@ struct DriveView: View {
                 } else if state.isFreeDrive {
                     liveStat(title: "Ghost",
                              value: "—",
-                             subtitle: "Free run, no route yet",
+                             subtitle: "Free \(appMode.noun(count: 1)), no route yet",
                              color: Theme.textSecondary,
-                             spoken: "Ghost, free run, no route yet")
+                             spoken: "Ghost, free \(appMode.noun(count: 1)), no route yet")
                 } else {
                     liveStat(title: "Ghost",
                              value: "—",
@@ -627,7 +627,7 @@ struct DriveView: View {
                 .controlSize(.large)
                 .foregroundStyle(Theme.onAccent)
         }
-        .ghostCard(tint: Theme.warning.opacity(0.5))
+        .ghostCard(tint: Theme.behind.opacity(0.5))
     }
 
     private func issueCard(_ text: String) -> some View {
@@ -635,7 +635,7 @@ struct DriveView: View {
             .font(.footnote)
             .foregroundStyle(Theme.textPrimary)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .ghostCard(tint: Theme.warning.opacity(0.5))
+            .ghostCard(tint: Theme.behind.opacity(0.5))
     }
 
     private func trackIdleCard(_ track: SavedRoute) -> some View {
@@ -845,7 +845,7 @@ struct DriveView: View {
 
     private var reportButton: some View {
         let tag = defaultTag
-        let fill = tag == .police ? Theme.reportFill : tag.color
+        let fill = tag.solidFill
         return Button {
             // One tap drops immediately at the current spot with the last-used tag (Police if none).
             // The snackbar can change the tag or Undo. No modal on the drive screen.
@@ -857,7 +857,7 @@ struct DriveView: View {
             // the VoiceOver label and the snackbar). Police keeps its red fill; other tags use their own color.
             Image(systemName: "mappin.and.ellipse")
                 .font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(tag == .police ? Theme.onAccent : tag.onColor)
+                .foregroundStyle(tag.onSolidFill)
                 .frame(width: CGFloat(DriveControlMetrics.markerHeight), height: CGFloat(DriveControlMetrics.markerHeight))
                 .background(fill, in: Circle())
                 .contentShape(Circle())
@@ -957,12 +957,13 @@ struct DriveView: View {
         } label: {
             Label(label, systemImage: tag.systemImage)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(selected ? tag.onColor : Theme.textPrimary)
+                .foregroundStyle(selected ? tag.onSolidFill : Theme.textPrimary)
                 .padding(.horizontal, 12)
-                .frame(minHeight: 44)
-                .background(selected ? tag.color : Theme.background,
+                .frame(minWidth: 44, minHeight: 44)
+                .background(selected ? tag.solidFill : Theme.background,
                             in: Capsule())
                 .overlay(Capsule().stroke(tag.color.opacity(selected ? 0 : 0.6), lineWidth: 1))
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -1012,6 +1013,7 @@ private struct LiveMarkerPinView: View {
     }
 
     private var tint: Color {
+        if case .marker(let tag) = pin.kind { return tag.solidFill }
         let rgb = pin.tintRGB
         return Color(red: rgb.r, green: rgb.g, blue: rgb.b)
     }

@@ -39,7 +39,7 @@ struct HistoryView: View {
                                        message: appMode == .track
                                          ? "Set up a track on the Routes tab to see lap history."
                                          : "Add a route to start building history.",
-                                       actionTitle: appMode == .track ? nil : "Add your commute") {
+                                       actionTitle: appMode == .track ? nil : (appMode == .drive ? "Add your commute" : "Add a route")) {
                             showingNewRoute = true
                         }
                             .ghostCard()
@@ -256,7 +256,7 @@ struct DriveRow: View {
                 if let reason = drive.notCountedReason {
                     Text(reason.label)
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Theme.warning)
+                        .foregroundStyle(Theme.behind)
                 }
             }
             Spacer()

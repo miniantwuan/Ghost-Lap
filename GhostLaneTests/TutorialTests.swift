@@ -55,6 +55,15 @@ final class TutorialTests: XCTestCase {
         XCTAssertFalse(UITestLaunch.wantsTutorial(["-uitest-demo"]))
     }
 
+    func testVoiceOverCombinesTitleBodyAndPage() {
+        let card = Tutorial.cards[0]
+        let label = Tutorial.accessibilityLabel(for: card)
+        XCTAssertTrue(label.contains(card.title), label)
+        XCTAssertTrue(label.contains(card.body), label)
+        XCTAssertTrue(label.contains("Page 1 of 4"), label)
+        XCTAssertEqual(Tutorial.pageAnnouncement(for: Tutorial.cards[3]), "Page 4 of 4")
+    }
+
     func testSeenKeyIsStable() {
         XCTAssertEqual(Tutorial.seenKey, "ghostlane.tutorialSeen")
     }

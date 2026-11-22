@@ -115,7 +115,7 @@ extension View {
     }
 
     /// Top safe-area banner only when `message` is set, so an empty inset cannot leave a strip.
-    func optionalTopBanner(_ message: String?, background: Color = Theme.warning) -> some View {
+    func optionalTopBanner(_ message: String?, background: Color = Theme.card) -> some View {
         modifier(OptionalTopBanner(message: message, background: background))
     }
 
@@ -139,7 +139,7 @@ private struct OptionalTopBanner: ViewModifier {
             content.safeAreaInset(edge: .top, spacing: 0) {
                 Text(message)
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.textPrimary)
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(background)
@@ -270,6 +270,13 @@ extension MarkerTag {
         let luminance = 0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b
         return luminance > 0.55 ? Color(red: 0.07, green: 0.09, blue: 0.10) : Color.white
     }
+
+    /// Fill behind a selected chip or a solid pin/button. Police uses the darkened `Theme.reportFill` so a white
+    /// label meets WCAG AA (white on `Theme.warning` is only 2.99:1).
+    var solidFill: Color { self == .police ? Theme.reportFill : color }
+
+    /// Glyph/label on `solidFill`. Police is white (6.32:1 on reportFill), never the near-black `Theme.onAccent`.
+    var onSolidFill: Color { self == .police ? .white : onColor }
 }
 
 /// A round-button glyph centered in a square 44 pt frame with a circular hit shape. The toolbar edit (pencil)

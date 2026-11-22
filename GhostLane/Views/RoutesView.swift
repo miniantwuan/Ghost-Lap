@@ -31,11 +31,11 @@ struct RoutesView: View {
             List {
                 if modeRoutes.isEmpty {
                     EmptyStateView(systemImage: "point.3.connected.trianglepath.dotted",
-                                   title: appMode == .track ? "Add a track" : "Add your commute",
+                                   title: appMode == .track ? "Add a track" : (appMode == .drive ? "Add your commute" : "Add a route"),
                                    message: appMode == .track
                                      ? "Tap its start/finish line on a map, add up to 3 sector lines, and name it."
-                                     : "Pick a start and destination. Ghost Lap times every run between them.",
-                                   actionTitle: appMode == .track ? "Set up a track" : "Add your commute",
+                                     : "Pick a start and destination. Ghost Lap times every session between them.",
+                                   actionTitle: appMode == .track ? "Set up a track" : (appMode == .drive ? "Add your commute" : "Add a route"),
                                    actionEnabled: !locked) {
                         if appMode == .track { showingNewTrack = true } else { showingNew = true }
                     }

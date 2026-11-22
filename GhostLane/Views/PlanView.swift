@@ -42,8 +42,8 @@ struct PlanView: View {
                     } else {
                         EmptyStateView(systemImage: "clock.arrow.circlepath",
                                        title: "No route yet",
-                                       message: "Add a route and log a few drives to get leave-time predictions.",
-                                       actionTitle: "Add your commute") {
+                                       message: "Add a route and log a few \(appMode.noun(count: 2)) to get leave-time predictions.",
+                                       actionTitle: appMode == .drive ? "Add your commute" : "Add a route") {
                             showingNewRoute = true
                         }
                             .ghostCard()
@@ -101,9 +101,11 @@ struct PlanView: View {
 
     private func detail(_ p: DurationPrediction) -> String {
         let type = DayType.of(now, calendar: calendar).label
+        let noun = appMode.noun(count: p.sampleCount)
         if p.isLowConfidence {
+            return "Rough guess: average of \(p.sampleCount) \(type) \(noun), none near this time."
         }
-        return "Usually ±\(TimeUtils.durationString(p.spread)). From \(p.sampleCount) \(type) drives near this time."
+        return "Usually ±\(TimeUtils.durationString(p.spread)). From \(p.sampleCount) \(type) \(noun) near this time."
     }
 
     private func adviceCard(_ advice: LeaveAdvice?) -> some View {

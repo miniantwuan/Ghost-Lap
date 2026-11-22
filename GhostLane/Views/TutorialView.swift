@@ -13,11 +13,17 @@ struct TutorialView: View {
         VStack(spacing: 0) {
             HStack {
                 Spacer()
-                Button("Skip") { onDone() }
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(Theme.textSecondary)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .accessibilityIdentifier(AccessibilityID.tutorialSkip)
+                Button {
+                    onDone()
+                } label: {
+                    Text("Skip")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Theme.textSecondary)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityHint("Exits the tutorial.")
+                .accessibilityIdentifier(AccessibilityID.tutorialSkip)
             }
             .padding(.horizontal, 16)
 
@@ -29,6 +35,12 @@ struct TutorialView: View {
             }
             .tabViewStyle(.page(indexDisplayMode: .always))
             .indexViewStyle(.page(backgroundDisplayMode: .always))
+            .onChange(of: page) { _, newPage in
+                if Tutorial.cards.indices.contains(newPage) {
+                    UIAccessibility.post(notification: .announcement,
+                                         argument: Tutorial.pageAnnouncement(for: Tutorial.cards[newPage]))
+                }
+            }
 
             Button {
                 if isLast { onDone() } else { withAnimation { page += 1 } }
@@ -85,8 +97,8 @@ struct TutorialView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
         }
-        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-        .accessibilityElement(children: .contain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Tutorial.accessibilityLabel(for: card))
         .accessibilityIdentifier(AccessibilityID.tutorialCard(card.id))
     }
 }

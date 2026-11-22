@@ -8,7 +8,7 @@ Ghost Lap keeps timing a drive, walk, run or track session the user started when
   * Info.plist / project.yml has an Always usage string (NSLocationAlwaysAndWhenInUseUsageDescription,
     NSLocationAlwaysUsageDescription);
   * NSLocationWhenInUseUsageDescription is missing, differs between the two files, or does not say the drive keeps
-    being timed if you switch apps;
+    being timed if you switch apps (wording may say session);
   * app Swift code asks for Always (`requestAlwaysAuthorization`) or starts background-capable tracking that is not
     tied to a session (`startMonitoringSignificantLocationChanges`, `startMonitoringVisits`, `CLBackgroundActivitySession`,
     `CLLocationUpdate.liveUpdates`);
@@ -128,7 +128,7 @@ def check_config(plist: dict, project_text: str) -> list[str]:
     if not usage:
         errors.append("Info.plist has no NSLocationWhenInUseUsageDescription")
     elif not SWITCH_APPS.search(usage):
-        errors.append("NSLocationWhenInUseUsageDescription must say the drive keeps being timed if you switch apps")
+        errors.append("NSLocationWhenInUseUsageDescription must say the session keeps being timed if you switch apps")
     if usage and yusage != usage:
         errors.append("NSLocationWhenInUseUsageDescription differs between Info.plist and project.yml")
     return errors

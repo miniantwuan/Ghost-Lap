@@ -80,4 +80,24 @@ final class SettingsLocationTests: XCTestCase {
         XCTAssertEqual(AccessibilityID.settingsScreen, "settingsScreen")
         XCTAssertEqual(DriveControlMetrics.gearLeadingInset, 16)
     }
+
+    func testLocationMessagesHaveNoErrorCodes() {
+        for code in [3, 8, 99] {
+            let loc = LocationAccessPolicy.message(forLocationErrorCode: code) ?? ""
+            XCTAssertFalse(loc.contains("code"), loc)
+            XCTAssertTrue(loc.contains("Location problem"), loc)
+            let mon = LocationAccessPolicy.message(forMonitoringFailureCode: code, regionID: nil)
+            XCTAssertFalse(mon.contains("code"), mon)
+            XCTAssertTrue(mon.contains("Start button"), mon)
+        }
+    }
+
+    func testPermissionMessagesCoverEveryMode() {
+        for state in [LocationAuthState.denied, .restricted, .notDetermined] {
+            let text = LocationAccessPolicy.permissionMessage(state)
+            XCTAssertFalse(text.contains("Always"), text)
+        }
+        XCTAssertTrue(LocationAccessPolicy.permissionMessage(.restricted).contains("walk"))
+        XCTAssertTrue(LocationAccessPolicy.permissionMessage(.notDetermined).contains("track sessions"))
+    }
 }

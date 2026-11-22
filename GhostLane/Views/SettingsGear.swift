@@ -14,14 +14,26 @@ struct SettingsGearButton: View {
         Button {
             shell.showingSettings = true
         } label: {
-            if chrome {
-                ToolbarCircleIcon(systemName: "gearshape").mapRoundButtonChrome()
-            } else {
-                ToolbarCircleIcon(systemName: "gearshape")
-            }
+            // The iOS 26 glass toolbar was compressing a bare 44 pt icon to ~36 pt (test15 on f0fc916, History).
+            // The 44×44 floor and rectangular hit shape live on the LABEL (not outside the Button) so the
+            // measured control stays 44 pt; `.fixedSize()` stops the bar shrinking it. The drawn circle is unchanged.
+            icon
+                .frame(minWidth: CGFloat(DriveControlMetrics.roundButtonSize),
+                       minHeight: CGFloat(DriveControlMetrics.roundButtonSize))
+                .contentShape(Rectangle())
         }
+        .fixedSize()
         .accessibilityLabel("Settings")
         .accessibilityIdentifier(AccessibilityID.settingsButton)
+    }
+
+    @ViewBuilder
+    private var icon: some View {
+        if chrome {
+            ToolbarCircleIcon(systemName: "gearshape").mapRoundButtonChrome()
+        } else {
+            ToolbarCircleIcon(systemName: "gearshape")
+        }
     }
 }
 

@@ -440,7 +440,7 @@ def check_ui_tests(ui_src: str) -> list[str]:
         ("UIID.adBanner", "assert the last History row ends above the banner when one is showing"),
         ("UIID.rootDrive", "scope the Legal link to the on-screen Drive root"),
         ("SettingsFromEveryTab", "open Settings from the gear on every tab and compare the gear positions"),
-        ("Speak lap times", "assert Speak lap times is off on a fresh demo launch"),
+        ("Speak each lap", "assert Speak each lap is off on a fresh demo launch"),
     ):
         if needle not in ui_src:
             errs.append(f"GhostLaneUITests: {why} ({needle})")
@@ -1012,14 +1012,14 @@ struct DriveDetailView {
         "frame.intersects isHittable modeHoldOverlay .keepAlways pngRepresentation -uitest-demo -uitest-free-drive "
         "UIID.driveStartButton navigationBars[title] isSelected press(forDuration thenDragTo "
         "-uitest-hold-linger-ms UIID.liveMap debugState links[\"Legal\"] HistoryScrolledToTheEnd BarTracksSelectionA root.history "
-        "UIID.settingsButton -uitest-show-tutorial UIID.tutorialSkip frame.midX UIID.adBanner UIID.rootDrive SettingsFromEveryTab Speak lap times "
+        "UIID.settingsButton -uitest-show-tutorial UIID.tutorialSkip frame.midX UIID.adBanner UIID.rootDrive SettingsFromEveryTab Speak each lap "
         "drive-idle free-drive mode-hold-overlay history drive-detail-segments routes plan markers corner-buttons settings "
         "tutorial-"), None)
     expect("ui tests no frame check", check_ui_tests("isHittable modeHoldOverlay"), "intersect")
     ui_ok = ("frame.intersects isHittable modeHoldOverlay .keepAlways pngRepresentation -uitest-demo -uitest-free-drive "
              "UIID.driveStartButton navigationBars[title] isSelected press(forDuration thenDragTo "
              "-uitest-hold-linger-ms UIID.liveMap debugState links[\"Legal\"] HistoryScrolledToTheEnd BarTracksSelectionA root.history "
-             "UIID.settingsButton -uitest-show-tutorial UIID.tutorialSkip frame.midX UIID.adBanner UIID.rootDrive SettingsFromEveryTab Speak lap times "
+             "UIID.settingsButton -uitest-show-tutorial UIID.tutorialSkip frame.midX UIID.adBanner UIID.rootDrive SettingsFromEveryTab Speak each lap "
              "drive-idle free-drive mode-hold-overlay history drive-detail-segments routes plan markers corner-buttons settings tutorial-")
     expect("ui tests background thread", check_ui_tests(ui_ok + " DispatchQueue.global().async { }"), "main thread")
     expect("ui tests no selected assert", check_ui_tests(ui_ok.replace("isSelected", "")), "selected trait")

@@ -66,4 +66,14 @@ final class UIAuditFixesTests: XCTestCase {
         XCTAssertEqual(RouteEditPolicy.returnTripName(from: ""), "Route (return)")
         XCTAssertEqual(RouteEditPolicy.returnTripName(from: "Commute"), "Commute (return)")
     }
+
+    func testPoliceSolidFillUsesReportFillNotWarning() {
+        // Logic-level RGB: selected Police chrome is reportFill, not Theme.warning.
+        XCTAssertEqual(ColorContrast.reportFill.r, 0.72, accuracy: 0.01)
+        XCTAssertEqual(ColorContrast.reportFill.g, 0.14, accuracy: 0.01)
+        XCTAssertEqual(ColorContrast.reportFill.b, 0.20, accuracy: 0.01)
+        XCTAssertGreaterThanOrEqual(ColorContrast.ratio(ColorContrast.white, ColorContrast.reportFill), 4.5)
+        XCTAssertLessThan(ColorContrast.ratio(ColorContrast.white, ColorContrast.warning), 4.5)
+        XCTAssertLessThan(ColorContrast.ratio(ColorContrast.onAccent, ColorContrast.reportFill), 4.5)
+    }
 }

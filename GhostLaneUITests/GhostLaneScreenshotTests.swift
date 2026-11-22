@@ -390,9 +390,9 @@ final class GhostLaneScreenshotTests: XCTestCase {
         showTab(app, UIID.tabRoutes, title: "Routes")
         settingsGear(app, root: UIID.rootRoutes).tap()
         XCTAssertTrue(element(app, UIID.settingsScreen).waitForExistence(timeout: 10), "Settings opens")
-        let toggle = app.switches["Speak lap times"].firstMatch
-        XCTAssertTrue(toggle.waitForExistence(timeout: 5), "Settings has the Speak lap times switch")
-        XCTAssertEqual(toggle.value as? String, "0", "Speak lap times is off by default (value \(String(describing: toggle.value)))")
+        let toggle = app.switches["Speak each lap and the gap to best"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5), "Settings has the Speak each lap switch")
+        XCTAssertEqual(toggle.value as? String, "0", "Speak each lap is off by default (value \(String(describing: toggle.value)))")
         snap("16-speak-laps-off")
     }
 

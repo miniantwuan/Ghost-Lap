@@ -267,16 +267,16 @@ struct MarkersView: View {
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(selected ? Theme.onAccent : Theme.textPrimary)
                             .padding(.horizontal, 12)
-                            .frame(minHeight: 44)
+                            .frame(minWidth: 44, minHeight: 44)
                             .background(selected ? Theme.accent : Theme.card, in: Capsule())
                             .overlay(Capsule().stroke(Theme.cardStroke, lineWidth: 1))
+                            .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(item.title)
                     .accessibilityAddTraits(selected ? [.isSelected, .isButton] : [.isButton])
                 }
         }
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .accessibilityLabel("Filter markers by tag")
     }
 

@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// Settings (gear on the Routes tab): the stored preferences in one place, the tutorial replay, and the Remove Ads,
-/// Restore Purchases and Privacy Policy rows (`RemoveAdsSection`, moved here from the Routes list). Every value is
-/// the same `@AppStorage` key the rest of the app already reads, so a change applies everywhere at once.
+/// Settings (gear on every tab): the stored preferences in one place, the tutorial replay, and the Remove Ads,
+/// Restore Purchases and Privacy Policy rows (`RemoveAdsSection`). Every value is the same `@AppStorage` key the
+/// rest of the app already reads, so a change applies everywhere at once.
 /// Ghost Lap has no units preference (distances follow the phone's region), so there is no units row.
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
@@ -56,9 +56,14 @@ struct SettingsView: View {
                     }
                     .ghostFormRow()
 
-                    Toggle("Speak lap times", isOn: $speakLaps)
+                }
+
+                Section {
+                    Toggle("Speak each lap and the gap to best", isOn: $speakLaps)
                         .tint(Theme.accent)
                         .ghostFormRow()
+                } footer: {
+                    Text("Only used in Track mode.")
                 }
 
                 Section("Help") {

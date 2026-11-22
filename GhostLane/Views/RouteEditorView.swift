@@ -312,7 +312,7 @@ struct RoutePointEditor: View {
                     }
                     .ghostFormRow()
                     if let searchError {
-                        Text(searchError).font(.caption).foregroundStyle(Theme.warning)
+                        Text(searchError).font(.caption).foregroundStyle(Theme.behind)
                             .ghostFormRow()
                     }
                     ForEach(results) { r in

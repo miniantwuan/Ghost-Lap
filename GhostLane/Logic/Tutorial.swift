@@ -33,6 +33,16 @@ enum Tutorial {
     static let maxTitleLength = 40
     static let maxBodyLength = 120
 
+    /// VoiceOver label for one card: title, body, and "Page n of 4" as a single element.
+    static func accessibilityLabel(for card: Card) -> String {
+        "\(card.title). \(card.body). Page \(card.id + 1) of \(cards.count)"
+    }
+
+    /// Spoken when the page changes.
+    static func pageAnnouncement(for card: Card) -> String {
+        "Page \(card.id + 1) of \(cards.count)"
+    }
+
     /// Whether to show the tutorial at launch. A UI-test run (`-uitest-demo`) never shows it unless it is asked
     /// for (`-uitest-show-tutorial`), so the other screenshots are not covered.
     static func shouldShow(seen: Bool, isUITest: Bool, forced: Bool) -> Bool {

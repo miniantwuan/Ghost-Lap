@@ -346,7 +346,7 @@ struct DriveDetailView: View {
             case .even: return Theme.textPrimary
             case .behind: return Theme.behind
             }
-        case .notCounted: return Theme.warning
+        case .notCounted: return Theme.behind
         case .none: return Theme.textPrimary
         }
     }
@@ -1157,7 +1157,7 @@ struct DriveSummarySheet: View {
                 .font(.system(size: 34, weight: .bold, design: .rounded))
                 .foregroundStyle(Theme.textPrimary)
             if let note = result.note {
-                Text(note).font(.footnote).foregroundStyle(Theme.warning)
+                Text(note).font(.footnote).foregroundStyle(Theme.behind)
             }
             if let best = result.previousBest {
                 Text("Previous ghost \(TimeUtils.durationString(best))")

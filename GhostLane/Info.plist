@@ -28,7 +28,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Ghost Lap uses your location while the app is open, to time your drives, draw them on the map, and place the police reports you log. During a drive you started it keeps the drive timed if you switch apps.</string>
+	<string>Ghost Lap uses your location while the app is open, to time your drives, walks, runs and track sessions, draw them on the map, and place the police reports you log. During a session you started it keeps the session timed if you switch apps.</string>
 	<key>UIBackgroundModes</key>
 	<!-- Only "location", and only used while a user-started session runs (allowsBackgroundLocationUpdates is turned
 	     on at the start and off at every end). Authorization stays When In Use; never Always (ci/check-location.py). -->

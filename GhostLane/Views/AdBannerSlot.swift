@@ -80,6 +80,7 @@ struct AdBannerSlot: View {
             if let reportedHeight { reportedHeight.wrappedValue = newHeight }
         }
         .accessibilityElement(children: .contain)
+        .accessibilityLabel("Advertisement")
         .accessibilityIdentifier(AccessibilityID.adBanner)
         .accessibilityHidden(slotHeight == 0)
     }
