@@ -134,6 +134,19 @@ final class MapOrientationTests: XCTestCase {
         XCTAssertFalse(LiveMapCamera.shouldRecordDistance(previous: 100, new: 104))
     }
 
+    func testShouldRecordCenterIgnoresFollowJitter() {
+        let here = GeoPoint(latitude: 40.0, longitude: -75.0)
+        XCTAssertTrue(LiveMapCamera.shouldRecordCenter(previous: nil, new: here))
+        XCTAssertFalse(LiveMapCamera.shouldRecordCenter(previous: nil,
+                                                        new: GeoPoint(latitude: .nan, longitude: -75.0)))
+        // A following userLocation camera wobbles by a meter or two, not enough to record.
+        XCTAssertFalse(LiveMapCamera.shouldRecordCenter(previous: here, new: here.offset(east: 2, north: 0)))
+        XCTAssertFalse(LiveMapCamera.shouldRecordCenter(previous: here, new: here.offset(east: 0, north: 4)))
+        // A real pan of more than 5 m is recorded so Drop at center tracks the map.
+        XCTAssertTrue(LiveMapCamera.shouldRecordCenter(previous: here, new: here.offset(east: 6, north: 0)))
+        XCTAssertTrue(LiveMapCamera.shouldRecordCenter(previous: here, new: here.offset(east: 10, north: 0)))
+    }
+
     func testValidCourse() {
         XCTAssertEqual(LiveMapCamera.validCourse(course: 0, courseAccuracy: 45, speed: 2), 0)
         XCTAssertNil(LiveMapCamera.validCourse(course: 90, courseAccuracy: 46, speed: 10))

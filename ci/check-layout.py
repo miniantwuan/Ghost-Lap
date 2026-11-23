@@ -584,6 +584,23 @@ def check_debug_gate(path: str, src: str) -> list[str]:
     return errs
 
 
+def check_map_camera_callbacks(path: str, src: str) -> list[str]:
+    """Every Map camera callback must name its frequency and, if continuous, go through a throttle."""
+    c = blank(src)
+    errs: list[str] = []
+    if re.search(r"onMapCameraChange\s*\{", c):
+        errs.append(f"{path}: onMapCameraChange must set frequency explicitly "
+                    "(.continuous with a LiveMapCamera throttle, or .onEnd). "
+                    "A bare callback can fire every frame and writing @State from it "
+                    "keeps a Settings sheet from dismissing (21cb384, test15 on Markers)")
+    if "onMapCameraChange(frequency: .continuous)" in c:
+        if "LiveMapCamera.shouldRecordDistance" not in c and "LiveMapCamera.shouldRecordCenter" not in c:
+            errs.append(f"{path}: onMapCameraChange(.continuous) must go through a LiveMapCamera "
+                        "throttle (shouldRecordDistance or shouldRecordCenter), not write @State "
+                        "on every tick")
+    return errs
+
+
 def scan_repo(repo: Path) -> list[str]:
     errs: list[str] = []
     views = {str(p.relative_to(repo)): p.read_text(encoding="utf-8") for p in sorted((repo / VIEWS).rglob("*.swift"))}
@@ -604,8 +621,11 @@ def scan_repo(repo: Path) -> list[str]:
             errs += check_scroll_root(path, src)
         errs += check_ignore(path, src)
     for p in sorted((repo / "GhostLane").rglob("*.swift")):
-        errs += check_debug_gate(str(p.relative_to(repo)), p.read_text(encoding="utf-8"))
-        errs += check_chip_rows(str(p.relative_to(repo)), p.read_text(encoding="utf-8"))
+        rel = str(p.relative_to(repo))
+        src = p.read_text(encoding="utf-8")
+        errs += check_debug_gate(rel, src)
+        errs += check_chip_rows(rel, src)
+        errs += check_map_camera_callbacks(rel, src)
     if not (repo / "GhostLane" / CHIP_ROW_FILE).exists():
         errs.append(f"GhostLane/{CHIP_ROW_FILE} (the shared horizontal chip row) is missing")
     ui_files = sorted((repo / "GhostLaneUITests").rglob("*.swift"))
@@ -1281,6 +1301,29 @@ struct RootView: View {
     expect("second ignore", check_drive_view("DriveView.swift", GOOD_DRIVE + "\nx.ignoresSafeArea()\n"), "exactly one ignoresSafeArea")
     expect("picker ignores the hold", check_root("RootView.swift", GOOD_ROOT.replace(
         "hold.pickerVisible || ", "")), "pickerVisible")
+
+    expect("bare camera callback", check_map_camera_callbacks(
+        "MarkersView.swift",
+        ".onMapCameraChange { context in mapCenter = GeoPoint(context.camera.centerCoordinate) }"),
+           "frequency explicitly")
+    expect("continuous camera without throttle", check_map_camera_callbacks(
+        "MarkersView.swift",
+        ".onMapCameraChange(frequency: .continuous) { context in mapCenter = point }"),
+           "shouldRecord")
+    expect("continuous with center throttle", check_map_camera_callbacks(
+        "MarkersView.swift",
+        ".onMapCameraChange(frequency: .continuous) { context in\n"
+        "if LiveMapCamera.shouldRecordCenter(previous: mapCenter, new: point) { mapCenter = point } }"),
+           None)
+    expect("continuous with distance throttle", check_map_camera_callbacks(
+        "DriveView.swift",
+        ".onMapCameraChange(frequency: .continuous) { context in\n"
+        "if LiveMapCamera.shouldRecordDistance(previous: last, new: context.camera.distance) { } }"),
+           None)
+    expect("onEnd needs no throttle", check_map_camera_callbacks(
+        "RouteEditorView.swift",
+        ".onMapCameraChange(frequency: .onEnd) { context in handleCameraCenter(context.region.center) }"),
+           None)
 
     if fails:
         print("check-layout --self-test: FAILED")

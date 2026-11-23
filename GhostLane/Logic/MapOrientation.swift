@@ -80,6 +80,16 @@ enum LiveMapCamera: Equatable {
         return abs(new - previous) >= slack
     }
 
+    /// Ignore sub-threshold center jitter from a following `userLocation` camera. Writing `@State`
+    /// on every `onMapCameraChange` tick re-renders the presenting tree and can keep Settings
+    /// from dismissing (21cb384, test15 on Markers). The first valid reading is recorded; later
+    /// updates only if the center moved at least `distanceRecordMeters`.
+    static func shouldRecordCenter(previous: GeoPoint?, new: GeoPoint) -> Bool {
+        guard new.latitude.isFinite, new.longitude.isFinite else { return false }
+        guard let previous, previous.latitude.isFinite, previous.longitude.isFinite else { return true }
+        return previous.distance(to: new) >= distanceRecordMeters
+    }
+
     /// - Parameters:
     ///   - headingAvailable: `CLLocationManager.headingAvailable()` (a compass is present).
     ///   - course/courseAccuracy/speed: from the newest fix (negative = invalid, CoreLocation style).

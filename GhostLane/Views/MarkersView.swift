@@ -102,8 +102,14 @@ struct MarkersView: View {
                 MapUserLocationButton()
                 MapCompass()
             }
-            .onMapCameraChange { context in
-                mapCenter = GeoPoint(context.camera.centerCoordinate)
+            // Frequency is explicit so this cannot silently fire every frame. A following
+            // userLocation camera still jitters; only record a center that moved at least 5 m
+            // so the presenting tree is not re-rendered on every tick (21cb384, test15).
+            .onMapCameraChange(frequency: .continuous) { context in
+                let point = GeoPoint(context.camera.centerCoordinate)
+                if LiveMapCamera.shouldRecordCenter(previous: mapCenter, new: point) {
+                    mapCenter = point
+                }
             }
             .simultaneousGesture(dropPinGesture(proxy))
             .frame(height: height)
