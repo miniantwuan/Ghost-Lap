@@ -100,7 +100,11 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     }
     /// Auto start/stop could not be set up (region limit, monitoring refused). Shown on the Drive tab.
     private(set) var geofenceIssue: String?
-    /// Track mode: lap count, last / best lap, live delta and sector splits for the live screen. Nil outside a session.
+    /// Optional Walk/Run lap line for a free session, set before Start. Copied onto the session at Start
+    /// and onto a new route if the user saves one after stopping.
+    private(set) var pendingWalkLapLayout: TrackLayout?
+
+    /// Track or Walk/Run laps: lap count, last / best, live delta. Nil when the session has no lap line.
     private(set) var trackStatus: TrackLiveStatus?
     /// A location error worth telling the user about (not the harmless "no fix yet" kind).
     private(set) var locationIssue: String?
@@ -635,6 +639,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
                                                  t: 0, speed: BreadcrumbPoint.validSpeed(loc.speed),
                                                  acc: loc.horizontalAccuracy >= 0 ? loc.horizontalAccuracy : nil))
         }
+        if runMode.isOnFoot, let layout = route.walkLapLayout {
+            state.walkLapLayout = layout
+        }
         kalman.reset(profile: runMode.kalmanProfile)
         active = state
         applyModeTuning()
@@ -647,7 +654,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         ghostVoiceOver = nil
         lastWarned = [:]
         prepareGhost(for: route)
-        setUpTrackSession(route: route)
+        setUpLapTiming(route: route)
         refreshPatterns()
         persistActiveDrive()
         startTracking()
@@ -675,6 +682,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
                                                  t: 0, speed: BreadcrumbPoint.validSpeed(loc.speed),
                                                  acc: loc.horizontalAccuracy >= 0 ? loc.horizontalAccuracy : nil))
         }
+        if runMode.isOnFoot, let layout = pendingWalkLapLayout {
+            state.walkLapLayout = layout
+        }
         kalman.reset(profile: runMode.kalmanProfile)
         active = state
         applyModeTuning()
@@ -685,10 +695,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         ghostVoiceOver = nil
         ghostTotalDuration = nil
         lastWarned = [:]
-        lapTimer = nil
-        trackStatus = nil
-        trackBestProfile = nil
-        trackBestLap = nil
+        setUpLapTiming()
         refreshPatterns()
         persistActiveDrive()
         startTracking()
@@ -716,6 +723,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         let drive = Drive(departure: state.startedAt, arrival: arrival, breadcrumbs: points,
                           distanceMeters: distance, wasAutoStarted: false, route: nil,
                           ghostEligible: eligible, savedAnyway: false, activityRaw: state.activityRaw)
+        attachWalkLaps(to: drive, state: state, points: points, pauses: pauses)
         container.mainContext.insert(drive)
         if case .fileUnder(let match)? = outcome, let route = routes.first(where: { $0.id == match.id }) {
             let prior = route.stats(for: mode)
@@ -789,6 +797,15 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         if state.mode.isTrack {
             saveTrackSession(state: state, route: route, arrival: arrival, duration: duration, points: points,
                              container: container)
+            if let reason { statusMessage = reason }
+            return
+        }
+
+        // A Walk/Run with a lap line is timed by crossings, not by reaching a destination. Manual stop
+        // always counts (same rule as a free walk); completed laps are stored on the drive.
+        if isWalkLapSession(state) {
+            saveWalkLapSession(state: state, route: route, arrival: arrival, duration: duration,
+                               points: points, arrivalFix: arrivalFix, container: container)
             if let reason { statusMessage = reason }
             return
         }
@@ -893,8 +910,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             finishDrive()
             return
         }
-        // Track: the normal Stop ends the session (there is no destination); laps so far are kept.
-        if state.mode.isTrack {
+        // Track, or a Walk/Run with a lap line: Stop ends the session (no destination rule); laps so far are kept.
+        if state.mode.isTrack || isWalkLapSession(state) {
             finishDrive(arrival: Date())
             return
         }
@@ -972,6 +989,11 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         guard let container, let drive = fetchDrive(id: offer.driveID) else { return nil }
         let clean = RouteFiling.cleanName(name, fallback: offer.suggestedName)
         guard let route = DriveFiling.makeRoute(from: drive, name: clean, context: container.mainContext) else { return nil }
+        if drive.activity.isOnFoot, let layout = pendingWalkLapLayout {
+            route.walkLapLayout = layout
+            try? container.mainContext.save()
+        }
+        pendingWalkLapLayout = nil
         syncGeofences()
         statusMessage = "Saved \u{201C}\(route.name)\u{201D} with this \(drive.activity.noun(count: 1)) as its first run."
         return route.id
@@ -1077,8 +1099,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         // A finish is waiting for the unlock: the drive already arrived, so no other verdict applies (R4-M1).
         if pendingFinish != nil { runPendingFinish(); return }
         guard let state = active, !state.waitingForStart, let route = fetchRoute(id: state.routeID) else { return }
-        // A track session has no destination and no overdue rule: it runs until Stop.
-        if state.mode.isTrack { return }
+        // A track session, or a Walk/Run with a lap line, has no destination and no overdue rule: it runs until Stop.
+        if state.mode.isTrack || isWalkLapSession(state) { return }
         let now = Date()
         let typical = typicalDuration(of: route)
         let here = lastLocation.map { GeoPoint($0.coordinate) }
@@ -1193,9 +1215,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         applyLocationSettings()
         if let route = fetchRoute(id: state.routeID) {
             prepareGhost(for: route)
-            // A resumed track session replays its saved points, so laps and the best lap come back.
-            setUpTrackSession(route: route)
         }
+        // Replays saved points so laps and the best lap come back (track or Walk/Run lap line).
+        setUpLapTiming(route: fetchRoute(id: state.routeID))
         if StartGate.shouldApplyAwayRules(waitingForStart: state.waitingForStart),
            let away = GhostEligibility.restoreAwayStart(backgroundedAt: state.backgroundedAt,
                                                         lastFixAt: state.lastFixAt) {
@@ -1568,8 +1590,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             }
             active = state
 
-            if state.mode.isTrack {
-                // Laps, sectors and the live delta; no ghost gap, no destination, no runaway guard.
+            if state.mode.isTrack || isWalkLapSession(state) {
+                // Laps, the live delta vs the best lap, no destination, no runaway guard.
+                // Walk/Run keeps the map; the HUD reads `trackStatus` for count, times and the gap.
                 updateTrackStatus(at: latest.timestamp)
                 if pointsSincePersist >= 15 { persistActiveDrive() }
                 updateWarnings()
@@ -1633,7 +1656,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
                                        minSpacing: state.mode.breadcrumbSpacing,
                                        accuracy: loc.horizontalAccuracy,
                                        smoothedPoint: estimate.point)
-        if appended, state.mode.isTrack, let point = state.points.last {
+        if appended, lapTimer != nil, let point = state.points.last {
             feedLapTimer(point, state: state)
         }
         return appended
@@ -1646,20 +1669,58 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         TrackPreferences.speaksLaps(stored: UserDefaults.standard.object(forKey: TrackPreferences.speakLapsKey))
     }
 
-    /// Builds the lap timer for a track session, loads the best lap on this track from earlier sessions, and replays
-    /// the points already recorded (a resumed session). Clears everything for any other run.
-    private func setUpTrackSession(route: SavedRoute) {
+    /// A Walk/Run session that has a lap line (on the route or placed for a free walk).
+    private func isWalkLapSession(_ state: ActiveDriveState? = nil) -> Bool {
+        let session = state ?? active
+        guard let session, session.mode.isOnFoot else { return false }
+        return session.walkLapLayout != nil
+    }
+
+    /// Place or clear the Walk/Run lap line. On a live session this updates the timer; otherwise it is used at Start
+    /// and copied onto a new route if one is saved.
+    func setWalkLapLayout(_ layout: TrackLayout?) {
+        let walkLayout = layout.map {
+            TrackLayout(startFinish: $0.startFinish, sectors: [], isTrackCircuit: false)
+        }
+        if var state = active, state.mode.isOnFoot {
+            state.walkLapLayout = walkLayout
+            active = state
+            pendingWalkLapLayout = walkLayout
+            setUpLapTiming(route: fetchRoute(id: state.routeID))
+            persistActiveDrive()
+            return
+        }
+        pendingWalkLapLayout = walkLayout
+    }
+
+    /// Builds the lap timer for a track or Walk/Run lap session, loads the best lap on this route from earlier
+    /// sessions, and replays the points already recorded (a resumed session). Clears everything for any other run.
+    private func setUpLapTiming(route: SavedRoute? = nil) {
         lapTimer = nil
         trackStatus = nil
         trackBestProfile = nil
         trackBestLap = nil
-        guard let state = active, state.mode.isTrack, let layout = route.trackLayout else { return }
-        if let best = ModeFiltering.bestTrackLap(route.drives(for: .track)) {
+        guard let state = active else { return }
+        let layout: TrackLayout
+        let policy: LineCrossingPolicy
+        let priorMode: ActivityMode
+        if state.mode.isTrack, let track = route?.trackLayout, track.isCircuit {
+            layout = track
+            policy = .exact
+            priorMode = .track
+        } else if state.mode.isOnFoot, let walk = state.walkLapLayout ?? route?.walkLapLayout, !walk.isCircuit {
+            layout = walk
+            policy = .walkLap
+            priorMode = state.mode
+        } else {
+            return
+        }
+        if let route, let best = ModeFiltering.bestTrackLap(route.drives(for: priorMode)) {
             trackBestLap = best.lap.duration
             trackBestProfile = LapProfile.build(LapGeometry.slice(best.run.breadcrumbs,
                                                                   from: best.lap.start, to: best.lap.end))
         }
-        var timer = LapTimer(layout: layout)
+        var timer = LapTimer(layout: layout, crossingPolicy: policy)
         for point in state.points {
             for event in timer.feed(point) {
                 if case .lapCompleted(let lap) = event { noteCompletedLap(lap, points: state.points, pauses: state.pauses) }
@@ -1667,6 +1728,44 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         }
         lapTimer = timer
         updateTrackStatus(at: lastFixDate ?? Date())
+    }
+
+    /// Counted laps for a Walk/Run (no paused laps). Empty when the session has no lap line or no complete crossing.
+    private func countedWalkLaps(state: ActiveDriveState, points: [BreadcrumbPoint], pauses: [DrivePause]) -> [Lap] {
+        guard let layout = state.walkLapLayout else { return [] }
+        return LapStats.excludingPauses(LapTimer.laps(points: points, layout: layout, crossingPolicy: .walkLap),
+                                        pauses: pauses)
+    }
+
+    private func attachWalkLaps(to drive: Drive, state: ActiveDriveState, points: [BreadcrumbPoint], pauses: [DrivePause]) {
+        let laps = countedWalkLaps(state: state, points: points, pauses: pauses)
+        if !laps.isEmpty { drive.lapData = Lap.encode(laps) }
+    }
+
+    /// Saves a Walk/Run that used a lap line. Manual stop always counts; completed laps are stored on the drive.
+    /// The route stays in Walk/Run history (never Track).
+    private func saveWalkLapSession(state: ActiveDriveState, route: SavedRoute, arrival: Date, duration: TimeInterval,
+                                    points: [BreadcrumbPoint], arrivalFix: CLLocation?, container: ModelContainer) {
+        let mode = state.mode
+        let priorStats = route.stats(for: mode)
+        let pauses = sessionPauses(state, duration: duration, points: points)
+        let smoothedPoints = state.smoothed.count == state.points.count
+            ? trackWithLastFix(state, duration: duration, fix: arrivalFix, base: state.smoothed)
+            : points
+        let distance = Breadcrumbs.length(of: smoothedPoints, excluding: pauses)
+        let eligible = GhostEligibility.isEligible(scenePauses: pauses, points: points, arrivalOffset: duration)
+        let drive = Drive(departure: state.startedAt, arrival: arrival, breadcrumbs: points,
+                          distanceMeters: distance, wasAutoStarted: state.autoStarted, route: route,
+                          ghostEligible: eligible, savedAnyway: false, activityRaw: state.activityRaw)
+        attachWalkLaps(to: drive, state: state, points: points, pauses: pauses)
+        container.mainContext.insert(drive)
+        try? container.mainContext.save()
+        let wasBest = drive.countsTowardGhost(in: mode)
+            && (priorStats == nil || duration < (priorStats?.best ?? .infinity))
+        lastResult = DriveResult(routeName: route.name, duration: duration, wasBest: wasBest,
+                                 previousBest: priorStats?.best, average: priorStats?.average,
+                                 autoStarted: state.autoStarted, driveID: drive.id,
+                                 bestLap: LapStats.best(drive.laps)?.duration)
     }
 
     private func feedLapTimer(_ point: BreadcrumbPoint, state: ActiveDriveState) {
@@ -1677,7 +1776,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             guard case .lapCompleted(let lap) = event else { continue }
             let previousBest = trackBestLap
             noteCompletedLap(lap, points: state.points, pauses: state.pauses)
-            if speaksLaps {
+            if speaksLaps, state.mode.isTrack {
                 speak(LapFormat.lapAnnouncement(lap, previousBest: previousBest))
             }
         }
@@ -1754,6 +1853,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         let now = Date()
         let duration = now.timeIntervalSince(state.startedAt)
         let points = trackWithLastFix(state, duration: duration, fix: lastLocation)
+        // A Walk/Run with a lap line runs until Stop; passing the route end does not finish it.
+        if isWalkLapSession(state) { return }
         if policy.completion(duration: duration, points: points, route: route.geometry,
                              typicalDuration: typicalDuration(of: route)) == .complete {
             finishDrive(arrival: now)

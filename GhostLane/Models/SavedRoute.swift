@@ -75,11 +75,29 @@ extension GhostLaneSchemaV6 {
             set { trackData = newValue?.encoded() }
         }
 
-        var isTrack: Bool { trackLayout != nil }
+        /// A kart/car track. A Walk/Run lap line reuses `trackData` with `isTrackCircuit == false`,
+        /// so those routes stay in Walk/Run history and never appear as tracks.
+        var isTrack: Bool { trackLayout?.isCircuit == true }
+
+        /// Optional Walk/Run lap line (start/finish only, no sector lines). Nil for tracks and plain routes.
+        var walkLapLayout: TrackLayout? {
+            get {
+                guard let layout = trackLayout, !layout.isCircuit else { return nil }
+                return layout
+            }
+            set {
+                if let line = newValue?.startFinish {
+                    trackLayout = TrackLayout(startFinish: line, sectors: [], isTrackCircuit: false)
+                } else if trackLayout?.isCircuit == false {
+                    trackLayout = nil
+                }
+            }
+        }
 
         /// Inferred app mode(s) for this route (`RouteOwnership`; no stored mode, no schema change).
         func isVisible(in mode: AppMode) -> Bool {
-            RouteOwnership.isVisible(isTrack: isTrack, activityRaws: drives.map(\.activityRaw), in: mode)
+            RouteOwnership.isVisible(isTrack: isTrack, activityRaws: drives.map(\.activityRaw), in: mode,
+                                     isWalkLap: walkLapLayout != nil)
         }
 
         func drives(for mode: ActivityMode) -> [Drive] {

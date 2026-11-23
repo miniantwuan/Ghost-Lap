@@ -28,6 +28,9 @@ struct ActiveDriveState: Codable, Equatable {
     /// Started with no route ("Free drive"): `routeID` is a placeholder that matches no saved route. There is no
     /// destination, ghost or runaway guard; Stop files it (`RouteFiling`). Optional in stored data (false).
     var isFreeDrive: Bool = false
+    /// Optional Walk/Run lap line for this session (JSON `TrackLayout` with `isTrackCircuit == false`).
+    /// Not used in Track mode. Optional so older snapshots still decode.
+    var walkLapData: Data? = nil
     /// Kalman-smoothed positions in lockstep with `points` (same count and `t`), for the drawn path
     /// and the distance readout. Not persisted: a resumed snapshot starts from a copy of `points`.
     var smoothed: [BreadcrumbPoint] = []
@@ -43,7 +46,8 @@ struct ActiveDriveState: Codable, Equatable {
     init(routeID: UUID, routeName: String, startedAt: Date, autoStarted: Bool,
          points: [BreadcrumbPoint] = [], distanceMeters: Double = 0,
          lastFixAt: Date? = nil, pauses: [DrivePause] = [], backgroundedAt: Date? = nil,
-         waitingForStart: Bool = false, activityRaw: String? = nil, isFreeDrive: Bool = false) {
+         waitingForStart: Bool = false, activityRaw: String? = nil, isFreeDrive: Bool = false,
+         walkLapData: Data? = nil) {
         self.routeID = routeID
         self.routeName = routeName
         self.startedAt = startedAt
@@ -58,10 +62,17 @@ struct ActiveDriveState: Codable, Equatable {
         self.smoothedDistanceMeters = distanceMeters
         self.activityRaw = activityRaw
         self.isFreeDrive = isFreeDrive
+        self.walkLapData = walkLapData
     }
 
     /// This run's mode (`nil` or unknown = drive).
     var mode: ActivityMode { ActivityMode(raw: activityRaw) }
+
+    /// Walk/Run lap line for this session, if the user set one.
+    var walkLapLayout: TrackLayout? {
+        get { TrackLayout.decode(walkLapData) }
+        set { walkLapData = newValue?.encoded() }
+    }
 
     private enum CodingKeys: String, CodingKey {
         case routeID, routeName, startedAt, autoStarted, points, distanceMeters, lastFixAt, pauses, backgroundedAt, waitingForStart
@@ -69,6 +80,7 @@ struct ActiveDriveState: Codable, Equatable {
         case activityRaw
         case away
         case isFreeDrive
+        case walkLapData
     }
 
     /// Newer keys are optional in stored data (older snapshots omit them).
@@ -89,6 +101,7 @@ struct ActiveDriveState: Codable, Equatable {
         activityRaw = try c.decodeIfPresent(String.self, forKey: .activityRaw)
         away = try c.decodeIfPresent(AwayFixTracker.self, forKey: .away)
         isFreeDrive = try c.decodeIfPresent(Bool.self, forKey: .isFreeDrive) ?? false
+        walkLapData = try c.decodeIfPresent(Data.self, forKey: .walkLapData)
     }
 
     /// Replace the track (the official start at A): raw and smoothed restart together.

@@ -105,7 +105,25 @@ enum CrossingInterpolator {
     }
 }
 
-// MARK: - Line crossings (track mode)
+// MARK: - Line crossings (track mode and walk laps)
+
+/// How strictly a path must hit a timing line. Track uses a precise intersection; Walk/Run laps
+/// on a small building loop allow a few meters of GPS error at the ends and only count a crossing
+/// whose movement is in the line's forward hemisphere.
+struct LineCrossingPolicy: Equatable {
+    /// The finite line is this many meters longer at each end when testing whether the hit is "along" it.
+    var endBufferMeters: Double
+    /// Movement heading must be within this many degrees of the line's forward heading. 180 means no
+    /// extra heading check (the side-of-line test already rejects a reverse crossing).
+    var headingToleranceDegrees: Double
+
+    /// Kart/car tracks: exact segment intersection, no end pad.
+    static let exact = LineCrossingPolicy(endBufferMeters: 0, headingToleranceDegrees: 180)
+    /// Walk/Run building loops: 8 m end pad (GPS is typically 3–5 m) and the forward hemisphere.
+    static let walkLap = LineCrossingPolicy(endBufferMeters: 8, headingToleranceDegrees: 90)
+    /// Default width of a walk/run lap line placed from one point and a heading (meters).
+    static let walkLineWidth: Double = 40
+}
 
 extension CrossingInterpolator {
     /// Where the segment a→b crosses the finite line `line` in its FORWARD direction, with a time linear
@@ -113,9 +131,13 @@ extension CrossingInterpolator {
     /// sign of the cross product of the line vector with the movement, compared with the line's stored forward
     /// direction. A reverse crossing, a miss past either end of the line, or a segment that only touches the line
     /// from the forward side returns nil. A fix exactly on the line counts once: for the segment arriving on it.
+    ///
+    /// `policy.walkLap` extends the line by `endBufferMeters` at each end and requires the movement to stay
+    /// within `headingToleranceDegrees` of the forward heading, so a slightly off-line GPS path still counts.
     static func lineCrossing(from a: GeoPoint, at t0: Double,
                              to b: GeoPoint, at t1: Double,
-                             line: TrackLine) -> Crossing? {
+                             line: TrackLine,
+                             policy: LineCrossingPolicy = .exact) -> Crossing? {
         let origin = line.a
         let l = TrackLine.project(line.b, origin: origin)
         let p = TrackLine.project(a, origin: origin)
@@ -132,17 +154,31 @@ extension CrossingInterpolator {
         let sp = cross(l, p) * sign
         let sq = cross(l, q) * sign
         guard sp < 0, sq >= 0 else { return nil }
+        // Heading: reject a path that is not moving in the forward hemisphere (walk policy).
+        if policy.headingToleranceDegrees < 180 {
+            let motion = (east: q.east - p.east, north: q.north - p.north)
+            let mag = (motion.east * motion.east + motion.north * motion.north).squareRoot()
+            let fmag = (f.east * f.east + f.north * f.north).squareRoot()
+            if mag > 1e-9, fmag > 1e-9 {
+                let cosTol = cos(max(0, policy.headingToleranceDegrees) * .pi / 180)
+                let dot = (motion.east * f.east + motion.north * f.north) / (mag * fmag)
+                if dot < cosTol { return nil }
+            }
+        }
         let fraction = sp / (sp - sq)
         let x = (east: p.east + fraction * (q.east - p.east), north: p.north + fraction * (q.north - p.north))
         let along = (x.east * l.east + x.north * l.north) / lengthSquared
-        guard along >= 0, along <= 1 else { return nil }
+        let length = lengthSquared.squareRoot()
+        let extra = length > 1e-6 ? max(0, policy.endBufferMeters) / length : 0
+        guard along >= -extra, along <= 1 + extra else { return nil }
         let point = TrackLine.unproject(x, origin: origin)
         return Crossing(point: point, fraction: fraction, time: time(at: fraction, from: t0, to: t1), distance: 0)
     }
 
     static func lineCrossing(from a: (point: GeoPoint, time: Date), to b: (point: GeoPoint, time: Date),
-                             line: TrackLine) -> TimedCrossing? {
-        lineCrossing(from: a.point, at: 0, to: b.point, at: b.time.timeIntervalSince(a.time), line: line).map {
+                             line: TrackLine, policy: LineCrossingPolicy = .exact) -> TimedCrossing? {
+        lineCrossing(from: a.point, at: 0, to: b.point, at: b.time.timeIntervalSince(a.time),
+                     line: line, policy: policy).map {
             TimedCrossing(point: $0.point, fraction: $0.fraction, time: a.time.addingTimeInterval($0.time))
         }
     }

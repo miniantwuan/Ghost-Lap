@@ -39,6 +39,10 @@ struct DriveDetailView: View {
     /// This run's mode: every comparison on this screen is against runs of the same mode only.
     private var mode: ActivityMode { drive.activity }
 
+    /// Track sessions always show the lap table; a Walk/Run shows it when this run has counted laps.
+    /// Stretch comparison is hidden in that case so the summary still fits a 6.1" screen.
+    private var showsLaps: Bool { mode.isTrack || !drive.laps.isEmpty }
+
     private var isBest: Bool {
         drive.route?.stats(for: mode)?.bestID == drive.id
     }
@@ -138,7 +142,7 @@ struct DriveDetailView: View {
             }
             .animation(.easeInOut(duration: 0.25), value: focusedStretch)
 
-            if mode.isTrack {
+            if showsLaps {
                 trackLapSection
             } else {
                 standingCard
@@ -377,7 +381,7 @@ struct DriveDetailView: View {
     private var gpsQualityLabel: String? { GPSQuality.summaryLabel(points) }
 
     private var focusedStats: StretchStats? {
-        if mode.isTrack {
+        if showsLaps {
             guard let index = focusedStretch, lapRanges.indices.contains(index) else { return nil }
             let range = lapRanges[index]
             let verts = heatmap.vertices(from: range.lowerBound, to: range.upperBound)
@@ -758,8 +762,8 @@ struct DriveDetailView: View {
         movingSeconds = mode.isOnFoot
             ? AutoPause.movingTime(total: drive.duration, pauses: AutoPause.intervals(points: points))
             : nil
-        // Track sessions compare laps (the lap table), not whole sessions against a ghost.
-        let ghostPoints = mode.isTrack ? [] : drive.route?.drives
+        // Track sessions, and Walk/Run laps, compare laps (the lap table), not whole sessions against a ghost.
+        let ghostPoints = showsLaps ? [] : drive.route?.drives
             .filter { $0.countsTowardGhost(in: mode) && $0.id != drive.id }
             .min(by: { $0.duration < $1.duration })?
             .breadcrumbs ?? []
@@ -799,7 +803,7 @@ struct DriveDetailView: View {
 
     private func applyFocus(_ index: Int?, bumpCamera: Bool) {
         focusedStretch = index
-        if mode.isTrack {
+        if showsLaps {
             applyLapFocus(index, bumpCamera: bumpCamera)
             return
         }
@@ -829,13 +833,13 @@ struct DriveDetailView: View {
     private static let lapRowsVisible = 3
 
     private var focusedLap: Lap? {
-        guard mode.isTrack, let index = focusedStretch, laps.indices.contains(index) else { return nil }
+        guard showsLaps, let index = focusedStretch, laps.indices.contains(index) else { return nil }
         return laps[index]
     }
 
-    /// "Lap 3" on a track session, "Stretch 2" otherwise.
+    /// "Lap 3" on a track or Walk/Run lap session, "Stretch 2" otherwise.
     private func focusName(_ index: Int) -> String {
-        if mode.isTrack, laps.indices.contains(index) { return "Lap \(laps[index].number)" }
+        if showsLaps, laps.indices.contains(index) { return "Lap \(laps[index].number)" }
         return "Stretch \(index + 1)"
     }
 
@@ -850,9 +854,9 @@ struct DriveDetailView: View {
         lapSectorCount > 1 ? LapStats.theoreticalBest(laps, sectorCount: lapSectorCount) : nil
     }
 
-    /// The best lap on this track over every session (laps compare only within track mode on the same track).
+    /// The best counted lap on this route over every session of the same mode.
     private var trackRecordLap: Double? {
-        ModeFiltering.bestTrackLap(drive.route?.drives(for: .track) ?? [])?.lap.duration
+        ModeFiltering.bestTrackLap(drive.route?.drives(for: mode) ?? [])?.lap.duration
     }
 
     private var lapTableHeight: CGFloat {
@@ -871,11 +875,13 @@ struct DriveDetailView: View {
                 }
                 lapFigure("Laps", "\(laps.count)", color: Theme.textPrimary)
                 if let record = trackRecordLap, let best, record < best.duration - 0.05 {
-                    lapFigure("Track best", LapFormat.time(record), color: Theme.ghost)
+                    lapFigure(mode.isTrack ? "Track best" : "Best on route", LapFormat.time(record), color: Theme.ghost)
                 }
             }
             if laps.isEmpty {
-                Text("No complete laps in this session. Out-laps and in-laps are not counted.")
+                Text(mode.isTrack
+                     ? "No complete laps in this session. Out-laps and in-laps are not counted."
+                     : "No complete laps in this walk. Cross the line twice to time a lap.")
                     .font(.footnote)
                     .foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -932,11 +938,17 @@ struct DriveDetailView: View {
                 Text(isBestLap ? "Best" : LapFormat.delta(delta))
                     .foregroundStyle(isBestLap ? Theme.good : Theme.behind)
                     .frame(minWidth: 40, alignment: .leading)
-                Text(SpeedDisplay.string(metersPerSecond: lap.topSpeed, mode: mode))
-                    .foregroundStyle(Theme.textSecondary)
-                    .lineLimit(1)
+                if mode.isOnFoot {
+                    Text(PaceFormat.string(metersPerSecond: lap.duration > 0 ? lap.distanceMeters / lap.duration : nil))
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(1)
+                } else {
+                    Text(SpeedDisplay.string(metersPerSecond: lap.topSpeed, mode: mode))
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(1)
+                }
                 Spacer(minLength: 4)
-                if lapSectorCount > 1 {
+                if lapSectorCount > 1, !mode.isOnFoot {
                     sectorTimes(lap, bestSectors: bestSectors)
                 }
             }
@@ -986,7 +998,11 @@ struct DriveDetailView: View {
         } else if let delta {
             parts.append(LapFormat.spokenDelta(delta))
         }
-        if lap.topSpeed != nil { parts.append("top speed \(speedSpoken(lap.topSpeed))") }
+        if mode.isOnFoot {
+            parts.append(WalkLapFormat.spoken(duration: lap.duration, meters: lap.distanceMeters))
+        } else if lap.topSpeed != nil {
+            parts.append("top speed \(speedSpoken(lap.topSpeed))")
+        }
         if lapSectorCount > 1, lap.sectors.count == lapSectorCount {
             parts.append(lap.sectors.enumerated().map { "sector \($0.offset + 1) \(LapFormat.time($0.element))" }
                 .joined(separator: ", "))
@@ -995,7 +1011,7 @@ struct DriveDetailView: View {
     }
 
     private func loadLaps() {
-        guard mode.isTrack else {
+        guard showsLaps else {
             laps = []
             lapRanges = []
             return

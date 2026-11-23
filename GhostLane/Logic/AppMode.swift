@@ -106,21 +106,28 @@ enum AppMode: String, CaseIterable, Identifiable, Codable {
 
 /// Which app mode a saved route belongs to. Routes have no stored mode (no schema change); this is inferred.
 ///
-/// - A track (it has a layout) is always Track, and only shown in Track mode.
+/// - A track (it has a kart/car layout) is always Track, and only shown in Track mode.
+/// - A Walk/Run route with a lap line is always Walk/Run, even before the first walk, and never Track.
 /// - Otherwise the route's modes are the modes of its runs (walk and run both count as Walk/Run). A route that has
 ///   both drive and on-foot runs (possible when routes were shared) is shown in both, and each mode only sees its
 ///   own runs.
-/// - A route with no runs yet is shown in Drive and Walk/Run. Its first run assigns it.
+/// - A route with no runs yet (and no lap line) is shown in Drive and Walk/Run. Its first run assigns it.
 enum RouteOwnership {
-    static func modes(isTrack: Bool, activityRaws: [String?]) -> Set<AppMode> {
+    static func modes(isTrack: Bool, activityRaws: [String?], isWalkLap: Bool = false) -> Set<AppMode> {
         if isTrack { return [.track] }
+        if isWalkLap {
+            var found = Set(activityRaws.map { AppMode(activity: ActivityMode(raw: $0)) })
+            found.remove(.track)
+            found.remove(.drive)
+            return found.isEmpty ? [.onFoot] : found
+        }
         var found = Set(activityRaws.map { AppMode(activity: ActivityMode(raw: $0)) })
         found.remove(.track)
         return found.isEmpty ? [.drive, .onFoot] : found
     }
 
-    static func isVisible(isTrack: Bool, activityRaws: [String?], in mode: AppMode) -> Bool {
-        modes(isTrack: isTrack, activityRaws: activityRaws).contains(mode)
+    static func isVisible(isTrack: Bool, activityRaws: [String?], in mode: AppMode, isWalkLap: Bool = false) -> Bool {
+        modes(isTrack: isTrack, activityRaws: activityRaws, isWalkLap: isWalkLap).contains(mode)
     }
 }
 

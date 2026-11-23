@@ -116,6 +116,15 @@ final class AppModeTests: XCTestCase {
         XCTAssertEqual(RouteOwnership.modes(isTrack: false, activityRaws: [nil, "walk"]), [.drive, .onFoot])
         XCTAssertTrue(RouteOwnership.isVisible(isTrack: false, activityRaws: ["run"], in: .onFoot))
         XCTAssertFalse(RouteOwnership.isVisible(isTrack: false, activityRaws: ["run"], in: .drive))
+
+        // A Walk/Run route with a lap line stays in Walk/Run, even before the first walk, and never in Track or Drive.
+        XCTAssertEqual(RouteOwnership.modes(isTrack: false, activityRaws: [], isWalkLap: true), [.onFoot])
+        XCTAssertTrue(RouteOwnership.isVisible(isTrack: false, activityRaws: [], in: .onFoot, isWalkLap: true))
+        XCTAssertFalse(RouteOwnership.isVisible(isTrack: false, activityRaws: [], in: .drive, isWalkLap: true))
+        XCTAssertFalse(RouteOwnership.isVisible(isTrack: false, activityRaws: [], in: .track, isWalkLap: true))
+        XCTAssertEqual(RouteOwnership.modes(isTrack: false, activityRaws: ["walk"], isWalkLap: true), [.onFoot])
+        XCTAssertFalse(RouteOwnership.isVisible(isTrack: true, activityRaws: [], in: .onFoot, isWalkLap: true),
+                       "a track is still a track, even if the flag is also set")
     }
 
     // MARK: History sort

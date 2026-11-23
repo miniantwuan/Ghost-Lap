@@ -16,6 +16,8 @@ struct DriveView: View {
     @State private var confirmDiscard = false
     @State private var showingNewRoute = false
     @State private var showingTrackEditor = false
+    @State private var showingWalkLapEditor = false
+    @State private var walkLapEditorRoute: SavedRoute?
     @AppStorage(TrackPreferences.speakLapsKey) private var speakLaps = TrackPreferences.speakLapsDefault
     @State private var now = Date()
     @State private var driveCamera: MapCameraPosition = .userLocation(followsHeading: false, fallback: .automatic)
@@ -92,6 +94,9 @@ struct DriveView: View {
                 TrackEditorView(route: nil) { saved in
                     selectedRouteID = saved.id.uuidString
                 }
+            }
+            .sheet(isPresented: $showingWalkLapEditor) {
+                WalkLapEditorView(route: walkLapEditorRoute)
             }
             .sheet(item: resultSheet) { result in
                 DriveSummarySheet(result: result)
@@ -265,6 +270,17 @@ struct DriveView: View {
                     MapPolyline(coordinates: state.drawnPath.coordinates)
                         .stroke(Theme.accent, lineWidth: 6)
                 }
+                if let line = state.walkLapLayout?.startFinish {
+                    MapPolyline(coordinates: [line.a.coordinate, line.b.coordinate])
+                        .stroke(Theme.ghost, lineWidth: 4)
+                    Annotation("Lap line", coordinate: line.center.coordinate, anchor: .center) {
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.title3)
+                            .foregroundStyle(Theme.ghost, Theme.background)
+                            .rotationEffect(.degrees(line.headingDegrees))
+                            .accessibilityHidden(true)
+                    }
+                }
                 ForEach(routePins) { pin in
                     Marker(pin.title, systemImage: pin.systemImage,
                            coordinate: CLLocationCoordinate2D(latitude: pin.latitude,
@@ -298,6 +314,8 @@ struct DriveView: View {
                     HStack(alignment: .top, spacing: 8) {
                         if state.waitingForStart {
                             waitingCard
+                        } else if state.mode.isOnFoot, coordinator.trackStatus != nil {
+                            walkLapStats(state)
                         } else {
                             liveStats(state)
                         }
@@ -460,6 +478,58 @@ struct DriveView: View {
         }
     }
 
+    /// Compact Walk/Run lap HUD: count, current / last / best as time plus pace, and the gap to the best lap.
+    /// Amber is behind, green is ahead (same as the drive ghost). Fits below the toolbar on a 6.1" screen.
+    private func walkLapStats(_ state: ActiveDriveState) -> some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let status = coordinator.trackStatus
+            let now = max(0, context.date.timeIntervalSince(state.startedAt))
+            let current = status?.lapStart.map { now - $0 }
+            let last = status?.lastLap
+            let best = status?.bestLap
+            let lastLabel = last.map { WalkLapFormat.timeAndPace(duration: $0, meters: status?.lastLapMeters ?? 0) }
+            let bestLabel = best.map { WalkLapFormat.timeAndPace(duration: $0, meters: status?.bestLapMeters ?? 0) }
+            let delta = status?.delta
+            return VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    liveStat(title: "Lap",
+                             value: "\(status?.completedLaps ?? 0)",
+                             subtitle: current.map { "This lap \(LapFormat.time($0))" } ?? "Cross the line to start lap 1",
+                             color: Theme.textPrimary,
+                             spoken: "Laps completed, \(status?.completedLaps ?? 0)"
+                                + (current.map { ", this lap \(LapFormat.spokenTime($0))" } ?? ", no lap in progress"))
+                    liveStat(title: "Last",
+                             value: lastLabel ?? "—",
+                             color: Theme.textPrimary,
+                             spoken: last.map { "Last lap, \(WalkLapFormat.spoken(duration: $0, meters: status?.lastLapMeters ?? 0))" } ?? "Last lap, none yet")
+                    liveStat(title: "Best",
+                             value: bestLabel ?? "—",
+                             color: Theme.good,
+                             spoken: best.map { "Best lap, \(WalkLapFormat.spoken(duration: $0, meters: status?.bestLapMeters ?? 0))" } ?? "Best lap, none yet")
+                }
+                if let delta {
+                    liveStat(title: "Ghost",
+                             value: TimeUtils.signedDeltaString(delta),
+                             subtitle: GhostDeltaStyle.caption(delta),
+                             color: deltaColor(delta),
+                             spoken: ghostSpoken(delta))
+                } else {
+                    liveStat(title: "Ghost",
+                             value: "—",
+                             subtitle: best == nil ? "First timed lap sets your best" : "Gap after you start the next lap",
+                             color: Theme.textSecondary,
+                             spoken: "Ghost, no gap yet")
+                }
+            }
+            .padding(12)
+            .background(Theme.card.opacity(0.94), in: RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous)
+                    .stroke(Theme.cardStroke, lineWidth: Theme.cardStrokeWidth)
+            )
+        }
+    }
+
     private func liveStat(title: String, value: String, subtitle: String? = nil,
                           color: Color = Theme.textPrimary, spoken: String,
                           trend: LiveGhostGap.Trend? = nil) -> some View {
@@ -581,6 +651,9 @@ struct DriveView: View {
                 Button("Add a route") { showingNewRoute = true }
                     .font(.subheadline.weight(.semibold))
                     .frame(minHeight: 44)
+                if appMode == .onFoot {
+                    walkLapLineButtons(route: nil)
+                }
             }
         }
         .ghostCard()
@@ -689,6 +762,9 @@ struct DriveView: View {
                 coordinator.requestPermissions()
                 coordinator.startDrive(route: route, auto: false, mode: selectedMode)
             }
+            if appMode == .onFoot {
+                walkLapLineButtons(route: route)
+            }
             if route.autoDetect {
                 Text("Auto-detect is on: timing starts when you leave \(route.startLabel.isEmpty ? "the start area" : route.startLabel), as long as Ghost Lap is open.")
                     .font(.caption)
@@ -696,6 +772,31 @@ struct DriveView: View {
             }
         }
         .ghostCard()
+    }
+
+    /// Add, edit or remove the optional Walk/Run lap line (idle only).
+    @ViewBuilder
+    private func walkLapLineButtons(route: SavedRoute?) -> some View {
+        let hasLine = route != nil ? route?.walkLapLayout != nil : coordinator.pendingWalkLapLayout != nil
+        VStack(alignment: .leading, spacing: 8) {
+            Button(hasLine ? "Edit lap line" : "Add a lap line") {
+                walkLapEditorRoute = route
+                showingWalkLapEditor = true
+            }
+            .font(.subheadline.weight(.semibold))
+            .frame(minHeight: 44)
+            if hasLine {
+                Text("Lap times start when you cross the line. " + WalkLapFormat.placeLineNote)
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("Optional. Time loops around a building with a start/finish line. " + WalkLapFormat.placeLineNote)
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     /// Pins for the live map: saved start and destination (whole drive), checkpoints,

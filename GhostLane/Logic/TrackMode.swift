@@ -82,15 +82,24 @@ struct TrackLine: Codable, Equatable {
 
 /// A track: the start/finish line and up to 3 sector lines, crossed in order. Stored as JSON on
 /// `SavedRoute.trackData` (schema V6). `nil` data means the route is not a track.
+///
+/// The same JSON can hold an optional Walk/Run lap line (`isTrackCircuit == false`). Missing
+/// `isTrackCircuit` (every existing track row) means a track circuit, so Walk/Run history is unchanged.
 struct TrackLayout: Codable, Equatable {
     static let maxSectors = 3
 
     var startFinish: TrackLine
     var sectors: [TrackLine]
+    /// `false` = a Walk/Run lap line (not a kart/car track). `nil` or `true` = a track circuit.
+    var isTrackCircuit: Bool?
 
-    init(startFinish: TrackLine, sectors: [TrackLine] = []) {
+    /// A kart/car track, including every layout saved before this field existed.
+    var isCircuit: Bool { isTrackCircuit ?? true }
+
+    init(startFinish: TrackLine, sectors: [TrackLine] = [], isTrackCircuit: Bool? = nil) {
         self.startFinish = startFinish
         self.sectors = Array(sectors.prefix(Self.maxSectors))
+        self.isTrackCircuit = isTrackCircuit
     }
 
     /// Number of timed sectors per lap (sector lines + 1).
@@ -150,6 +159,9 @@ struct LapTimer: Equatable {
     static let minSectorSeconds: Double = 2
 
     let layout: TrackLayout
+    /// How the start/finish (and sector) lines are crossed. Track uses a strict intersection; Walk/Run
+    /// laps use a buffered, direction-tolerant test for small building loops and 3–5 m GPS error.
+    var crossingPolicy: LineCrossingPolicy = .exact
     private(set) var laps: [Lap] = []
     /// When the lap in progress began (seconds since the session start), nil during the out-lap.
     private(set) var lapStart: Double?
@@ -160,13 +172,15 @@ struct LapTimer: Equatable {
     private(set) var lapTopSpeed: Double?
     private(set) var last: BreadcrumbPoint?
 
-    init(layout: TrackLayout) {
+    init(layout: TrackLayout, crossingPolicy: LineCrossingPolicy = .exact) {
         self.layout = layout
+        self.crossingPolicy = crossingPolicy
     }
 
     /// Replays a whole track (the summary, a resumed session).
-    static func laps(points: [BreadcrumbPoint], layout: TrackLayout) -> [Lap] {
-        var timer = LapTimer(layout: layout)
+    static func laps(points: [BreadcrumbPoint], layout: TrackLayout,
+                     crossingPolicy: LineCrossingPolicy = .exact) -> [Lap] {
+        var timer = LapTimer(layout: layout, crossingPolicy: crossingPolicy)
         for p in points { _ = timer.feed(p) }
         return timer.laps
     }
@@ -195,13 +209,13 @@ struct LapTimer: Equatable {
         // Crossings on this segment, in time order: the next expected sector line, and start/finish.
         var hits: [(fraction: Double, time: Double, sector: Int?)] = []
         if let sf = CrossingInterpolator.lineCrossing(from: prev.geo, at: prev.t, to: p.geo, at: p.t,
-                                                      line: layout.startFinish) {
+                                                      line: layout.startFinish, policy: crossingPolicy) {
             hits.append((sf.fraction, sf.time, nil))
         }
         if lapStart != nil, sectorTimes.count < layout.sectors.count {
             let index = sectorTimes.count
             if let s = CrossingInterpolator.lineCrossing(from: prev.geo, at: prev.t, to: p.geo, at: p.t,
-                                                         line: layout.sectors[index]) {
+                                                         line: layout.sectors[index], policy: crossingPolicy) {
                 hits.append((s.fraction, s.time, index))
             }
         }
@@ -481,7 +495,9 @@ struct TrackLiveStatus: Equatable {
     var lapStart: Double?
     var completedLaps: Int
     var lastLap: Double?
+    var lastLapMeters: Double?
     var bestLap: Double?
+    var bestLapMeters: Double?
     /// Negative = ahead of the best lap at the same distance into the lap.
     var delta: Double?
     /// Sector splits so far in this lap.
@@ -494,7 +510,9 @@ struct TrackLiveStatus: Equatable {
             delta = best.delta(elapsedInLap: t - start, distanceInLap: timer.lapDistance)
         }
         return TrackLiveStatus(lapStart: timer.lapStart, completedLaps: timer.completedCount,
-                               lastLap: timer.laps.last?.duration, bestLap: bestLap, delta: delta,
+                               lastLap: timer.laps.last?.duration,
+                               lastLapMeters: timer.laps.last?.distanceMeters,
+                               bestLap: bestLap, bestLapMeters: best?.length, delta: delta,
                                splits: timer.currentSplits, sectorCount: timer.layout.sectorCount)
     }
 }
