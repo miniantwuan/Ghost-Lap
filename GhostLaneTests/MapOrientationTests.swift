@@ -30,16 +30,33 @@ final class MapOrientationTests: XCTestCase {
         }
     }
 
-    func testNorthUpPinsNorthOnTheUser() {
+    func testNorthUpFollowsTheUserWithoutResettingTheCamera() {
         XCTAssertEqual(LiveMapCamera.choose(.northUp, headingAvailable: true, location: here, course: 90,
                                             courseAccuracy: 5, speed: 20),
-                       .north(center: here, distance: 1_500))
+                       .followUser(followsHeading: false))
         XCTAssertEqual(LiveMapCamera.choose(.northUp, headingAvailable: false, location: here, course: 90,
                                             courseAccuracy: 5, speed: 20, onFoot: true),
-                       .north(center: here, distance: 500))
+                       .followUser(followsHeading: false))
         XCTAssertEqual(LiveMapCamera.choose(.northUp, headingAvailable: true, location: nil, course: nil,
                                             courseAccuracy: nil, speed: nil),
                        .followUser(followsHeading: false), "no fix yet")
+    }
+
+    func testToggleKeepsTheCurrentZoomAndStaysOnTheUser() {
+        // The on-device bug: heading-up was zoomed in, north-up jumped to a wide default (500 / 1,500 m).
+        XCTAssertEqual(LiveMapCamera.preservedDistance(current: 320, onFoot: true), 320)
+        XCTAssertEqual(LiveMapCamera.preservedDistance(current: nil, onFoot: true), 500)
+        XCTAssertEqual(LiveMapCamera.preservedDistance(current: nil, onFoot: false), 1_500)
+        XCTAssertEqual(LiveMapCamera.fallbackCamera(orientation: .northUp, location: here, heading: 90,
+                                                    onFoot: true, currentDistance: 320),
+                       .north(center: here, distance: 320))
+        XCTAssertEqual(LiveMapCamera.fallbackCamera(orientation: .headingUp, location: here, heading: 90,
+                                                    onFoot: true, currentDistance: 320),
+                       .course(center: here, heading: 90, distance: 320))
+        // Course camera (no compass) also keeps the current distance.
+        XCTAssertEqual(LiveMapCamera.choose(.headingUp, headingAvailable: false, location: here, course: 270,
+                                            courseAccuracy: 10, speed: 15, onFoot: true, currentDistance: 320),
+                       .course(center: here, heading: 270, distance: 320))
     }
 
     func testRecenterKeepsTheSavedModeAndReappliesIt() {
@@ -53,21 +70,26 @@ final class MapOrientationTests: XCTestCase {
                                                     courseAccuracy: 5, speed: 20))
             }
         }
-        // North-up after a pan is a heading-0 camera on the user again, never a free camera.
+        // North-up after a pan follows the user with north up (it does not jump to a free camera).
         let north = LiveMapCamera.recenter(.northUp, headingAvailable: true, location: here, course: 200,
                                            courseAccuracy: 5, speed: 20)
-        XCTAssertEqual(north.camera, .north(center: here, distance: 1_500))
+        XCTAssertEqual(north.camera, .followUser(followsHeading: false))
+        // A recenter also keeps the current zoom in the course-camera path.
+        let walking = LiveMapCamera.recenter(.headingUp, headingAvailable: false, location: here, course: 90,
+                                             courseAccuracy: 5, speed: 20, onFoot: true, currentDistance: 320)
+        XCTAssertEqual(walking.camera, .course(center: here, heading: 90, distance: 320))
         // Heading-up with a compass goes back to following the heading.
         XCTAssertEqual(LiveMapCamera.recenter(.headingUp, headingAvailable: true, location: here, course: nil,
                                               courseAccuracy: nil, speed: nil).camera,
                        .followUser(followsHeading: true))
     }
 
-    func testNorthUpIsReappliedOnEveryFix() {
-        XCTAssertTrue(LiveMapCamera.reappliesOnFix(.northUp, headingAvailable: true))
-        XCTAssertTrue(LiveMapCamera.reappliesOnFix(.northUp, headingAvailable: false))
+    func testFollowCamerasAreNotReappliedOnEveryFix() {
+        XCTAssertFalse(LiveMapCamera.reappliesOnFix(.northUp, headingAvailable: true))
+        XCTAssertFalse(LiveMapCamera.reappliesOnFix(.northUp, headingAvailable: false))
         XCTAssertFalse(LiveMapCamera.reappliesOnFix(.headingUp, headingAvailable: true))
-        XCTAssertTrue(LiveMapCamera.reappliesOnFix(.headingUp, headingAvailable: false))
+        XCTAssertTrue(LiveMapCamera.reappliesOnFix(.headingUp, headingAvailable: false),
+                      "without a compass the course camera is still hand-driven")
     }
 
     func testHeadingUpUsesTheCompassWhenPresent() {

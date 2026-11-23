@@ -628,7 +628,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         if let startPoint {
             state.resetTrack(to: BreadcrumbPoint(lat: startPoint.latitude, lon: startPoint.longitude, t: 0,
                                                  speed: lastLocation.flatMap { BreadcrumbPoint.validSpeed($0.speed) }))
-        } else if alreadyAtStart, let loc = lastLocation, recent != nil {
+        } else if alreadyAtStart, let loc = lastLocation, recent != nil,
+                  StartPathGate.accepts(Self.fixSample(loc), sessionStart: date, now: date) {
+            // Do not seed the path with a stale or still-settling cached fix (it cuts across yards).
             state.resetTrack(to: BreadcrumbPoint(lat: loc.coordinate.latitude, lon: loc.coordinate.longitude,
                                                  t: 0, speed: BreadcrumbPoint.validSpeed(loc.speed),
                                                  acc: loc.horizontalAccuracy >= 0 ? loc.horizontalAccuracy : nil))
@@ -668,7 +670,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         var state = ActiveDriveState(routeID: UUID(), routeName: "Free \(runMode.noun(count: 1))", startedAt: date,
                                      autoStarted: false, points: [], distanceMeters: 0, waitingForStart: false,
                                      activityRaw: runMode.storedRaw, isFreeDrive: true)
-        if let loc = lastLocation, abs(loc.timestamp.timeIntervalSince(date)) < 30 {
+        if let loc = lastLocation, StartPathGate.accepts(Self.fixSample(loc), sessionStart: date, now: date) {
             state.resetTrack(to: BreadcrumbPoint(lat: loc.coordinate.latitude, lon: loc.coordinate.longitude,
                                                  t: 0, speed: BreadcrumbPoint.validSpeed(loc.speed),
                                                  acc: loc.horizontalAccuracy >= 0 ? loc.horizontalAccuracy : nil))
@@ -717,7 +719,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         container.mainContext.insert(drive)
         if case .fileUnder(let match)? = outcome, let route = routes.first(where: { $0.id == match.id }) {
             let prior = route.stats(for: mode)
-            DriveFiling.file(drive, under: route, context: container.mainContext)
+            DriveFiling.file(drive, under: route, context: container.mainContext, sessionHadDestination: false)
             let wasBest = drive.countsTowardGhost(in: mode) && (prior == nil || duration < (prior?.best ?? .infinity))
             lastResult = DriveResult(routeName: route.name, duration: duration, wasBest: wasBest,
                                      previousBest: prior?.best, average: prior?.average, autoStarted: false,
@@ -1615,6 +1617,11 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     /// Feeds one accepted fix to the Kalman filter and appends it (raw, plus the smoothed estimate) to the track.
     /// Speed: the Doppler speed when CoreLocation marks it valid, else the filtered speed.
     private func appendTrackFix(_ loc: CLLocation, to state: inout ActiveDriveState) -> Bool {
+        // First point of any mode: wait until the opening fix has settled. Later points use FixFilter only.
+        if state.points.isEmpty,
+           !StartPathGate.accepts(Self.fixSample(loc), sessionStart: state.startedAt, now: Date()) {
+            return false
+        }
         let doppler = FixSample.validSpeed(speed: loc.speed, speedAccuracy: loc.speedAccuracy)
         let estimate = kalman.update(point: GeoPoint(loc.coordinate),
                                      accuracy: loc.horizontalAccuracy,

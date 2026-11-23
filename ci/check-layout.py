@@ -326,8 +326,9 @@ def check_drive_view(path: str, src: str) -> list[str]:
         if "cardStroke" in line and re.search(r"lineWidth:\s*\d", line):
             errs.append(f"{path}:{i}: use Theme.cardStrokeWidth, not a literal width, with cardStroke")
     cam = block(c, "private func updateLiveCamera")
-    if cam is None or "case .north" not in cam or "heading: 0" not in cam:
-        errs.append(f"{path}: updateLiveCamera must re-apply a heading-0 camera for north-up")
+    if cam is None or "userLocation(followsHeading:" not in cam or "heading: 0" not in cam or "currentDistance" not in cam:
+        errs.append(f"{path}: updateLiveCamera must follow the user with a heading-0 fallback for north-up "
+                    "and keep the current zoom (not re-set the camera on every fix)")
     return errs
 
 
@@ -712,7 +713,11 @@ struct DriveView: View {
     private var orientationButton: some View { Button { } label: { Image().mapRoundButtonChrome() } }
     private var discardMenu: some View { Menu { } label: { Image().mapRoundButtonChrome() } }
     private func updateLiveCamera() {
-        switch choice { case .north(let c, let d): cam = MapCamera(heading: 0) }
+        let choice = LiveMapCamera.choose(mapOrientation, currentDistance: lastCameraDistance)
+        switch choice {
+        case .followUser: cam = .userLocation(followsHeading: false, fallback: .camera(MapCamera(heading: 0)))
+        case .north(let c, let d): cam = MapCamera(heading: 0)
+        }
     }
 }
 """

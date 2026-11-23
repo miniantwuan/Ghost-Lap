@@ -129,13 +129,22 @@ enum RouteFiling {
     static func refile(points: [BreadcrumbPoint], duration: TimeInterval, trackHadHole: Bool, countOverride: Bool?,
                        route: RouteGeometry, typicalDuration: TimeInterval?, usual: [BreadcrumbPoint],
                        existing: [AlternateRoutes.ExistingBranch], forceAlternate: Bool = false,
-                       newGroupID: UUID = UUID(), policy: DrivePolicy = DrivePolicy()) -> Filed {
-        let complete = policy.completion(duration: duration, points: points, route: route,
-                                         typicalDuration: typicalDuration) == .complete
+                       newGroupID: UUID = UUID(), policy: DrivePolicy = DrivePolicy(),
+                       sessionHadDestination: Bool = true) -> Filed {
+        // A free session (or the first run of a route made from that run) has no destination to miss.
+        // Manual start and stop counts unless the GPS path itself is broken. A routed run that
+        // genuinely stops short is still "stopped early".
         let trackOK = !trackHadHole && !GhostEligibility.hasPathBreakingGap(points)
+        let complete: Bool
+        if sessionHadDestination {
+            complete = policy.completion(duration: duration, points: points, route: route,
+                                         typicalDuration: typicalDuration) == .complete
+        } else {
+            complete = true
+        }
         let automatic = trackOK && complete
         let eligible = CountOverride(countOverride).eligible(automatic: automatic)
-        var filed = Filed(ghostEligible: eligible, savedAnyway: !complete,
+        var filed = Filed(ghostEligible: eligible, savedAnyway: sessionHadDestination && !complete,
                           alternateGroupId: nil, splitMeters: nil, rejoinMeters: nil)
         if let assignment = AlternateRoutes.assignment(drive: points, usual: usual, existing: existing) {
             filed.alternateGroupId = assignment.groupId

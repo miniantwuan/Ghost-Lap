@@ -13,7 +13,8 @@ enum DriveFiling {
 
     /// Puts `drive` under `route` and recomputes it there. `forceAlternate` marks it as an alternate even when no
     /// branch is detected. Saves the context.
-    static func file(_ drive: Drive, under route: SavedRoute, context: ModelContext, forceAlternate: Bool = false) {
+    static func file(_ drive: Drive, under route: SavedRoute, context: ModelContext, forceAlternate: Bool = false,
+                     sessionHadDestination: Bool = true) {
         let mode = drive.activity
         let points = drive.breadcrumbs
         let hadHole = RouteFiling.trackHadHole(ghostEligible: drive.ghostEligible, savedAnyway: drive.savedAnyway,
@@ -33,7 +34,8 @@ enum DriveFiling {
         let filed = RouteFiling.refile(points: points, duration: drive.duration, trackHadHole: hadHole,
                                        countOverride: drive.countOverride, route: route.geometry,
                                        typicalDuration: typical, usual: usual, existing: existing,
-                                       forceAlternate: forceAlternate, policy: mode.policy)
+                                       forceAlternate: forceAlternate, policy: mode.policy,
+                                       sessionHadDestination: sessionHadDestination)
         drive.route = route
         drive.ghostEligible = filed.ghostEligible
         drive.savedAnyway = filed.savedAnyway
@@ -51,7 +53,8 @@ enum DriveFiling {
         guard let first = points.first?.geo, let last = points.last?.geo else { return nil }
         let route = SavedRoute(name: name, start: first, end: last)
         context.insert(route)
-        file(drive, under: route, context: context)
+        // The route is made from this run's own start and end, so this run cannot have "stopped early".
+        file(drive, under: route, context: context, sessionHadDestination: false)
         return route
     }
 

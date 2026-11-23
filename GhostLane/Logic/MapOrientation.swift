@@ -3,9 +3,10 @@ import Foundation
 /// North-up or heading-up for the live session map (Drive map only). One button toggles the two; both keep the
 /// map centered on the user (`@AppStorage(MapOrientation.storageKey)`, a bool, default north-up).
 ///
-/// - `northUp`: a camera centered on the newest fix with heading 0 (`LiveMapCamera.north`).
+/// - `northUp`: the map follows the user with north at the top (`userLocation(followsHeading: false)`).
 /// - `headingUp`: the map turns with the compass heading (or the GPS course without a compass).
 ///
+/// Toggling only changes rotation: the current zoom is kept and the map stays centered on the user.
 /// The choice only changes when the user taps the button (`toggled`). Camera moves (a recenter, a new fix, the
 /// tab coming back, a stray pan) never write it: `LiveMapCamera.recenter` hands back the same orientation.
 /// Pure Foundation so the toggle, its labels and the camera choice are unit tested.
@@ -44,35 +45,46 @@ enum MapOrientation: Equatable, CaseIterable {
 
 /// What the live map camera should do. The view maps it to `MapCameraPosition`.
 enum LiveMapCamera: Equatable {
-    /// `.userLocation(followsHeading:fallback:)` turning with the compass heading, or (no fix yet) the system
-    /// follow camera.
+    /// `.userLocation(followsHeading:fallback:)`: north-up follows the user without turning; heading-up
+    /// turns with the compass. The fallback camera carries the current zoom so a toggle only changes rotation.
     case followUser(followsHeading: Bool)
-    /// North-up: a camera centered on the newest fix with heading 0, re-applied on every fix and recenter.
+    /// North-up, used only as a fallback camera (heading 0, current zoom) when assigning the follow position.
+    /// Not re-applied on every fix: that reset was choppy.
     case north(center: GeoPoint, distance: Double)
     /// No compass heading: a camera centered on the newest fix and rotated to the GPS course (degrees from north).
     case course(center: GeoPoint, heading: Double, distance: Double)
 
     /// Below this speed (m/s) the GPS course is noise (a car at a light), so the map keeps its last orientation.
     static let minCourseSpeed: Double = 2
-    /// Camera distance (m) for the course camera: a drive sees farther ahead than a walk.
+    /// Default camera distance (m) when the current zoom is not known: a drive sees farther ahead than a walk.
     static func distance(onFoot: Bool) -> Double { onFoot ? 500 : 1_500 }
+
+    /// Distance to keep when the orientation changes: the current camera distance if known, else the mode default.
+    static func preservedDistance(current: Double?, onFoot: Bool) -> Double {
+        if let current, current.isFinite, current > 0 { return current }
+        return distance(onFoot: onFoot)
+    }
 
     /// - Parameters:
     ///   - headingAvailable: `CLLocationManager.headingAvailable()` (a compass is present).
     ///   - course/courseAccuracy/speed: from the newest fix (negative = invalid, CoreLocation style).
     ///   - previousHeading: the course camera's last heading, kept while stopped so the map doesn't spin.
+    ///   - currentDistance: the live map's current camera distance, kept across a north/heading toggle.
     static func choose(_ orientation: MapOrientation, headingAvailable: Bool,
                        location: GeoPoint?, course: Double?, courseAccuracy: Double?, speed: Double?,
-                       previousHeading: Double? = nil, onFoot: Bool = false) -> LiveMapCamera {
+                       previousHeading: Double? = nil, onFoot: Bool = false,
+                       currentDistance: Double? = nil) -> LiveMapCamera {
+        let distance = preservedDistance(current: currentDistance, onFoot: onFoot)
         guard orientation.isHeadingUp else {
-            guard let location else { return .followUser(followsHeading: false) }
-            return .north(center: location, distance: distance(onFoot: onFoot))
+            // Follow the user with north up. Do not hand the view a fresh .north camera on every
+            // fix: resetting the camera at 1 Hz was choppy and also jumped the zoom.
+            return .followUser(followsHeading: false)
         }
         if headingAvailable { return .followUser(followsHeading: true) }
         guard let location else { return .followUser(followsHeading: false) }
         let valid = validCourse(course: course, courseAccuracy: courseAccuracy, speed: speed)
         guard let heading = valid ?? previousHeading else { return .followUser(followsHeading: false) }
-        return .course(center: location, heading: heading, distance: distance(onFoot: onFoot))
+        return .course(center: location, heading: heading, distance: distance)
     }
 
     /// A GPS course worth turning the map for: valid (>= 0), with a known accuracy under 45°, while moving.
@@ -82,20 +94,33 @@ enum LiveMapCamera: Equatable {
         return course
     }
 
-    /// Whether the camera is set again on every fix. North-up always is (so heading stays 0 and nothing can
-    /// leave it rotated); heading-up only without a compass, where the course camera is hand-driven.
+    /// Whether the camera is set again on every fix. North-up and heading-up with a compass use
+    /// `userLocation` follow, so they must not be re-applied (that reset was choppy and jumped the zoom).
+    /// Heading-up without a compass still drives the course camera by hand.
     static func reappliesOnFix(_ orientation: MapOrientation, headingAvailable: Bool) -> Bool {
-        orientation.isHeadingUp ? !headingAvailable : true
+        orientation.isHeadingUp && !headingAvailable
     }
 
-    /// Recenter on the user (a pan, the tab returning, a new fix). The orientation comes back unchanged: a
-    /// recenter re-applies the saved choice and never switches it.
+    /// Fallback / one-shot camera that keeps the current zoom and stays on the user: heading 0 for north-up,
+    /// the current or GPS course for heading-up.
+    static func fallbackCamera(orientation: MapOrientation, location: GeoPoint, heading: Double?,
+                               onFoot: Bool, currentDistance: Double?) -> LiveMapCamera {
+        let distance = preservedDistance(current: currentDistance, onFoot: onFoot)
+        if orientation.isHeadingUp {
+            return .course(center: location, heading: heading ?? 0, distance: distance)
+        }
+        return .north(center: location, distance: distance)
+    }
+
+    /// Recenter on the user (a pan, the tab returning, a toggle). The orientation comes back unchanged: a
+    /// recenter re-applies the saved choice and never switches it. The current zoom is kept.
     static func recenter(_ orientation: MapOrientation, headingAvailable: Bool,
                          location: GeoPoint?, course: Double?, courseAccuracy: Double?, speed: Double?,
-                         previousHeading: Double? = nil, onFoot: Bool = false)
+                         previousHeading: Double? = nil, onFoot: Bool = false,
+                         currentDistance: Double? = nil)
         -> (orientation: MapOrientation, camera: LiveMapCamera) {
         (orientation, choose(orientation, headingAvailable: headingAvailable, location: location, course: course,
                              courseAccuracy: courseAccuracy, speed: speed, previousHeading: previousHeading,
-                             onFoot: onFoot))
+                             onFoot: onFoot, currentDistance: currentDistance))
     }
 }

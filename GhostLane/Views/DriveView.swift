@@ -19,6 +19,8 @@ struct DriveView: View {
     @AppStorage(TrackPreferences.speakLapsKey) private var speakLaps = TrackPreferences.speakLapsDefault
     @State private var now = Date()
     @State private var driveCamera: MapCameraPosition = .userLocation(followsHeading: false, fallback: .automatic)
+    /// The live map's current camera distance, so a north/heading toggle keeps the same zoom.
+    @State private var lastCameraDistance: Double?
     /// North-up (default) or heading-up for the live map (`MapOrientation`, persisted).
     /// Saved choice (the existing bool key). Only the orientation button writes it; recentering never does.
     @AppStorage(MapOrientation.storageKey) private var mapHeadingUp = false
@@ -282,6 +284,9 @@ struct DriveView: View {
             .accessibilityLabel("Live drive map")
             .accessibilityIdentifier(AccessibilityID.liveMap)
             .allowsHitTesting(false)
+            .onMapCameraChange(frequency: .continuous) { context in
+                lastCameraDistance = context.camera.distance
+            }
             // Full bleed: the map's frame runs down to the top of the tab band, behind the corner buttons (no
             // background). Only the map ignores the bottom container safe area (the buttons' inset below). No
             // content margins: MapKit keeps the Apple Maps logo and Legal link at its default bottom-left, and the
@@ -755,23 +760,36 @@ struct DriveView: View {
         .accessibilityHint(mapOrientation.accessibilityHint)
     }
 
-    /// Points the live map camera per `LiveMapCamera.choose`: north-up follows the user, heading-up turns with the
-    /// compass, or (no compass) with the GPS course of the newest fix.
+    /// Points the live map camera per `LiveMapCamera.choose`. North-up and compass heading-up follow the user
+    /// (`userLocation`) and are not re-set on every fix (that was choppy and jumped the zoom). A toggle keeps
+    /// the current distance and stays centered on the user; only the rotation changes. The fallback camera for
+    /// north-up is heading 0 at that distance so the Apple Maps logo and Legal stay in their default corners.
     private func updateLiveCamera() {
         // The Drive tab stays mounted when hidden; skip camera work until it is visible again.
         guard rootTabIsActive else { return }
         let loc = coordinator.lastLocation
+        let headingAvailable = CLLocationManager.headingAvailable()
+        let onFoot = sessionMode.isOnFoot
         let choice = LiveMapCamera.choose(mapOrientation,
-                                          headingAvailable: CLLocationManager.headingAvailable(),
+                                          headingAvailable: headingAvailable,
                                           location: loc.map { GeoPoint($0.coordinate) },
                                           course: loc?.course, courseAccuracy: loc?.courseAccuracy, speed: loc?.speed,
                                           previousHeading: lastCourseHeading,
-                                          onFoot: sessionMode.isOnFoot)
+                                          onFoot: onFoot,
+                                          currentDistance: lastCameraDistance)
+        let distance = LiveMapCamera.preservedDistance(current: lastCameraDistance, onFoot: onFoot)
         switch choice {
         case .followUser(let followsHeading):
-            driveCamera = .userLocation(followsHeading: followsHeading, fallback: .automatic)
+            if !followsHeading { lastCourseHeading = nil }
+            if let loc {
+                let heading: Double = followsHeading ? (lastCourseHeading ?? (loc.course >= 0 ? loc.course : 0)) : 0
+                let fallback = MapCamera(centerCoordinate: loc.coordinate,
+                                         distance: distance, heading: heading, pitch: 0)
+                driveCamera = .userLocation(followsHeading: followsHeading, fallback: .camera(fallback))
+            } else {
+                driveCamera = .userLocation(followsHeading: followsHeading, fallback: .automatic)
+            }
         case .north(let center, let distance):
-            // Heading 0 on the user, every time: a recenter re-applies north-up, it never drops to a free camera.
             lastCourseHeading = nil
             driveCamera = .camera(MapCamera(centerCoordinate: CLLocationCoordinate2D(latitude: center.latitude,
                                                                                      longitude: center.longitude),

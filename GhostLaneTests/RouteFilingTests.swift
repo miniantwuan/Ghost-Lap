@@ -200,4 +200,100 @@ final class RouteFilingTests: XCTestCase {
         let old = try JSONDecoder().decode(ActiveDriveState.self, from: JSONSerialization.data(withJSONObject: json))
         XCTAssertFalse(old.isFreeDrive)
     }
+
+    // MARK: A free session must never be "stopped early"
+
+    /// A ~0.2 mi, 4-minute lap around a building (the on-device case): start and end almost together.
+    private func buildingLap() -> [BreadcrumbPoint] {
+        // 80 m north, east, south, west: ~320 m path, farthest ~113 m, 242 s.
+        let n = 80.0
+        let corners = [
+            home,
+            offset(home, north: n),
+            GeoPoint(latitude: home.latitude + n / 111_320, longitude: home.longitude + n / 85_000),
+            GeoPoint(latitude: home.latitude, longitude: home.longitude + n / 85_000),
+            home,
+        ]
+        var points: [BreadcrumbPoint] = []
+        let step = 60.5
+        for (i, pair) in zip(corners, corners.dropFirst()).enumerated() {
+            let (a, b) = pair
+            for k in 0..<4 {
+                let f = Double(k) / 4
+                points.append(BreadcrumbPoint(lat: a.latitude + (b.latitude - a.latitude) * f,
+                                              lon: a.longitude + (b.longitude - a.longitude) * f,
+                                              t: (Double(i) * 4 + Double(k)) * (step / 4)))
+            }
+        }
+        points.append(BreadcrumbPoint(lat: home.latitude, lon: home.longitude, t: 242))
+        return points
+    }
+
+    func testFreeWalkManualStopCounts() {
+        let points = buildingLap()
+        XCTAssertNil(RouteFiling.freeDriveReject(duration: 242, points: points, onFoot: true),
+                     "a 4-minute lap around a building is a real walk")
+        XCTAssertTrue(GhostEligibility.isEligible(scenePauses: [], points: points, arrivalOffset: 242))
+        // Saving it as a new route (start ≈ end, default 250 m radius) used to fail the loop checks
+        // and mark the walk "stopped early" / "before the destination". A free session has no destination.
+        let geometry = RouteGeometry(start: points.first!.geo, end: points.last!.geo, radius: 250)
+        let filed = RouteFiling.refile(points: points, duration: 242, trackHadHole: false, countOverride: nil,
+                                       route: geometry, typicalDuration: nil, usual: [], existing: [],
+                                       sessionHadDestination: false)
+        XCTAssertTrue(filed.ghostEligible)
+        XCTAssertFalse(filed.savedAnyway)
+        XCTAssertNil(NotCountedReason.of(ghostEligible: filed.ghostEligible, savedAnyway: filed.savedAnyway))
+    }
+
+    func testFreeDriveManualStopCounts() {
+        let points = run(home, offset(home, north: 800), duration: 180)
+        XCTAssertNil(RouteFiling.freeDriveReject(duration: 180, points: points, onFoot: false))
+        XCTAssertTrue(GhostEligibility.isEligible(scenePauses: [], points: points, arrivalOffset: 180))
+        let geometry = RouteGeometry(start: points.first!.geo, end: points.last!.geo, radius: 250)
+        let filed = RouteFiling.refile(points: points, duration: 180, trackHadHole: false, countOverride: nil,
+                                       route: geometry, typicalDuration: nil, usual: [], existing: [],
+                                       sessionHadDestination: false)
+        XCTAssertTrue(filed.ghostEligible)
+        XCTAssertFalse(filed.savedAnyway)
+        XCTAssertNil(NotCountedReason.of(ghostEligible: filed.ghostEligible, savedAnyway: filed.savedAnyway))
+    }
+
+    func testTrackSessionManualStopCounts() {
+        // Track sessions are saved with ghostEligible true and savedAnyway false (the destination
+        // rule does not apply). A complete session is counted.
+        XCTAssertNil(NotCountedReason.of(ghostEligible: true, savedAnyway: false))
+        let points = run(home, offset(home, north: 400), duration: 90)
+        let track = RouteGeometry(start: home, end: home, radius: 250)
+        let filed = RouteFiling.refile(points: points, duration: 90, trackHadHole: false, countOverride: nil,
+                                       route: track, typicalDuration: nil, usual: [], existing: [],
+                                       sessionHadDestination: false)
+        XCTAssertTrue(filed.ghostEligible)
+        XCTAssertFalse(filed.savedAnyway)
+    }
+
+    func testRoutedSessionThatStopsEarlyIsStillNotCounted() {
+        // A commute stopped at the gym, not at work: still "stopped early".
+        let filed = RouteFiling.refile(points: run(home, gym), duration: 600, trackHadHole: false, countOverride: nil,
+                                       route: RouteGeometry(start: home, end: work, radius: 250),
+                                       typicalDuration: 600, usual: [], existing: [])
+        XCTAssertFalse(filed.ghostEligible)
+        XCTAssertTrue(filed.savedAnyway)
+        XCTAssertEqual(NotCountedReason.of(ghostEligible: filed.ghostEligible, savedAnyway: filed.savedAnyway),
+                       .stoppedEarly)
+    }
+
+    func testGPSPathBreakStillFlagsAFreeWalk() {
+        let a = BreadcrumbPoint(lat: home.latitude, lon: home.longitude, t: 0)
+        // 6 minutes and ~6 km later: a hole in the path, not "stopped early".
+        let b = BreadcrumbPoint(lat: home.latitude + 6_000 / 111_320, lon: home.longitude, t: 360)
+        XCTAssertTrue(GhostEligibility.hasPathBreakingGap([a, b]))
+        let filed = RouteFiling.refile(points: [a, b], duration: 360, trackHadHole: false, countOverride: nil,
+                                       route: RouteGeometry(start: a.geo, end: b.geo, radius: 250),
+                                       typicalDuration: nil, usual: [], existing: [],
+                                       sessionHadDestination: false)
+        XCTAssertFalse(filed.ghostEligible)
+        XCTAssertFalse(filed.savedAnyway)
+        XCTAssertEqual(NotCountedReason.of(ghostEligible: filed.ghostEligible, savedAnyway: filed.savedAnyway),
+                       .paused)
+    }
 }
