@@ -65,6 +65,21 @@ enum LiveMapCamera: Equatable {
         return distance(onFoot: onFoot)
     }
 
+    /// Ignore sub-threshold jitter from a following `userLocation` camera. Writing `@State` on every
+    /// `onMapCameraChange(.continuous)` tick re-renders the live map and can keep a sheet or
+    /// full-screen cover from dismissing (aa50628, test14 / test15).
+    static let distanceRecordMeters: Double = 5
+    static let distanceRecordFraction: Double = 0.02
+
+    /// True when `new` should replace a recorded camera distance: the first reading, or a change of
+    /// at least 5 m and 2% (a pinch or a real zoom), never a one-meter follow wobble.
+    static func shouldRecordDistance(previous: Double?, new: Double) -> Bool {
+        guard new.isFinite, new > 0 else { return false }
+        guard let previous, previous.isFinite, previous > 0 else { return true }
+        let slack = max(distanceRecordMeters, abs(previous) * distanceRecordFraction)
+        return abs(new - previous) >= slack
+    }
+
     /// - Parameters:
     ///   - headingAvailable: `CLLocationManager.headingAvailable()` (a compass is present).
     ///   - course/courseAccuracy/speed: from the newest fix (negative = invalid, CoreLocation style).

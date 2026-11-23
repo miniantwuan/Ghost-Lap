@@ -46,7 +46,10 @@ final class TutorialTests: XCTestCase {
 
     func testUITestRunsSkipItUnlessForced() {
         XCTAssertFalse(Tutorial.shouldShow(seen: false, isUITest: true, forced: false))
-        XCTAssertTrue(Tutorial.shouldShow(seen: true, isUITest: true, forced: true))
+        // Forced shows it only until it has been skipped or finished (`seen`).
+        XCTAssertTrue(Tutorial.shouldShow(seen: false, isUITest: true, forced: true))
+        XCTAssertFalse(Tutorial.shouldShow(seen: true, isUITest: true, forced: true),
+                       "after Skip, a forced UI test must not show the tutorial again")
     }
 
     func testShowTutorialArgument() {

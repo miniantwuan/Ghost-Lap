@@ -329,6 +329,13 @@ def check_drive_view(path: str, src: str) -> list[str]:
     if cam is None or "userLocation(followsHeading:" not in cam or "heading: 0" not in cam or "currentDistance" not in cam:
         errs.append(f"{path}: updateLiveCamera must follow the user with a heading-0 fallback for north-up "
                     "and keep the current zoom (not re-set the camera on every fix)")
+    # A following userLocation camera jitters every frame. Writing @State from
+    # onMapCameraChange(.continuous) without a threshold re-renders the tree and can
+    # keep a sheet or full-screen cover from dismissing (aa50628 test14 / test15).
+    if screen is not None and "onMapCameraChange(frequency: .continuous)" in screen:
+        if "LiveMapCamera.shouldRecordDistance" not in screen:
+            errs.append(f"{path}: onMapCameraChange(.continuous) must only record a meaningful zoom change "
+                        "(LiveMapCamera.shouldRecordDistance), not write camera state on every tick")
     return errs
 
 
@@ -686,6 +693,11 @@ struct DriveView: View {
     private func drivingScreen(_ s: Int) -> some View {
         ZStack { Map(position: $cam) { }
             .accessibilityIdentifier(AccessibilityID.liveMap)
+            .onMapCameraChange(frequency: .continuous) { context in
+                if LiveMapCamera.shouldRecordDistance(previous: lastCameraDistance, new: context.camera.distance) {
+                    lastCameraDistance = context.camera.distance
+                }
+            }
             .ignoresSafeArea(.container, edges: .bottom)
             VStack { liveStats }
             .accessibilityIdentifier(AccessibilityID.driveHUD) }
@@ -860,6 +872,9 @@ def self_test() -> int:
     expect("stroke in comment ignored",
            check_drive_view("DriveView.swift", GOOD_DRIVE + "\n// stroke(Theme.cardStroke, lineWidth: 1)\n"), None)
     expect("no north camera", check_drive_view("DriveView.swift", GOOD_DRIVE.replace("heading: 0", "heading: h")), "north-up")
+    expect("continuous camera writes every tick", check_drive_view("DriveView.swift", GOOD_DRIVE.replace(
+        "if LiveMapCamera.shouldRecordDistance(previous: lastCameraDistance, new: context.camera.distance) {",
+        "if true {")), "shouldRecordDistance")
 
     expect("good bar", check_tabbar("ModeTabBar.swift", GOOD_BAR), None)
     expect("negative padding", check_tabbar("ModeTabBar.swift", GOOD_BAR.replace(

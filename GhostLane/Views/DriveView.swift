@@ -301,7 +301,13 @@ struct DriveView: View {
             .accessibilityIdentifier(AccessibilityID.liveMap)
             .allowsHitTesting(false)
             .onMapCameraChange(frequency: .continuous) { context in
-                lastCameraDistance = context.camera.distance
+                // Only record a meaningful zoom change. A following userLocation camera jitters
+                // every frame; writing @State each time keeps the view (and any presented sheet)
+                // invalidating.
+                let distance = context.camera.distance
+                if LiveMapCamera.shouldRecordDistance(previous: lastCameraDistance, new: distance) {
+                    lastCameraDistance = distance
+                }
             }
             // Full bleed: the map's frame runs down to the top of the tab band, behind the corner buttons (no
             // background). Only the map ignores the bottom container safe area (the buttons' inset below). No

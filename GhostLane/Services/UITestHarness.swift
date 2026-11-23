@@ -66,8 +66,14 @@ enum UITestHarness {
         for key in [AppMode.storageKey, AppMode.legacyStorageKey, MapOrientation.storageKey, TrackPreferences.speakLapsKey] {
             defaults.removeObject(forKey: key)
         }
-        // A demo run counts as having seen the tutorial (-uitest-show-tutorial shows it anyway).
-        defaults.set(true, forKey: Tutorial.seenKey)
+        // A demo run counts as having seen the tutorial, except when the test asked to show it:
+        // Skip / Get started writes this key, and `Tutorial.shouldShow(forced:)` honors it, so a later
+        // RootView reset cannot bring the cover back.
+        if UITestLaunch.showTutorial {
+            defaults.removeObject(forKey: Tutorial.seenKey)
+        } else {
+            defaults.set(true, forKey: Tutorial.seenKey)
+        }
     }
 
     static func seed(_ context: ModelContext) {

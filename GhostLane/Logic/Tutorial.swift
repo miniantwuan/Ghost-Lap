@@ -45,8 +45,12 @@ enum Tutorial {
 
     /// Whether to show the tutorial at launch. A UI-test run (`-uitest-demo`) never shows it unless it is asked
     /// for (`-uitest-show-tutorial`), so the other screenshots are not covered.
+    ///
+    /// `forced` still honors `seen`. If it ignored a completed skip, a later RootView identity reset in a
+    /// `-uitest-show-tutorial` run would show the tutorial again, and Skip on the Settings replay would appear
+    /// to fail (Codemagic 6b047c9070ca544c405e21b5 / aa50628: first Skip worked, the replayed one did not).
     static func shouldShow(seen: Bool, isUITest: Bool, forced: Bool) -> Bool {
-        if forced { return true }
+        if forced { return !seen }
         if isUITest { return false }
         return !seen
     }

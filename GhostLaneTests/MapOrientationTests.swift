@@ -121,6 +121,19 @@ final class MapOrientationTests: XCTestCase {
                        .followUser(followsHeading: false))
     }
 
+    func testShouldRecordDistanceIgnoresFollowJitter() {
+        XCTAssertTrue(LiveMapCamera.shouldRecordDistance(previous: nil, new: 1_000))
+        XCTAssertFalse(LiveMapCamera.shouldRecordDistance(previous: nil, new: 0))
+        XCTAssertFalse(LiveMapCamera.shouldRecordDistance(previous: nil, new: .nan))
+        // A following userLocation camera wobbles by a meter or two, not enough to record.
+        XCTAssertFalse(LiveMapCamera.shouldRecordDistance(previous: 1_000, new: 1_002))
+        XCTAssertFalse(LiveMapCamera.shouldRecordDistance(previous: 1_000, new: 1_004))
+        // A real zoom (pinch, or 2% / 5 m) is recorded so a north/heading toggle keeps it.
+        XCTAssertTrue(LiveMapCamera.shouldRecordDistance(previous: 1_000, new: 1_020))
+        XCTAssertTrue(LiveMapCamera.shouldRecordDistance(previous: 100, new: 106))
+        XCTAssertFalse(LiveMapCamera.shouldRecordDistance(previous: 100, new: 104))
+    }
+
     func testValidCourse() {
         XCTAssertEqual(LiveMapCamera.validCourse(course: 0, courseAccuracy: 45, speed: 2), 0)
         XCTAssertNil(LiveMapCamera.validCourse(course: 90, courseAccuracy: 46, speed: 10))

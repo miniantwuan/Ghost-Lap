@@ -6,6 +6,7 @@ import SwiftUI
 /// Ghost Lap has no units preference (distances follow the phone's region), so there is no units row.
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppShellModel.self) private var shell
     @Environment(DriveCoordinator.self) private var coordinator
     @AppStorage(AppMode.storageKey) private var modeRaw: String = ""
     @AppStorage(MapOrientation.storageKey) private var mapHeadingUp = false
@@ -86,7 +87,13 @@ struct SettingsView: View {
             .ghostChrome(title: "Settings")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                    Button("Done") {
+                        // Set the RootView binding directly. `dismiss()` alone can no-op when the
+                        // presenting tree is being refreshed, so the Settings sheet stays up
+                        // (test15 on Plan in 6b047c9070ca544c405e21b5).
+                        shell.showingSettings = false
+                        dismiss()
+                    }
                 }
             }
             .fullScreenCover(isPresented: $showingTutorial) {
