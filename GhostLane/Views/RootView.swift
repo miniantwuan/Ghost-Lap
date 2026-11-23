@@ -39,7 +39,6 @@ struct RootView: View {
         defaults: UserDefaults.standard)
     /// The first-launch tutorial: shown once, then never again unless replayed from Settings.
     @AppStorage(Tutorial.seenKey) private var tutorialSeen = false
-    @State private var tutorialDismissed = false
     /// "Location is off" alert (denied or restricted), at most once per launch.
     @State private var showLocationAlert = false
     @State private var settingsPromptShown = false
@@ -57,13 +56,10 @@ struct RootView: View {
 
     private var tutorialShown: Binding<Bool> {
         Binding(
-            get: {
-                !tutorialDismissed && Tutorial.shouldShow(seen: tutorialSeen, isUITest: Self.isUITest,
-                                                          forced: Self.forceTutorial)
-            },
+            get: { shell.tutorial.isPresented },
             set: { shown in
                 if !shown {
-                    tutorialDismissed = true
+                    shell.finishTutorial()
                     tutorialSeen = true
                 }
             })
@@ -147,6 +143,8 @@ struct RootView: View {
             shell.modeRaw = modeRaw
             SegmentCleanup.run(in: modelContext)
             coordinator.setPresence(Self.presence(scenePhase))
+            shell.considerLaunch(shouldShow: Tutorial.shouldShow(seen: tutorialSeen, isUITest: Self.isUITest,
+                                                                 forced: Self.forceTutorial))
             // The system When In Use prompt (or the Open Settings alert), unless the tutorial is up: it runs when the
             // tutorial is dismissed. The same check runs on every foreground and on the first Drive open.
             runLocationStep()
@@ -176,7 +174,11 @@ struct RootView: View {
         // same AppShellModel instance as the gear: without `.environment(shell)`, SettingsView's
         // `@Environment(AppShellModel.self)` is missing and the app crashes on open (37c3bcd,
         // Codemagic 6b048782544e9cf6188b8502: gear tap then "Unable to monitor animations").
-        .sheet(isPresented: $shell.showingSettings) {
+        .sheet(isPresented: $shell.showingSettings, onDismiss: {
+            // After Settings has closed, present a requested replay from this same RootView cover
+            // (a fullScreenCover nested in the Settings sheet does not reliably dismiss: test14).
+            shell.settingsDidDismiss()
+        }) {
             SettingsView()
                 .environment(shell)
         }

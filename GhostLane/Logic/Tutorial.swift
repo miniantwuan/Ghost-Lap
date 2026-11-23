@@ -46,12 +46,64 @@ enum Tutorial {
     /// Whether to show the tutorial at launch. A UI-test run (`-uitest-demo`) never shows it unless it is asked
     /// for (`-uitest-show-tutorial`), so the other screenshots are not covered.
     ///
-    /// `forced` still honors `seen`. If it ignored a completed skip, a later RootView identity reset in a
-    /// `-uitest-show-tutorial` run would show the tutorial again, and Skip on the Settings replay would appear
-    /// to fail (Codemagic 6b047c9070ca544c405e21b5 / aa50628: first Skip worked, the replayed one did not).
+    /// `forced` still honors `seen`. This is only the launch *gate* for `TutorialSession.considerLaunch`;
+    /// the session is the source of truth for what is on screen, so Skip cannot be undone by a later
+    /// `shouldShow` flip (including `-uitest-show-tutorial` still being set).
     static func shouldShow(seen: Bool, isUITest: Bool, forced: Bool) -> Bool {
         if forced { return !seen }
         if isUITest { return false }
         return !seen
+    }
+}
+
+/// What the one RootView tutorial cover is showing. Settings never presents the tutorial itself: a
+/// fullScreenCover from the Settings sheet does not reliably dismiss (test14, first Skip works,
+/// replay Skip is tapped and the cover stays: Codemagic 6b047c9070ca544c405e21b5 / aa50628 and
+/// 6b048f2fe9d4e74857e46f2e / e667f32).
+enum TutorialPresentation: Equatable {
+    case none
+    case launch
+    case replay
+}
+
+/// Explicit presentation state for the tutorial. `considerLaunch` runs once at start; Skip / Get
+/// started call `finish()`; Settings calls `requestReplay()` and closes, then `settingsDidDismiss()`
+/// presents the replay from RootView.
+struct TutorialSession: Equatable {
+    var presentation: TutorialPresentation = .none
+    private(set) var pendingReplay = false
+    var seen: Bool
+
+    init(seen: Bool = false) {
+        self.seen = seen
+    }
+
+    var isPresented: Bool { presentation != .none }
+
+    /// Offer the first-launch cover. After `finish()`, this never returns to `.launch`, even if
+    /// `shouldShow` is still true (the forced UI-test argument stays set after Skip).
+    mutating func considerLaunch(shouldShow: Bool) {
+        guard presentation == .none, !pendingReplay, !seen, shouldShow else { return }
+        presentation = .launch
+    }
+
+    /// Skip or Get started: hide the cover and mark the tutorial seen.
+    mutating func finish() {
+        presentation = .none
+        pendingReplay = false
+        seen = true
+    }
+
+    /// User tapped "Show the tutorial" in Settings. Close the Settings sheet first; the cover is
+    /// presented from RootView in `settingsDidDismiss()` so it is not nested in the sheet.
+    mutating func requestReplay() {
+        pendingReplay = true
+        presentation = .none
+    }
+
+    mutating func settingsDidDismiss() {
+        guard pendingReplay else { return }
+        pendingReplay = false
+        presentation = .replay
     }
 }

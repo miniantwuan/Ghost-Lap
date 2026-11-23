@@ -12,7 +12,6 @@ struct SettingsView: View {
     @AppStorage(TrackPreferences.speakLapsKey) private var speakLaps = TrackPreferences.speakLapsDefault
     @AppStorage(HistorySort.storageKey) private var sortRaw: String = HistorySort.newest.rawValue
     @AppStorage(MarkerPreferences.tagRawKey) private var lastTagRaw: String = "police"
-    @State private var showingTutorial = false
 
     private var sessionActive: Bool { coordinator.active != nil }
     /// Store and restore are off while a session is being timed (same rule as before).
@@ -68,7 +67,8 @@ struct SettingsView: View {
 
                 Section("Help") {
                     Button {
-                        showingTutorial = true
+                        // Close Settings first; RootView presents the one tutorial cover.
+                        shell.requestTutorialReplay()
                     } label: {
                         Label("Show the tutorial", systemImage: "questionmark.circle")
                             .foregroundStyle(Theme.textPrimary)
@@ -92,9 +92,6 @@ struct SettingsView: View {
                         shell.showingSettings = false
                     }
                 }
-            }
-            .fullScreenCover(isPresented: $showingTutorial) {
-                TutorialView { showingTutorial = false }
             }
         }
         .preferredColorScheme(.dark)

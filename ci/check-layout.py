@@ -614,6 +614,7 @@ def scan_repo(repo: Path) -> list[str]:
         errs.append("GhostLaneUITests/ has no Swift files")
     ids = repo / "GhostLane/Logic/AccessibilityID.swift"
     errs += check_settings_gear(views)
+    errs += check_tutorial_presentation(views)
     errs += check_ids(ids.read_text(encoding="utf-8") if ids.exists() else "", ui_src, views)
     errs += check_ui_tests(ui_src)
     script = repo / "ci/ui_screenshots.sh"
@@ -729,7 +730,7 @@ def check_settings_gear(views: dict[str, str]) -> list[str]:
             errs.append(f"{path}: no local gear or Settings sheet here; use .settingsGearToolbar() (RootView presents Settings)")
     root = next((c for path, c in cleaned.items() if path.endswith("RootView.swift")), "")
     if not re.search(
-        r"\.sheet\(isPresented: \$shell\.showingSettings\)[^{]*\{\s*SettingsView\(\)\s*\.environment\(shell\)",
+        r"\.sheet\(isPresented: \$shell\.showingSettings(?:,\s*onDismiss:\s*\{[^}]*\})?\)\s*\{\s*SettingsView\(\)\s*\.environment\(shell\)",
         root,
     ):
         errs.append("RootView.swift: present the one Settings sheet from $shell.showingSettings and inject .environment(shell)")
@@ -745,6 +746,32 @@ def check_settings_gear(views: dict[str, str]) -> list[str]:
     errs += check_presented_shell_environment(views)
     return errs
 
+
+def check_tutorial_presentation(views: dict[str, str]) -> list[str]:
+    """RootView owns the one tutorial cover. Settings requests a replay and must not present TutorialView
+    (a fullScreenCover nested in the Settings sheet does not reliably dismiss; test14)."""
+    errs: list[str] = []
+    cleaned = {path: blank(src) for path, src in views.items()}
+    for path, c in cleaned.items():
+        for body in _presentation_contents(c):
+            if re.search(r"\bTutorialView\s*[\({]", body) and not path.endswith("RootView.swift"):
+                errs.append(f"{path}: only RootView presents TutorialView "
+                            "(a cover nested in the Settings sheet does not reliably dismiss)")
+    root = next((c for path, c in cleaned.items() if path.endswith("RootView.swift")), "")
+    if root:
+        if not re.search(r"\bTutorialView\s*[\({]", root) or not re.search(r"\.fullScreenCover\s*\(", root):
+            errs.append("RootView.swift: present the one tutorial as a fullScreenCover")
+        if "settingsDidDismiss()" not in root:
+            errs.append("RootView.swift: present a Settings replay from the sheet onDismiss (settingsDidDismiss)")
+        if "considerLaunch(" not in root:
+            errs.append("RootView.swift: start the launch cover through TutorialSession.considerLaunch")
+    settings = next((c for path, c in cleaned.items() if path.endswith("SettingsView.swift")), "")
+    if settings:
+        if re.search(r"\bTutorialView\s*[\({]", settings):
+            errs.append("SettingsView.swift: do not present TutorialView; request a replay and let RootView present the cover")
+        if "requestTutorialReplay()" not in settings:
+            errs.append("SettingsView.swift: Show the tutorial must call requestTutorialReplay() so Skip clears the same flag")
+    return errs
 
 
 GOOD_GEAR = """
@@ -1164,6 +1191,30 @@ struct RootView: View {
     expect("gear presents itself", check_settings_gear({**gear_views, "GhostLane/Views/SettingsGear.swift":
            GOOD_GEAR + "\nx.sheet(isPresented: $y) { SettingsView() }\n"}), "must not present Settings itself")
     expect("gear file missing", check_settings_gear({k: v for k, v in gear_views.items() if "SettingsGear" not in k}), "is missing")
+
+    good_tutorial = {
+        "GhostLane/Views/RootView.swift": """
+        .onAppear { shell.considerLaunch(shouldShow: true) }
+        .fullScreenCover(isPresented: tutorialShown) { TutorialView { tutorialShown.wrappedValue = false } }
+        .sheet(isPresented: $shell.showingSettings, onDismiss: { shell.settingsDidDismiss() }) { SettingsView().environment(shell) }
+        """,
+        "GhostLane/Views/SettingsView.swift": """
+        Button { shell.requestTutorialReplay() } label: { Text("Show the tutorial") }
+        """,
+    }
+    expect("tutorial presentation good", check_tutorial_presentation(good_tutorial), None)
+    expect("tutorial presented from Settings", check_tutorial_presentation({**good_tutorial, "GhostLane/Views/SettingsView.swift": """
+        .fullScreenCover(isPresented: $showingTutorial) { TutorialView { showingTutorial = false } }
+        Button { showingTutorial = true } label: { Text("Show the tutorial") }
+        """}), "only RootView presents TutorialView")
+    expect("tutorial Settings still presents itself", check_tutorial_presentation({**good_tutorial, "GhostLane/Views/SettingsView.swift": """
+        Button { showingTutorial = true } label: { Text("Show the tutorial") }
+        """}), "requestTutorialReplay")
+    expect("tutorial root missing dismiss hook", check_tutorial_presentation({**good_tutorial, "GhostLane/Views/RootView.swift": """
+        .onAppear { shell.considerLaunch(shouldShow: true) }
+        .fullScreenCover(isPresented: tutorialShown) { TutorialView { tutorialShown.wrappedValue = false } }
+        .sheet(isPresented: $shell.showingSettings) { SettingsView().environment(shell) }
+        """}), "settingsDidDismiss")
 
     expect("ui tests complete", check_ui_tests(
         "frame.intersects isHittable modeHoldOverlay .keepAlways pngRepresentation -uitest-demo -uitest-free-drive "

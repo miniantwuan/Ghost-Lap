@@ -15,12 +15,43 @@ final class AppShellModel {
     @ObservationIgnored private let defaults: UserDefaults
     /// The one Settings sheet. Every tab root's gear (`SettingsGearButton`) sets this; RootView presents it.
     var showingSettings = false
+    /// The one tutorial cover (launch and Settings replay). RootView presents it; Settings only requests a replay.
+    var tutorial: TutorialSession
 
     init(modeRaw: String, defaults: UserDefaults) {
         var initial = AppShellState()
         initial.modeRaw = modeRaw
         state = initial
         self.defaults = defaults
+        tutorial = TutorialSession(seen: defaults.bool(forKey: Tutorial.seenKey))
+    }
+
+    func considerLaunch(shouldShow: Bool) {
+        var session = tutorial
+        session.considerLaunch(shouldShow: shouldShow)
+        tutorial = session
+    }
+
+    /// Skip or Get started: dismiss the cover and persist `Tutorial.seenKey`.
+    func finishTutorial() {
+        var session = tutorial
+        session.finish()
+        tutorial = session
+        defaults.set(true, forKey: Tutorial.seenKey)
+    }
+
+    /// Close Settings, then present the replay cover once the sheet has dismissed.
+    func requestTutorialReplay() {
+        var session = tutorial
+        session.requestReplay()
+        tutorial = session
+        showingSettings = false
+    }
+
+    func settingsDidDismiss() {
+        var session = tutorial
+        session.settingsDidDismiss()
+        tutorial = session
     }
 
     var tab: RootTab { state.tab }

@@ -79,4 +79,87 @@ final class TutorialTests: XCTestCase {
         }
         XCTAssertTrue(AccessibilityID.all.contains("tutorialCard.3"))
     }
+
+    func testPresentationStartsHidden() {
+        let session = TutorialSession(seen: false)
+        XCTAssertEqual(session.presentation, .none)
+        XCTAssertFalse(session.isPresented)
+        XCTAssertFalse(session.pendingReplay)
+        XCTAssertFalse(session.seen)
+    }
+
+    func testLaunchThenSkipMarksSeenAndDoesNotReopen() {
+        var session = TutorialSession(seen: false)
+        session.considerLaunch(shouldShow: true)
+        XCTAssertEqual(session.presentation, .launch)
+        XCTAssertTrue(session.isPresented)
+
+        session.finish()
+        XCTAssertEqual(session.presentation, .none)
+        XCTAssertFalse(session.isPresented)
+        XCTAssertTrue(session.seen)
+        XCTAssertFalse(session.pendingReplay)
+
+        // `-uitest-show-tutorial` stays in the launch arguments after Skip; shouldShow may still
+        // be computed as true if `seen` were ignored. The session must not return to launch.
+        session.considerLaunch(shouldShow: true)
+        XCTAssertEqual(session.presentation, .none)
+        XCTAssertTrue(session.seen)
+    }
+
+    func testConsiderLaunchHonorsTheGateAndExistingSeen() {
+        var session = TutorialSession(seen: false)
+        session.considerLaunch(shouldShow: false)
+        XCTAssertEqual(session.presentation, .none)
+
+        var alreadySeen = TutorialSession(seen: true)
+        alreadySeen.considerLaunch(shouldShow: true)
+        XCTAssertEqual(alreadySeen.presentation, .none)
+        XCTAssertTrue(alreadySeen.seen)
+    }
+
+    func testReplayWaitsForSettingsToCloseThenSkipClearsTheReplayFlag() {
+        var session = TutorialSession(seen: true)
+        session.requestReplay()
+        XCTAssertTrue(session.pendingReplay)
+        XCTAssertEqual(session.presentation, .none)
+        XCTAssertFalse(session.isPresented)
+
+        session.settingsDidDismiss()
+        XCTAssertFalse(session.pendingReplay)
+        XCTAssertEqual(session.presentation, .replay)
+        XCTAssertTrue(session.isPresented)
+
+        session.finish()
+        XCTAssertEqual(session.presentation, .none)
+        XCTAssertFalse(session.isPresented)
+        XCTAssertFalse(session.pendingReplay)
+        XCTAssertTrue(session.seen)
+
+        session.considerLaunch(shouldShow: true)
+        XCTAssertEqual(session.presentation, .none, "forced launch must not return after a replay Skip")
+        session.settingsDidDismiss()
+        XCTAssertEqual(session.presentation, .none, "a later Settings Done must not present a replay")
+    }
+
+    func testGetStartedFinishesTheSameWayAsSkip() {
+        var session = TutorialSession(seen: false)
+        session.considerLaunch(shouldShow: true)
+        session.finish()
+        XCTAssertTrue(session.seen)
+        XCTAssertEqual(session.presentation, .none)
+
+        session.requestReplay()
+        session.settingsDidDismiss()
+        XCTAssertEqual(session.presentation, .replay)
+        session.finish()
+        XCTAssertEqual(session.presentation, .none)
+    }
+
+    func testSettingsDismissWithoutAReplayRequestIsANoOp() {
+        var session = TutorialSession(seen: true)
+        session.settingsDidDismiss()
+        XCTAssertEqual(session.presentation, .none)
+        XCTAssertFalse(session.pendingReplay)
+    }
 }
