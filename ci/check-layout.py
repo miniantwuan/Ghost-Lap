@@ -628,6 +628,80 @@ def scan_repo(repo: Path) -> list[str]:
 TAB_ROOT_FILES = ("HistoryView.swift", "RoutesView.swift", "PlanView.swift", "MarkersView.swift", "DriveView.swift")
 
 
+def _match_delimited(src: str, start: int, opener: str, closer: str) -> int:
+    """Index of the matching closer at `start` (which must be `opener`), or -1."""
+    depth = 0
+    i, n = start, len(src)
+    while i < n:
+        c = src[i]
+        if c == '"':
+            i += 1
+            while i < n:
+                if src[i] == "\\":
+                    i += 2
+                    continue
+                if src[i] == '"':
+                    break
+                i += 1
+        elif c == opener:
+            depth += 1
+        elif c == closer:
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def _presentation_contents(src: str) -> list[str]:
+    """Bodies of `.sheet` / `.fullScreenCover` trailing closures (the presented content)."""
+    bodies: list[str] = []
+    for m in re.finditer(r"\.(?:sheet|fullScreenCover)\s*\(", src):
+        paren = _match_delimited(src, m.end() - 1, "(", ")")
+        if paren < 0:
+            continue
+        j = paren + 1
+        while j < len(src) and src[j] in " \t\r\n":
+            j += 1
+        if j < len(src) and src[j] == "{":
+            end = _match_delimited(src, j, "{", "}")
+            if end >= 0:
+                bodies.append(src[j:end + 1])
+    return bodies
+
+
+def _structs_reading_app_shell(src: str) -> set[str]:
+    names: set[str] = set()
+    for part in re.split(r"(?=\bstruct\s+\w+)", src):
+        m = re.match(r"struct\s+(\w+)", part)
+        if m and re.search(r"@Environment\(\s*AppShellModel\s*\.\s*self\s*\)", part):
+            names.add(m.group(1))
+    return names
+
+
+def check_presented_shell_environment(views: dict[str, str]) -> list[str]:
+    """A view presented in a sheet or fullScreenCover that reads `@Environment(AppShellModel.self)`
+    must receive `.environment(shell)` at the presentation site (SwiftUI does not always inherit
+    `@Observable` environment objects into presented content; 37c3bcd crashed on the gear)."""
+    errs: list[str] = []
+    cleaned = {path: blank(src) for path, src in views.items()}
+    readers: dict[str, str] = {}
+    for path, c in cleaned.items():
+        for name in _structs_reading_app_shell(c):
+            readers[name] = path
+    if not readers:
+        return errs
+    for path, c in cleaned.items():
+        for body in _presentation_contents(c):
+            for name in readers:
+                if re.search(rf"\b{re.escape(name)}\s*\(", body) and ".environment(shell)" not in body:
+                    errs.append(
+                        f"{path}: {name} is presented in a sheet/fullScreenCover and reads "
+                        "@Environment(AppShellModel.self); inject .environment(shell) on the presented content"
+                    )
+    return errs
+
+
 def check_settings_gear(views: dict[str, str]) -> list[str]:
     """Every tab root shows the ONE shared Settings gear, and ONE sheet (owned by RootView) opens Settings."""
     errs: list[str] = []
@@ -654,12 +728,23 @@ def check_settings_gear(views: dict[str, str]) -> list[str]:
         if re.search(r"gearshape|\bSettingsView\(|showingSettings\b", c):
             errs.append(f"{path}: no local gear or Settings sheet here; use .settingsGearToolbar() (RootView presents Settings)")
     root = next((c for path, c in cleaned.items() if path.endswith("RootView.swift")), "")
-    if not re.search(r"\.sheet\(isPresented: Bindable\(shell\)\.showingSettings\)[^{]*\{\s*SettingsView\(\)", root):
-        errs.append("RootView.swift: present the one Settings sheet from AppShellModel.showingSettings")
+    if not re.search(
+        r"\.sheet\(isPresented: \$shell\.showingSettings\)[^{]*\{\s*SettingsView\(\)\s*\.environment\(shell\)",
+        root,
+    ):
+        errs.append("RootView.swift: present the one Settings sheet from $shell.showingSettings and inject .environment(shell)")
+    settings = next((c for path, c in cleaned.items() if path.endswith("SettingsView.swift")), "")
+    if settings:
+        if "showingSettings = false" not in settings:
+            errs.append("SettingsView.swift: Done must set shell.showingSettings = false (the sheet binding dismisses)")
+        if re.search(r"\bdismiss\s*\(", settings):
+            errs.append("SettingsView.swift: Done must only set showingSettings = false; do not also call dismiss()")
     for path, c in cleaned.items():
         if "SettingsView(" in c and not path.endswith(("RootView.swift", "SettingsView.swift")):
             errs.append(f"{path}: only RootView presents SettingsView (one sheet for every tab)")
+    errs += check_presented_shell_environment(views)
     return errs
+
 
 
 GOOD_GEAR = """
@@ -677,9 +762,26 @@ GOOD_GEAR_ROOT = """
 struct RootView: View {
     var body: some View {
         VStack { }
-            .sheet(isPresented: Bindable(shell).showingSettings) {
+            .sheet(isPresented: $shell.showingSettings) {
                 SettingsView()
+                    .environment(shell)
             }
+    }
+}
+"""
+
+GOOD_SETTINGS = """
+struct SettingsView: View {
+    @Environment(AppShellModel.self) private var shell
+    var body: some View {
+        NavigationStack {
+            List { }
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { shell.showingSettings = false }
+                    }
+                }
+        }
     }
 }
 """
@@ -1010,8 +1112,37 @@ struct DriveDetailView {
         "GhostLane/Views/MarkersView.swift": "struct MarkersView { var body: some View { List {}.settingsGearToolbar() } }",
         "GhostLane/Views/DriveView.swift": GOOD_DRIVE,
         "GhostLane/Views/RootView.swift": GOOD_GEAR_ROOT,
+        "GhostLane/Views/SettingsView.swift": GOOD_SETTINGS,
     }
     expect("gear good", check_settings_gear(gear_views), None)
+    expect("gear sheet missing environment", check_settings_gear({**gear_views, "GhostLane/Views/RootView.swift": """
+struct RootView: View {
+    var body: some View {
+        VStack { }
+            .sheet(isPresented: $shell.showingSettings) {
+                SettingsView()
+            }
+    }
+}
+"""}), "inject .environment(shell)")
+    expect("gear root bindable leftover", check_settings_gear({**gear_views, "GhostLane/Views/RootView.swift": """
+struct RootView: View {
+    var body: some View {
+        VStack { }
+            .sheet(isPresented: Bindable(shell).showingSettings) {
+                SettingsView()
+                    .environment(shell)
+            }
+    }
+}
+"""}), "$shell.showingSettings")
+    expect("settings still dismisses", check_settings_gear({**gear_views, "GhostLane/Views/SettingsView.swift":
+           GOOD_SETTINGS.replace("shell.showingSettings = false",
+                                 "shell.showingSettings = false; dismiss()")}),
+           "do not also call dismiss()")
+    expect("settings missing flag write", check_settings_gear({**gear_views, "GhostLane/Views/SettingsView.swift":
+           GOOD_SETTINGS.replace("shell.showingSettings = false", "showingTutorial = false")}),
+           "showingSettings = false")
     expect("gear missing on a tab", check_settings_gear({**gear_views, "GhostLane/Views/PlanView.swift":
            "struct PlanView { var body: some View { List {} } }"}), "PlanView.swift: every tab root needs the shared Settings gear")
     expect("gear local on a tab", check_settings_gear({**gear_views, "GhostLane/Views/RoutesView.swift":

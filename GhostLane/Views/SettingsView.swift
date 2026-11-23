@@ -5,7 +5,6 @@ import SwiftUI
 /// rest of the app already reads, so a change applies everywhere at once.
 /// Ghost Lap has no units preference (distances follow the phone's region), so there is no units row.
 struct SettingsView: View {
-    @Environment(\.dismiss) private var dismiss
     @Environment(AppShellModel.self) private var shell
     @Environment(DriveCoordinator.self) private var coordinator
     @AppStorage(AppMode.storageKey) private var modeRaw: String = ""
@@ -88,11 +87,9 @@ struct SettingsView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
-                        // Set the RootView binding directly. `dismiss()` alone can no-op when the
-                        // presenting tree is being refreshed, so the Settings sheet stays up
-                        // (test15 on Plan in 6b047c9070ca544c405e21b5).
+                        // `$shell.showingSettings` is the only source of truth for this sheet.
+                        // Writing false dismisses it; do not also call dismiss().
                         shell.showingSettings = false
-                        dismiss()
                     }
                 }
             }

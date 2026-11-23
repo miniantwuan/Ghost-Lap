@@ -112,6 +112,7 @@ struct RootView: View {
     }
 
     var body: some View {
+        @Bindable var shell = shell
         // Custom container only — no system `TabView`, so iOS 26 cannot draw a second Liquid Glass tab bar.
         // A VStack, not a safeAreaInset: the tab roots' frames END at the top of the band, so no screen (Drive's
         // Stop and marker stack, the drive detail's scroll view) depends on an inset propagating through a
@@ -171,8 +172,13 @@ struct RootView: View {
             TutorialView { tutorialShown.wrappedValue = false }
         }
         // The one Settings sheet, opened by the gear on every tab root (`SettingsGearButton`).
-        .sheet(isPresented: Bindable(shell).showingSettings) {
+        // `$shell.showingSettings` is the single source of truth. The sheet content is given the
+        // same AppShellModel instance as the gear: without `.environment(shell)`, SettingsView's
+        // `@Environment(AppShellModel.self)` is missing and the app crashes on open (37c3bcd,
+        // Codemagic 6b048782544e9cf6188b8502: gear tap then "Unable to monitor animations").
+        .sheet(isPresented: $shell.showingSettings) {
             SettingsView()
+                .environment(shell)
         }
         .alert(LocationAccessPolicy.settingsPromptTitle, isPresented: $showLocationAlert) {
             Button("Open Settings") { coordinator.allowLocationTapped() }
