@@ -21,9 +21,9 @@ final class AppModeTests: XCTestCase {
         XCTAssertEqual(AppMode.onFoot.switchActionName, "Switch to Walk/Run")
         XCTAssertEqual(AppMode.track.freeTitle, "Free session")
         XCTAssertEqual(AppMode.drive.freeTitle, "Free drive")
-        XCTAssertEqual(AppMode.onFoot.freeTitle, "Free walk/run")
-        XCTAssertEqual(AppMode.onFoot.noun(count: 1), "walk/run")
-        XCTAssertEqual(AppMode.onFoot.noun(count: 3), "walks/runs")
+        XCTAssertEqual(AppMode.onFoot.freeTitle, "Free walk")
+        XCTAssertEqual(AppMode.onFoot.noun(count: 1), "walk")
+        XCTAssertEqual(AppMode.onFoot.noun(count: 3), "walks")
         XCTAssertEqual(AppMode.track.noun(count: 1), "session")
     }
 

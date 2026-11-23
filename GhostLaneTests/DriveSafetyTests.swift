@@ -24,7 +24,7 @@ final class DriveSafetyTests: XCTestCase {
     func testRoutesLockedWhileDriveActive() {
         XCTAssertFalse(DriveSafety.canEditRoutes(driveActive: true))
         XCTAssertTrue(DriveSafety.canEditRoutes(driveActive: false))
-        XCTAssertTrue(DriveSafety.routesLockedMessage.contains("Pull over"))
+        XCTAssertTrue(DriveSafety.routesLockedMessage(for: .drive).contains("Pull over"))
     }
 
     func testStatusNoticeExpiresAfterSixSeconds() {
@@ -84,7 +84,7 @@ final class DriveSafetyTests: XCTestCase {
         XCTAssertTrue(StoreRecoveryPolicy.bannerText.contains("look empty"))
         XCTAssertTrue(StoreRecoveryPolicy.bannerText.contains("nothing you record now will be kept"))
         XCTAssertTrue(StoreRecoveryPolicy.bannerText.contains("left untouched"))
-        XCTAssertFalse(StoreRecoveryPolicy.cannotStartMessage.isEmpty)
+        XCTAssertFalse(StoreRecoveryPolicy.cannotStartMessage(for: .drive).isEmpty)
     }
 
     // MARK: Manual Stop away from the pin: Save anyway (open item)
@@ -104,7 +104,7 @@ final class DriveSafetyTests: XCTestCase {
     func testStopHalfwayOffersSaveAnyway() {
         let c = policy.completion(duration: 700, points: line(to: 0.5), route: route, typicalDuration: 1300)
         XCTAssertEqual(policy.stopDecision(c), .offerSaveAnyway(.didNotReachDestination))
-        XCTAssertFalse(DriveRejectReason.didNotReachDestination.offerTitle.isEmpty)
+        XCTAssertFalse(DriveRejectReason.didNotReachDestination.offerTitle(for: .drive).isEmpty)
     }
 
     func testStopWithNoTrackOrImpossibleSpeedIsDiscarded() {
@@ -193,6 +193,6 @@ final class DriveSafetyTests: XCTestCase {
     }
 
     func testEditorClosedMessage() {
-        XCTAssertTrue(DriveSafety.editorClosedMessage.contains("Unsaved edits were not kept"))
+        XCTAssertTrue(DriveSafety.editorClosedMessage(for: .drive).contains("Unsaved edits were not kept"))
     }
 }

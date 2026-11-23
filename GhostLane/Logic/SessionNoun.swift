@@ -1,0 +1,210 @@
+import Foundation
+
+/// User-facing words for a timed session, from the session's own mode (not the current tab).
+///
+/// Walk/Run is one app mode. When the stored activity is known, the noun is "walk" or "run". When only
+/// `AppMode.onFoot` is known, this uses "walk", matching how new on-foot sessions are stored. Track uses
+/// "session". The Drive tab's name and drive-only features stay "drive".
+enum SessionNoun {
+    // MARK: Words
+
+    /// Lowercase singular: "drive", "walk", "run", "session".
+    static func singular(_ mode: ActivityMode) -> String {
+        switch mode {
+        case .drive: return "drive"
+        case .walk: return "walk"
+        case .run: return "run"
+        case .track: return "session"
+        }
+    }
+
+    /// `AppMode.onFoot` uses "walk" (new on-foot sessions are stored as walk).
+    static func singular(_ mode: AppMode) -> String { singular(mode.activity) }
+
+    /// "drives", "walks", "runs", "sessions".
+    static func plural(_ mode: ActivityMode) -> String { singular(mode) + "s" }
+
+    static func plural(_ mode: AppMode) -> String { plural(mode.activity) }
+
+    private static func capped(_ word: String) -> String {
+        word.prefix(1).uppercased() + word.dropFirst()
+    }
+
+    /// "Drive", "Walk", "Run", "Session".
+    static func capitalized(_ mode: ActivityMode) -> String { capped(singular(mode)) }
+
+    static func capitalized(_ mode: AppMode) -> String { capitalized(mode.activity) }
+
+    /// "Free drive", "Free walk", "Free run", "Free session".
+    static func freeTitle(_ mode: ActivityMode) -> String { "Free \(singular(mode))" }
+
+    static func freeTitle(_ mode: AppMode) -> String { freeTitle(mode.activity) }
+
+    // MARK: Stop, discard, save
+
+    static func discardThis(_ mode: ActivityMode) -> String { "Discard this \(singular(mode))?" }
+
+    static func discard(_ mode: ActivityMode) -> String { "Discard \(singular(mode))" }
+
+    static func discardEllipsis(_ mode: ActivityMode) -> String { "Discard \(singular(mode))..." }
+
+    static func keepGoing(_ mode: ActivityMode) -> String {
+        switch mode {
+        case .drive: return "Keep driving"
+        case .walk: return "Keep walking"
+        case .run: return "Keep running"
+        case .track: return "Keep going"
+        }
+    }
+
+    static func saved(_ mode: ActivityMode) -> String { "\(capitalized(mode)) saved" }
+
+    static func deleteThis(_ mode: ActivityMode) -> String { "Delete this \(singular(mode))?" }
+
+    static func delete(_ mode: ActivityMode) -> String { "Delete \(singular(mode))" }
+
+    static func removedFromHistory(_ mode: ActivityMode) -> String {
+        "This \(singular(mode)) will be removed from History."
+    }
+
+    // MARK: Maps, charts, History
+
+    static func noRouteMap(_ mode: ActivityMode) -> String { "No route map for this \(singular(mode))." }
+
+    static func whole(_ mode: ActivityMode) -> String { "Whole \(singular(mode))" }
+
+    static func showsWholeAgain(_ mode: ActivityMode) -> String {
+        "Shows the whole \(singular(mode)) and its numbers again"
+    }
+
+    static func zoomsToFull(_ mode: ActivityMode) -> String {
+        "Zooms the map back out to the full \(singular(mode))"
+    }
+
+    static func liveMap(_ mode: ActivityMode) -> String { "Live \(singular(mode)) map" }
+
+    static func sortCurrently(_ mode: ActivityMode, sortTitle: String) -> String {
+        "Sort \(plural(mode)), currently \(sortTitle)"
+    }
+
+    /// Empty History for this app mode. The Drive sentence keeps auto-detect; other modes point at their tab.
+    static func emptyHistory(appMode: AppMode) -> String {
+        switch appMode {
+        case .drive:
+            return "No drives yet. Start one from the Drive tab, or leave your start area with auto-detect on."
+        case .onFoot:
+            return "No walks yet. Start one from the Walk/Run tab."
+        case .track:
+            return "No sessions yet. Start one from the Track tab."
+        }
+    }
+
+    static func durationChartEmpty(_ mode: ActivityMode) -> String {
+        "\(capitalized(mode)) duration chart. No \(plural(mode)) yet."
+    }
+
+    static func durationChartByDeparture(_ mode: ActivityMode, count: Int) -> String {
+        "\(capitalized(mode)) duration by departure time, \(count) \(count == 1 ? singular(mode) : plural(mode)). Ghost is a plus, weekdays are circles, weekends are diamonds."
+    }
+
+    static func durationChartOverTime(_ mode: ActivityMode, count: Int) -> String {
+        "\(capitalized(mode)) duration over time, \(count) \(count == 1 ? singular(mode) : plural(mode)). Ghost is a plus; other \(plural(mode)) are circles."
+    }
+
+    // MARK: Route editor, Routes, segments
+
+    static func detectStartAndEnd(_ mode: ActivityMode) -> String {
+        "Detect \(singular(mode)) start and end"
+    }
+
+    static func splitsOnSummary(_ mode: ActivityMode) -> String {
+        "Splits on a \(singular(mode)) summary, versus your ghost if you have one."
+    }
+
+    static func autoDetectFooter(_ mode: ActivityMode) -> String {
+        "A \(singular(mode)) starts when you leave the start circle and ends when you enter the destination circle, only while Ghost Lap is open."
+    }
+
+    static func historyNote(_ mode: ActivityMode) -> String {
+        "Past \(plural(mode)) stay on this route and keep their times. If you move the start or destination a long way, old runs may no longer match the new commute, but they are not deleted or unmarked."
+    }
+
+    static func deletesSavedOnRoute(_ mode: ActivityMode) -> String {
+        "This also deletes the \(plural(mode)) saved on this route."
+    }
+
+    static func removedFromEvery(_ mode: ActivityMode, name: String) -> String {
+        "\(name) will be removed from every \(singular(mode))."
+    }
+
+    static func pinOnLine(_ mode: ActivityMode) -> String {
+        "Pin needs to be on the \(singular(mode))'s line."
+    }
+
+    static func segmentIntro(_ mode: ActivityMode) -> String {
+        "Time any stretch of road. Ghost Lap times every \(singular(mode)) that passes through it, so you can see which way is fastest."
+    }
+
+    // MARK: Cancel / reject / lock
+
+    static func cancelledReturnedToStart(_ mode: ActivityMode) -> String {
+        "\(capitalized(mode)) cancelled: you came back to the start, so it looked like a false start. Nothing was saved."
+    }
+
+    static func cancelledNoProgress(_ mode: ActivityMode) -> String {
+        "\(capitalized(mode)) cancelled: you never got far from the start. Nothing was saved."
+    }
+
+    static func cancelledTooLong(_ mode: ActivityMode) -> String {
+        "\(capitalized(mode)) cancelled: it ran far longer than this route normally takes. Nothing was saved."
+    }
+
+    static func endedTrackingGap(_ mode: ActivityMode) -> String {
+        "\(capitalized(mode)) ended: Ghost Lap got no GPS for more than 5 minutes, so the run has a hole in it. Nothing was saved."
+    }
+
+    static func notSavedNoTrack(_ mode: ActivityMode) -> String {
+        "\(capitalized(mode)) not saved: no GPS track was recorded."
+    }
+
+    static func notSavedDidNotReach(_ mode: ActivityMode) -> String {
+        "\(capitalized(mode)) not saved: it did not reach the destination."
+    }
+
+    static func notSavedTooLittle(_ mode: ActivityMode) -> String {
+        "\(capitalized(mode)) not saved: it covered too little of the route."
+    }
+
+    static func notSavedTooShort(_ mode: ActivityMode) -> String {
+        "\(capitalized(mode)) not saved: it was far shorter than this route normally takes."
+    }
+
+    static func notSavedTooFast(_ mode: ActivityMode) -> String {
+        "\(capitalized(mode)) not saved: the GPS track did not add up (too fast)."
+    }
+
+    /// Title of the "Save anyway?" question when a route session covered too little of the route.
+    static func coveredTooLittle(_ mode: ActivityMode) -> String {
+        "This \(singular(mode)) covered too little of the route."
+    }
+
+    static func pullOverToDiscard(_ mode: ActivityMode) -> String {
+        "Pull over to discard this \(singular(mode))."
+    }
+
+    static func routesLocked(_ mode: ActivityMode) -> String {
+        "Pull over to edit routes. Routes are locked while a \(singular(mode)) is being timed."
+    }
+
+    static func editorClosed(_ mode: ActivityMode) -> String {
+        "A \(singular(mode)) started, so the route editor was closed. Unsaved edits were not kept."
+    }
+
+    static func cannotStart(_ mode: ActivityMode) -> String {
+        "\(capped(plural(mode))) cannot be started while Ghost Lap is running without its saved data: nothing would be kept."
+    }
+
+    static func routeDeletedNotSaved(_ mode: ActivityMode) -> String {
+        "Route was deleted, so this \(singular(mode)) wasn't saved."
+    }
+}

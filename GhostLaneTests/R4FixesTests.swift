@@ -75,7 +75,7 @@ final class R4FixesTests: XCTestCase {
         XCTAssertTrue(DriveSafety.canDiscard(speed: 1.9, fixAge: 3))
         XCTAssertTrue(DriveSafety.canDiscard(speed: 15, fixAge: 11))     // stale fix: not "moving"
         XCTAssertTrue(DriveSafety.canDiscard(speed: nil, fixAge: nil))
-        XCTAssertTrue(DriveSafety.pullOverToDiscardMessage.hasPrefix("Pull over"))
+        XCTAssertTrue(DriveSafety.pullOverToDiscardMessage(for: .drive).hasPrefix("Pull over"))
     }
 
     // MARK: M4 old default store

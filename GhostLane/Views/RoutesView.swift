@@ -49,7 +49,7 @@ struct RoutesView: View {
                     }
                     .disabled(locked)
                     .accessibilityHint(locked
-                                       ? "Routes are locked while a drive is being timed"
+                                       ? "Routes are locked while a \(SessionNoun.singular(coordinator.sessionMode)) is being timed"
                                        : "Opens the editor for this route")
                     .listRowBackground(Theme.card)
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -76,7 +76,7 @@ struct RoutesView: View {
                     }
                 }
                 Section("Segments") {
-                    Text(SegmentCopy.explanation)
+                    Text(SegmentCopy.explanation(for: mode))
                         .font(.footnote)
                         .foregroundStyle(Theme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -117,7 +117,7 @@ struct RoutesView: View {
                 Button("Delete route", role: .destructive) { delete(route) }
                 Button("Cancel", role: .cancel) {}
             } message: { _ in
-                Text("This also deletes the drives saved on this route.")
+                Text(SessionNoun.deletesSavedOnRoute(mode))
             }
             // Settings gear at the top left (same on every tab; the sheet is presented by RootView).
             .settingsGearToolbar()
@@ -159,8 +159,8 @@ struct RoutesView: View {
             }
             .optionalTopInset(enabled: locked) {
                 Text(editorClosedByDrive
-                     ? DriveSafety.routesLockedMessage + " " + DriveSafety.editorClosedMessage
-                     : DriveSafety.routesLockedMessage)
+                     ? DriveSafety.routesLockedMessage(for: coordinator.sessionMode) + " " + DriveSafety.editorClosedMessage(for: coordinator.sessionMode)
+                     : DriveSafety.routesLockedMessage(for: coordinator.sessionMode))
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(Theme.textPrimary)
                     .padding(10)

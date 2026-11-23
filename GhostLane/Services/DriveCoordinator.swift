@@ -29,6 +29,8 @@ struct DriveResult: Identifiable {
     var driveID: UUID? = nil
     /// Track mode: the session's best lap (`wasBest` / `previousBest` are then about laps too).
     var bestLap: TimeInterval? = nil
+    /// The finished session's mode, for "Walk saved" / "Drive saved" on the summary fallback.
+    var activity: ActivityMode = .drive
 }
 
 /// A manual Stop away from the destination: waiting for the driver to choose "Save anyway", "Discard" or "Keep driving".
@@ -613,7 +615,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             runMode = .drive
         }
         guard StoreRecoveryPolicy.canStartDrive(storeIsTemporary: storeIsTemporary) else {
-            statusMessage = StoreRecoveryPolicy.cannotStartMessage
+            statusMessage = StoreRecoveryPolicy.cannotStartMessage(for: runMode)
             return
         }
         statusMessage = nil
@@ -670,7 +672,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         var runMode = mode.map { $0.isSelectable ? $0 : .drive } ?? selectedMode
         if runMode == .track { runMode = .drive }
         guard StoreRecoveryPolicy.canStartDrive(storeIsTemporary: storeIsTemporary) else {
-            statusMessage = StoreRecoveryPolicy.cannotStartMessage
+            statusMessage = StoreRecoveryPolicy.cannotStartMessage(for: runMode)
             return
         }
         statusMessage = nil
@@ -731,7 +733,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             let wasBest = drive.countsTowardGhost(in: mode) && (prior == nil || duration < (prior?.best ?? .infinity))
             lastResult = DriveResult(routeName: route.name, duration: duration, wasBest: wasBest,
                                      previousBest: prior?.best, average: prior?.average, autoStarted: false,
-                                     note: drive.savedAnyway ? DrivePolicy.saveAnywayNote : nil, driveID: drive.id)
+                                     note: drive.savedAnyway ? DrivePolicy.saveAnywayNote : nil, driveID: drive.id, activity: mode)
             statusMessage = "Saved under \u{201C}\(route.name)\u{201D}: it started and ended at that route's start and destination."
         } else {
             try? container.mainContext.save()
@@ -787,7 +789,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         }
 
         guard let container, let route = fetchRoute(id: state.routeID) else {
-            statusMessage = "Route was deleted, so this drive wasn't saved."
+            statusMessage = SessionNoun.routeDeletedNotSaved(state.mode)
             return
         }
 
@@ -817,7 +819,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         var savedAnyway = false
         if case .rejected(let why) = verdict {
             guard forceSave, DrivePolicy.canSaveAnyway(why) else {
-                statusMessage = why.message
+                statusMessage = why.message(for: mode)
                 // Also shown in the snackbar by the report button, so it is seen without scrolling.
                 return
             }
@@ -870,7 +872,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
                                  previousBest: priorStats?.best, average: priorStats?.average,
                                  autoStarted: state.autoStarted,
                                  note: savedAnyway ? DrivePolicy.saveAnywayNote : nil,
-                                 driveID: drive.id)
+                                 driveID: drive.id, activity: mode)
         if let reason { statusMessage = reason }
     }
 
@@ -966,7 +968,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         DriveFiling.file(drive, under: route, context: container.mainContext)
         lastResult = DriveResult(routeName: route.name, duration: drive.duration, wasBest: route.stats(for: drive.activity)?.bestID == drive.id,
                                  previousBest: nil, average: nil, autoStarted: drive.wasAutoStarted,
-                                 note: drive.savedAnyway ? DrivePolicy.saveAnywayNote : nil, driveID: drive.id)
+                                 note: drive.savedAnyway ? DrivePolicy.saveAnywayNote : nil, driveID: drive.id, activity: drive.activity)
     }
 
     /// "Save as new route": saved like "Save anyway", then the new-route sheet opens for it (Keep leaves it here).
@@ -1048,11 +1050,12 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         guard active != nil else { return true }
         if byUser, isMovingNow {
             stopOffer = nil
-            reportNotice = ReportNotice(kind: .refused, message: DriveSafety.pullOverToDiscardMessage)
+            reportNotice = ReportNotice(kind: .refused, message: DriveSafety.pullOverToDiscardMessage(for: sessionMode))
             return false
         }
+        let mode = sessionMode
         endActiveDriveState()
-        if let reason { statusMessage = reason.message }
+        if let reason { statusMessage = reason.message(for: mode) }
         stopTrackingIfIdle()
         return true
     }
@@ -1205,7 +1208,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         // Waiting for A is not a tracking gap and not away, even if the last fix is old.
         if !state.waitingForStart, policy.trackingGapExceeded(silence) {
             storage?.deleteActiveDrive()
-            statusMessage = DriveCancelReason.trackingGap.message
+            statusMessage = DriveCancelReason.trackingGap.message(for: state.mode)
             return
         }
         // A shorter true-background absence is handled by `applyReturn` below, only if the snapshot
@@ -1765,7 +1768,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         lastResult = DriveResult(routeName: route.name, duration: duration, wasBest: wasBest,
                                  previousBest: priorStats?.best, average: priorStats?.average,
                                  autoStarted: state.autoStarted, driveID: drive.id,
-                                 bestLap: LapStats.best(drive.laps)?.duration)
+                                 bestLap: LapStats.best(drive.laps)?.duration, activity: mode)
     }
 
     private func feedLapTimer(_ point: BreadcrumbPoint, state: ActiveDriveState) {
@@ -1826,7 +1829,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         lastResult = DriveResult(routeName: route.name, duration: duration,
                                  wasBest: prior == nil || sessionBest.duration < (prior ?? .infinity),
                                  previousBest: prior, average: nil, autoStarted: false,
-                                 driveID: drive.id, bestLap: sessionBest.duration)
+                                 driveID: drive.id, bestLap: sessionBest.duration, activity: .track)
     }
 
     private static func fixSample(_ loc: CLLocation) -> FixSample {

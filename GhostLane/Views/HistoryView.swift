@@ -115,7 +115,7 @@ struct HistoryView: View {
                         .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 8, trailing: 16))
 
                         DurationChart(drives: modeDrives.filter { $0.countsTowardGhost(in: statsMode) },
-                                      mode: chartMode, bestID: stats.bestID)
+                                      mode: chartMode, bestID: stats.bestID, activity: statsMode)
                             .listRowBackground(Color.clear)
                     }
                 }
@@ -165,18 +165,18 @@ struct HistoryView: View {
         }
         .ghostList()
         .tabRootScrollMargin()
-        .confirmationDialog("Delete this drive?",
+        .confirmationDialog(SessionNoun.deleteThis(pendingDelete?.activity ?? appMode.activity),
                             isPresented: Binding(get: { pendingDelete != nil },
                                                  set: { if !$0 { pendingDelete = nil } }),
                             titleVisibility: .visible,
                             presenting: pendingDelete) { drive in
-            Button("Delete drive", role: .destructive) {
+            Button(SessionNoun.delete(drive.activity), role: .destructive) {
                 modelContext.delete(drive)
                 try? modelContext.save()
             }
             Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("This drive will be removed from History.")
+        } message: { drive in
+            Text(SessionNoun.removedFromHistory(drive.activity))
         }
             }
     }
@@ -199,18 +199,12 @@ struct HistoryView: View {
             .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
             .contentShape(Rectangle())
         }
-        .accessibilityLabel("Sort drives, currently \(sort.title)")
+        .accessibilityLabel(SessionNoun.sortCurrently(appMode.activity, sortTitle: sort.title))
         .accessibilityHint("Newest, oldest, fastest, slowest, or earliest leave time of day")
     }
 
     private func emptyListCopy(_ mode: ActivityMode) -> String {
-        if mode.isTrack {
-            return "No sessions yet. Start one from the Track tab."
-        }
-        if appMode == .drive {
-            return "No drives yet. Start one from the Drive tab, or leave your start area with auto-detect on."
-        }
-        return "No \(appMode.noun(count: 2)) yet. Start one from the Drive tab."
+        SessionNoun.emptyHistory(appMode: mode.appMode)
     }
 
     /// Track stats are per lap (best / average / worst lap, tenths); every other mode is per run.
@@ -305,6 +299,7 @@ struct DurationChart: View {
     let drives: [Drive]
     let mode: HistoryView.ChartMode
     let bestID: UUID
+    var activity: ActivityMode = .drive
     /// 180 pt leaves the All-drives header and at least one drive row above the banner on a 6.1-inch
     /// screen. 268 pt ended the visible area at the header once the banner took real height (8c851ce).
     @ScaledMetric(relativeTo: .body) private var chartHeight: CGFloat = 180
@@ -317,11 +312,11 @@ struct DurationChart: View {
         let isBest: Bool
         let dayType: String
 
-        func series(for mode: HistoryView.ChartMode) -> String {
+        func series(for mode: HistoryView.ChartMode, activity: ActivityMode) -> String {
             if isBest { return "Ghost" }
             switch mode {
             case .timeOfDay: return dayType
-            case .overTime: return "Drive"
+            case .overTime: return SessionNoun.capitalized(activity)
             }
         }
     }
@@ -350,8 +345,8 @@ struct DurationChart: View {
             Chart(dots) { dot in
                 PointMark(x: .value("Departure hour", dot.hourOfDay),
                           y: .value("Duration (min)", dot.minutes))
-                    .foregroundStyle(by: .value("Kind", dot.series(for: mode)))
-                    .symbol(by: .value("Kind", dot.series(for: mode)))
+                    .foregroundStyle(by: .value("Kind", dot.series(for: mode, activity: activity)))
+                    .symbol(by: .value("Kind", dot.series(for: mode, activity: activity)))
                     .symbolSize(dot.isBest ? 140 : 60)
             }
             .chartForegroundStyleScale([
@@ -382,8 +377,8 @@ struct DurationChart: View {
             Chart(dots) { dot in
                 PointMark(x: .value("Date", dot.date),
                           y: .value("Duration (min)", dot.minutes))
-                    .foregroundStyle(by: .value("Kind", dot.series(for: mode)))
-                    .symbol(by: .value("Kind", dot.series(for: mode)))
+                    .foregroundStyle(by: .value("Kind", dot.series(for: mode, activity: activity)))
+                    .symbol(by: .value("Kind", dot.series(for: mode, activity: activity)))
                     .symbolSize(dot.isBest ? 140 : 60)
                 LineMark(x: .value("Date", dot.date),
                          y: .value("Duration (min)", dot.minutes))
@@ -392,11 +387,11 @@ struct DurationChart: View {
             }
             .chartForegroundStyleScale([
                 "Ghost": Theme.good,
-                "Drive": Theme.accent
+                SessionNoun.capitalized(activity): Theme.accent
             ])
             .chartSymbolScale([
                 "Ghost": BasicChartSymbolShape.plus,
-                "Drive": BasicChartSymbolShape.circle
+                SessionNoun.capitalized(activity): BasicChartSymbolShape.circle
             ])
             .chartLegend(position: .bottom, alignment: .leading)
             .chartYScale(domain: minY...maxY)
@@ -410,12 +405,12 @@ struct DurationChart: View {
 
     private var chartAccessibilityLabel: String {
         let n = dots.count
-        if n == 0 { return "Drive duration chart. No drives yet." }
+        if n == 0 { return SessionNoun.durationChartEmpty(activity) }
         switch mode {
         case .timeOfDay:
-            return "Drive duration by departure time, \(n) drive\(n == 1 ? "" : "s"). Ghost is a plus, weekdays are circles, weekends are diamonds."
+            return SessionNoun.durationChartByDeparture(activity, count: n)
         case .overTime:
-            return "Drive duration over time, \(n) drive\(n == 1 ? "" : "s"). Ghost is a plus; other drives are circles."
+            return SessionNoun.durationChartOverTime(activity, count: n)
         }
     }
 }

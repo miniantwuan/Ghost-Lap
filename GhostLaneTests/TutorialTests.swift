@@ -9,7 +9,7 @@ final class TutorialTests: XCTestCase {
         XCTAssertEqual(Tutorial.cards.count, 4)
         XCTAssertEqual(Tutorial.cards.map(\.id), [0, 1, 2, 3])
         XCTAssertTrue(Tutorial.cards[0].title.contains("Start"))
-        XCTAssertTrue(Tutorial.cards[0].body.contains("Free drive"))
+        XCTAssertTrue(Tutorial.cards[0].body.contains("go free"))
         XCTAssertTrue(Tutorial.cards[1].title.contains("ghost"))
         XCTAssertTrue(Tutorial.cards[2].title.contains("Hold the center tab"))
         XCTAssertTrue(Tutorial.cards[3].title.contains("markers"))

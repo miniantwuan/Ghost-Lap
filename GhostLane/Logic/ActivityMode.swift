@@ -60,16 +60,9 @@ enum ActivityMode: String, CaseIterable, Identifiable, Codable {
         }
     }
 
-    /// "drive"/"drives", "walk"/"walks", "run"/"runs", for counts.
+    /// "drive"/"drives", "walk"/"walks", "run"/"runs", "session"/"sessions" (`SessionNoun`).
     func noun(count: Int) -> String {
-        let one: String
-        switch self {
-        case .drive: one = "drive"
-        case .walk: one = "walk"
-        case .run: one = "run"
-        case .track: one = "session"
-        }
-        return count == 1 ? one : one + "s"
+        count == 1 ? SessionNoun.singular(self) : SessionNoun.plural(self)
     }
 
     // MARK: The shared predicate

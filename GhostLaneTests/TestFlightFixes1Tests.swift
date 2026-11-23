@@ -73,8 +73,8 @@ final class TestFlightFixes1Tests: XCTestCase {
     }
 
     func testHistoryNoteExplainsPastDrivesStay() {
-        XCTAssertTrue(RouteEditPolicy.historyNote.localizedCaseInsensitiveContains("past drives"))
-        XCTAssertTrue(RouteEditPolicy.historyNote.localizedCaseInsensitiveContains("keep their times"))
-        XCTAssertTrue(RouteEditPolicy.historyNote.localizedCaseInsensitiveContains("not deleted"))
+        XCTAssertTrue(RouteEditPolicy.historyNote(for: .drive).localizedCaseInsensitiveContains("past drives"))
+        XCTAssertTrue(RouteEditPolicy.historyNote(for: .drive).localizedCaseInsensitiveContains("keep their times"))
+        XCTAssertTrue(RouteEditPolicy.historyNote(for: .drive).localizedCaseInsensitiveContains("not deleted"))
     }
 }

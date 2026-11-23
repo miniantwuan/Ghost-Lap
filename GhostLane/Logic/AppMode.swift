@@ -49,24 +49,13 @@ enum AppMode: String, CaseIterable, Identifiable, Codable {
         }
     }
 
-    /// "drive"/"drives", "walk/run"/"walks/runs", "session"/"sessions".
+    /// "drive"/"drives", "walk"/"walks", "session"/"sessions" (`SessionNoun`; on foot uses "walk").
     func noun(count: Int) -> String {
-        let one: String
-        switch self {
-        case .drive: one = "drive"
-        case .onFoot: one = "walk/run"
-        case .track: one = "session"
-        }
-        if count == 1 { return one }
-        switch self {
-        case .drive: return "drives"
-        case .onFoot: return "walks/runs"
-        case .track: return "sessions"
-        }
+        count == 1 ? SessionNoun.singular(self) : SessionNoun.plural(self)
     }
 
-    /// First chip on the Drive tab: "Free drive", "Free walk/run", "Free session".
-    var freeTitle: String { "Free \(noun(count: 1))" }
+    /// First chip on the Drive tab: "Free drive", "Free walk", "Free session".
+    var freeTitle: String { SessionNoun.freeTitle(self) }
 
     /// The `ActivityMode` used to start a session and to query `ModeFiltering`.
     /// On foot this is always `.walk`, so new runs are stored as `"walk"`. Runs stored as `"run"` still match.

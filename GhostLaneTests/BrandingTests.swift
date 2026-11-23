@@ -31,7 +31,7 @@ final class BrandingTests: XCTestCase {
         let copy = [
             ReportIntentSpeech.notReadyMessage,
             LocationAccessPolicy.openAppNote,
-            SegmentCopy.explanation,
+            SegmentCopy.explanation(for: .drive),
             StoreRecoveryPolicy.bannerText,
             NotCountedReason.paused.detail,
         ]

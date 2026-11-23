@@ -56,6 +56,7 @@ struct HeatmapRouteMap: View {
     var cameraRequest: HeatmapCameraRequest
     var tapsEnabled: Bool
     var showWholeDrive: Bool
+    var activity: ActivityMode = .drive
     var onTap: (GeoPoint) -> Void
     var onCameraChange: (GeoPoint) -> Void
     var onWholeDrive: () -> Void
@@ -72,7 +73,7 @@ struct HeatmapRouteMap: View {
                 onTap: onTap,
                 onCameraChange: onCameraChange)
             Button(action: onWholeDrive) {
-                Text("Whole drive")
+                Text(SessionNoun.whole(activity))
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Theme.accent)
                     .padding(.horizontal, 12)
@@ -85,8 +86,8 @@ struct HeatmapRouteMap: View {
             .opacity(showWholeDrive ? 1 : 0)
             .allowsHitTesting(showWholeDrive)
             .accessibilityHidden(!showWholeDrive)
-            .accessibilityLabel("Whole drive")
-            .accessibilityHint("Zooms the map back out to the full drive")
+            .accessibilityLabel(SessionNoun.whole(activity))
+            .accessibilityHint(SessionNoun.zoomsToFull(activity))
         }
     }
 }

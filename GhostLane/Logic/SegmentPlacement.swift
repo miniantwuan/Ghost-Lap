@@ -68,9 +68,9 @@ enum SegmentTapOutcome: Equatable {
 
 /// Shared copy for the Segments list, empty state, and placement hint.
 enum SegmentCopy {
-    static let explanation = "Time any stretch of road. Ghost Lap times every drive that passes through it, so you can see which way is fastest."
+    static func explanation(for mode: ActivityMode) -> String { SessionNoun.segmentIntro(mode) }
     static let placementHint = "Tap where the segment starts, then where it ends."
-    static let offTrack = "Pin needs to be on the drive's line."
+    static func offTrack(for mode: ActivityMode) -> String { SessionNoun.pinOnLine(mode) }
     static let tooClose = "Tap farther along the path for the end."
 }
 

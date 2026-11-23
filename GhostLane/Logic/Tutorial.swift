@@ -17,7 +17,7 @@ enum Tutorial {
     static let cards: [Card] = [
         Card(id: 0, systemImage: "point.3.connected.trianglepath.dotted",
              title: "Pick a route and press Start",
-             body: "Choose a saved route, or Free drive if you have none yet. Press Start when you leave."),
+             body: "Choose a saved route, or go free if you have none yet. Press Start when you leave."),
         Card(id: 1, systemImage: "figure.run",
              title: "Race your ghost",
              body: "Your ghost is your best run on that route. Green means you are ahead of it. Amber means you are behind."),

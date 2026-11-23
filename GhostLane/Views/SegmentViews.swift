@@ -78,7 +78,7 @@ struct DriveSegmentsSheet: View {
         NavigationStack {
             List {
                 Section {
-                    Text(SegmentCopy.explanation)
+                    Text(SegmentCopy.explanation(for: mode))
                         .font(.footnote)
                         .foregroundStyle(Theme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -130,7 +130,7 @@ struct DriveSegmentsSheet: View {
                 Button("Delete segment", role: .destructive) { delete(segment) }
                 Button("Cancel", role: .cancel) {}
             } message: { segment in
-                Text("\(segment.name) will be removed from every drive.")
+                Text(SessionNoun.removedFromEvery(mode, name: segment.name))
             }
         }
     }
@@ -284,7 +284,7 @@ struct SegmentDetailView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("\(segment.name) will be removed from every drive.")
+            Text(SessionNoun.removedFromEvery(mode, name: segment.name))
         }
     }
 

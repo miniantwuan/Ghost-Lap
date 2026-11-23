@@ -17,7 +17,7 @@ enum RouteEditPolicy {
     }
 
     /// Shown in the route editor when changing an existing route.
-    static let historyNote = "Past drives stay on this route and keep their times. If you move the start or destination a long way, old runs may no longer match the new commute, but they are not deleted or unmarked."
+    static func historyNote(for mode: ActivityMode) -> String { SessionNoun.historyNote(mode) }
 
     /// Name used for a queued return trip. Blank names fall back to "Route" so the
     /// copy is still readable if the user saves without typing one.

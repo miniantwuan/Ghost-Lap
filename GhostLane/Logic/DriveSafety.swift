@@ -22,9 +22,9 @@ enum DriveSafety {
 
     /// Routes cannot be added, edited, deleted or copied while a drive is being timed (typing while driving).
     static func canEditRoutes(driveActive: Bool) -> Bool { !driveActive }
-    static let routesLockedMessage = "Pull over to edit routes. Routes are locked while a drive is being timed."
+    static func routesLockedMessage(for mode: ActivityMode) -> String { SessionNoun.routesLocked(mode) }
     /// Added to the banner when a drive started while an editor was open (the editor closes; its draft is not kept).
-    static let editorClosedMessage = "A drive started, so the route editor was closed. Unsaved edits were not kept."
+    static func editorClosedMessage(for mode: ActivityMode) -> String { SessionNoun.editorClosed(mode) }
 
     // MARK: Stop
 
@@ -53,7 +53,7 @@ enum DriveSafety {
     }
 
     /// Shown when the driver tries to discard a drive while the car is moving (coordinator and UI share it).
-    static let pullOverToDiscardMessage = "Pull over to discard this drive."
+    static func pullOverToDiscardMessage(for mode: ActivityMode) -> String { SessionNoun.pullOverToDiscard(mode) }
 }
 
 /// How long a Drive-tab status footnote stays on screen before it is cleared (ui-audit P1-9).
@@ -144,7 +144,7 @@ enum GhostDeltaStyle {
 /// The temporary-store state (SwiftData could not open the saved data).
 enum StoreRecoveryPolicy {
     static let bannerText = "Ghost Lap could not open its saved data. Your routes and history will look empty, and nothing you record now will be kept. Your saved data was left untouched. Updating the app may fix this."
-    static let cannotStartMessage = "Drives cannot be started while Ghost Lap is running without its saved data: nothing would be kept."
+    static func cannotStartMessage(for mode: ActivityMode) -> String { SessionNoun.cannotStart(mode) }
 
     /// Shown (with the in-memory store) when the saved-data folder could not be protected or excluded from backups.
     static let insecureBannerText = "Ghost Lap could not protect its saved data on this phone (file protection or backup exclusion failed), so it is running without it. Your routes and history will look empty, and nothing you record now will be kept. Your saved data was left untouched. Updating the app may fix this."

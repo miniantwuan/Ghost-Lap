@@ -193,9 +193,9 @@ final class DrivePolicyTests: XCTestCase {
     }
 
     func testEveryReasonHasAMessage() {
-        for r in [DriveCancelReason.returnedToStart, .noProgress, .tooLong, .trackingGap] { XCTAssertFalse(r.message.isEmpty) }
+        for r in [DriveCancelReason.returnedToStart, .noProgress, .tooLong, .trackingGap] { XCTAssertFalse(r.message(for: .drive).isEmpty) }
         for r in [DriveRejectReason.noTrack, .didNotReachDestination, .tooLittleDistance, .tooShort, .impossiblyFast] {
-            XCTAssertFalse(r.message.isEmpty)
+            XCTAssertFalse(r.message(for: .drive).isEmpty)
         }
     }
 }

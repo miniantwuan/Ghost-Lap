@@ -297,7 +297,7 @@ struct DriveView: View {
             }
             .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
             .mapControlVisibility(.hidden)
-            .accessibilityLabel("Live drive map")
+            .accessibilityLabel(SessionNoun.liveMap(sessionMode))
             .accessibilityIdentifier(AccessibilityID.liveMap)
             .allowsHitTesting(false)
             .onMapCameraChange(frequency: .continuous) { context in
@@ -382,14 +382,14 @@ struct DriveView: View {
                 AccessibilityNotification.Announcement(text).post()
             }
         }
-        .confirmationDialog("Discard this drive?", isPresented: $confirmDiscard, titleVisibility: .visible) {
-            Button("Discard drive", role: .destructive) { coordinator.cancelDrive(byUser: true) }
-            Button("Keep driving", role: .cancel) {}
+        .confirmationDialog(SessionNoun.discardThis(sessionMode), isPresented: $confirmDiscard, titleVisibility: .visible) {
+            Button(SessionNoun.discard(sessionMode), role: .destructive) { coordinator.cancelDrive(byUser: true) }
+            Button(SessionNoun.keepGoing(sessionMode), role: .cancel) {}
         } message: {
             Text("Nothing will be saved.")
         }
         .confirmationDialog(
-            coordinator.stopOffer?.reason.offerTitle ?? "",
+            coordinator.stopOffer?.reason.offerTitle(for: sessionMode) ?? "",
             isPresented: Binding(get: { coordinator.stopOffer != nil },
                                  set: { if !$0 { coordinator.dismissStopOffer() } }),
             titleVisibility: .visible,
@@ -405,8 +405,8 @@ struct DriveView: View {
                    ? "Keep as alternate (not counted)" : "Save anyway (not a ghost)") {
                 coordinator.saveStopOfferAnyway(offer)
             }
-            Button("Discard drive", role: .destructive) { coordinator.cancelDrive(byUser: true) }
-            Button("Keep driving", role: .cancel) {}
+            Button(SessionNoun.discard(sessionMode), role: .destructive) { coordinator.cancelDrive(byUser: true) }
+            Button(SessionNoun.keepGoing(sessionMode), role: .cancel) {}
         } message: { offer in
             if let other = offer.moveTo {
                 Text("It started and ended at \(other.name)'s start and destination, so it can be saved there as a normal run. Kept on this route, it is in History but never counts toward your ghost.")
@@ -911,7 +911,7 @@ struct DriveView: View {
 
     private var discardMenu: some View {
         Menu {
-            Button("Discard drive...", role: .destructive) { confirmDiscard = true }
+            Button(SessionNoun.discardEllipsis(sessionMode), role: .destructive) { confirmDiscard = true }
         } label: {
             Image(systemName: "ellipsis.circle")
                 .font(.title3)

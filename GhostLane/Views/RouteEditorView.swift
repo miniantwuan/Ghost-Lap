@@ -9,9 +9,17 @@ struct RouteEditorView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Environment(DriveCoordinator.self) private var coordinator
+    @AppStorage(AppMode.storageKey) private var modeRaw: String = ""
     @SceneStorage("ghostlane.userPickedRoute") private var userPickedRoute = false
 
     let route: SavedRoute?
+
+    /// Session noun for editor copy: the route's kind when known, otherwise the current app mode.
+    private var nounMode: ActivityMode {
+        if route?.isTrack == true { return .track }
+        if route?.walkLapLayout != nil { return .walk }
+        return AppMode.selected(raw: modeRaw, legacy: UserDefaults.standard.string(forKey: AppMode.legacyStorageKey)).activity
+    }
 
     enum Target: String, CaseIterable, Identifiable {
         case start = "Start"
@@ -93,7 +101,7 @@ struct RouteEditorView: View {
                                             ? "Return trip will be added when you save"
                                             : "Add return trip")
                         .ghostFormRow()
-                        Text(RouteEditPolicy.historyNote)
+                        Text(RouteEditPolicy.historyNote(for: nounMode))
                             .font(.caption)
                             .foregroundStyle(Theme.textSecondary)
                             .ghostFormRow()
@@ -134,18 +142,18 @@ struct RouteEditorView: View {
                 } header: {
                     Text("Checkpoints")
                 } footer: {
-                    Text("Splits on a drive summary, versus your ghost if you have one.")
+                    Text(SessionNoun.splitsOnSummary(nounMode))
                 }
 
                 Section {
-                    Toggle("Detect drive start and end", isOn: $autoDetect)
+                    Toggle(SessionNoun.detectStartAndEnd(nounMode), isOn: $autoDetect)
                         .ghostFormRow()
                     Stepper(value: $radius, in: 100...600, step: 50) {
                         Text("Start/end circle: \(Int(radius)) m")
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .ghostFormRow()
-                    Text("A drive starts when you leave the start circle and ends when you enter the destination circle, only while Ghost Lap is open.")
+                    Text(SessionNoun.autoDetectFooter(nounMode))
                         .font(.caption)
                         .foregroundStyle(Theme.textSecondary)
                         .ghostFormRow()

@@ -26,16 +26,12 @@ enum DriveCancelReason: Equatable {
     /// No GPS fix for more than `DrivePolicy.pauseLimitSeconds` (the app was closed, or location stopped while away).
     case trackingGap
 
-    var message: String {
+    func message(for mode: ActivityMode) -> String {
         switch self {
-        case .returnedToStart:
-            return "Drive cancelled: you came back to the start, so it looked like a false start. Nothing was saved."
-        case .noProgress:
-            return "Drive cancelled: you never got far from the start. Nothing was saved."
-        case .tooLong:
-            return "Drive cancelled: it ran far longer than this route normally takes. Nothing was saved."
-        case .trackingGap:
-            return "Drive ended: Ghost Lap got no GPS for more than 5 minutes, so the run has a hole in it. Nothing was saved."
+        case .returnedToStart: return SessionNoun.cancelledReturnedToStart(mode)
+        case .noProgress: return SessionNoun.cancelledNoProgress(mode)
+        case .tooLong: return SessionNoun.cancelledTooLong(mode)
+        case .trackingGap: return SessionNoun.endedTrackingGap(mode)
         }
     }
 }
@@ -48,29 +44,24 @@ enum DriveRejectReason: Equatable {
     case tooShort
     case impossiblyFast
 
-    var message: String {
+    func message(for mode: ActivityMode) -> String {
         switch self {
-        case .noTrack:
-            return "Drive not saved: no GPS track was recorded."
-        case .didNotReachDestination:
-            return "Drive not saved: it did not reach the destination."
-        case .tooLittleDistance:
-            return "Drive not saved: it covered too little of the route."
-        case .tooShort:
-            return "Drive not saved: it was far shorter than this route normally takes."
-        case .impossiblyFast:
-            return "Drive not saved: the GPS track did not add up (too fast)."
+        case .noTrack: return SessionNoun.notSavedNoTrack(mode)
+        case .didNotReachDestination: return SessionNoun.notSavedDidNotReach(mode)
+        case .tooLittleDistance: return SessionNoun.notSavedTooLittle(mode)
+        case .tooShort: return SessionNoun.notSavedTooShort(mode)
+        case .impossiblyFast: return SessionNoun.notSavedTooFast(mode)
         }
     }
 }
 
 extension DriveRejectReason {
     /// Title of the "Save anyway?" question after a manual Stop.
-    var offerTitle: String {
+    func offerTitle(for mode: ActivityMode) -> String {
         switch self {
         case .didNotReachDestination: return "You stopped before the destination."
-        case .tooLittleDistance: return "This run covered too little of the route."
-        default: return message
+        case .tooLittleDistance: return SessionNoun.coveredTooLittle(mode)
+        default: return message(for: mode)
         }
     }
 }

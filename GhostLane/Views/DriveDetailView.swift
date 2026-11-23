@@ -117,7 +117,7 @@ struct DriveDetailView: View {
             }
 
             if points.isEmpty {
-                Text("No route map for this drive.")
+                Text(SessionNoun.noRouteMap(mode))
                     .font(.footnote)
                     .foregroundStyle(Theme.textSecondary)
             }
@@ -298,7 +298,7 @@ struct DriveDetailView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(stretchAccessibility(stretch))
                 .accessibilityHint(focusedStretch == stretch.index
-                                   ? "Shows the whole drive and its numbers again"
+                                   ? SessionNoun.showsWholeAgain(mode)
                                    : "Highlights this stretch on the map, zooms to it, and shows its time, distance, speeds and ghost delta")
                 .accessibilityAddTraits(focusedStretch == stretch.index ? .isSelected : [])
             }
@@ -581,6 +581,7 @@ struct DriveDetailView: View {
             cameraRequest: cameraRequest,
             tapsEnabled: draft.isPlacing,
             showWholeDrive: focusedStretch != nil,
+            activity: mode,
             onTap: { applyTap(at: $0) },
             onCameraChange: { cameraCenter = $0 },
             onWholeDrive: { showWholeDrive() }
@@ -715,7 +716,7 @@ struct DriveDetailView: View {
         case .ignoredDebounced, .ignoredBusy:
             break
         case .ignoredOffTrack:
-            placementMessage = SegmentCopy.offTrack
+            placementMessage = SegmentCopy.offTrack(for: mode)
         case .ignoredTooClose:
             placementMessage = SegmentCopy.tooClose
         case .startSet:
@@ -1166,7 +1167,7 @@ struct DriveSummarySheet: View {
 
     private var fallback: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(result.wasBest ? "New ghost" : "Drive saved")
+            Text(result.wasBest ? "New ghost" : SessionNoun.saved(result.activity))
                 .font(.title2.weight(.bold))
                 .foregroundStyle(result.wasBest ? Theme.good : Theme.textPrimary)
             Text(TimeUtils.durationString(result.duration))
