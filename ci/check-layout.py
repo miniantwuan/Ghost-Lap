@@ -620,6 +620,7 @@ def scan_repo(repo: Path) -> list[str]:
         if path.endswith(SCROLL_ROOTS):
             errs += check_scroll_root(path, src)
         errs += check_ignore(path, src)
+        errs += check_markers_bare_date(path, src)
     for p in sorted((repo / "GhostLane").rglob("*.swift")):
         rel = str(p.relative_to(repo))
         src = p.read_text(encoding="utf-8")
@@ -793,6 +794,55 @@ def check_tutorial_presentation(views: dict[str, str]) -> list[str]:
         if "requestTutorialReplay()" not in settings:
             errs.append("SettingsView.swift: Show the tutorial must call requestTutorialReplay() so Skip clears the same flag")
     return errs
+
+
+def check_markers_bare_date(path: str, src: str) -> list[str]:
+    """Views/Markers* must not call Date() in a body or a `let` on the View struct.
+
+    A new Date() on every struct recreate (or in a computed property used by body)
+    changes visibility/patterns every pass and can keep a fullScreenCover from
+    settling (30348be, test14). Capture now in @State on appear or a coarse timer.
+    """
+    norm = path.replace("\\", "/")
+    if not (norm.endswith("Views/MarkersView.swift") or "/Views/Markers" in norm and norm.endswith(".swift")):
+        # Also accept a bare "GhostLane/Views/MarkersView.swift" or a self-test path.
+        if not re.search(r"(?:^|/)Views/Markers[^/]*\.swift$", norm):
+            return []
+    c = blank(src)
+    errs: list[str] = []
+    if re.search(r"\blet\s+\w+\s*=\s*Date\s*\(\s*\)", c):
+        errs.append(f"{path}: do not capture Date() in a let on a Markers view; "
+                    "store it in @State on appear or a coarse minute timer")
+    for m in re.finditer(r"\bDate\s*\(\s*\)", c):
+        if _markers_date_allowed(c, m.start()):
+            continue
+        line = c.count("\n", 0, m.start()) + 1
+        errs.append(f"{path}:{line}: bare Date() in a Markers view must be a @State initializer, "
+                    "onAppear, or a coarse timer, not a body or computed property")
+    return errs
+
+
+def _markers_date_allowed(c: str, pos: int) -> bool:
+    line_start = c.rfind("\n", 0, pos) + 1
+    prev = c.rfind("\n", 0, max(0, line_start - 1)) + 1 if line_start > 0 else 0
+    stmt = c[prev:pos]
+    if re.search(r"@State\b", stmt):
+        return True
+    depth = 0
+    i = pos - 1
+    while i >= 0:
+        ch = c[i]
+        if ch == "}":
+            depth += 1
+        elif ch == "{":
+            if depth == 0:
+                head = c[max(0, i - 80):i]
+                if re.search(r"\.onAppear\s*$|\.onReceive\s*\([^)]*\)\s*$", head):
+                    return True
+                return False
+            depth -= 1
+        i -= 1
+    return False
 
 
 def check_tutorial_identifier_cleared(views: dict[str, str]) -> list[str]:
@@ -1291,6 +1341,26 @@ struct RootView: View {
         .accessibilityIdentifier(finished ? "" : AccessibilityID.tutorial)
         """
     }), "set the finished flag")
+
+    expect("markers Date on appear is allowed", check_markers_bare_date(
+        "GhostLane/Views/MarkersView.swift",
+        "@State private var now = Date()\n"
+        ".onAppear { refreshCatalog(at: Date()) }\n"
+        ".onReceive(clock) { refreshCatalog(at: $0) }\n"
+    ), None)
+    expect("markers let now Date is banned", check_markers_bare_date(
+        "GhostLane/Views/MarkersView.swift",
+        "private let now = Date()\n"
+        "private var patterns: [SightingPattern] { analyzer.patterns(for: rows, now: now) }\n"
+    ), "let on a Markers view")
+    expect("markers Date in computed property is banned", check_markers_bare_date(
+        "GhostLane/Views/MarkersView.swift",
+        "private var patterns: [SightingPattern] { analyzer.patterns(for: rows, now: Date()) }\n"
+    ), "bare Date()")
+    expect("markers Date check ignores other views", check_markers_bare_date(
+        "GhostLane/Views/PlanView.swift",
+        "private let now = Date()\n"
+    ), None)
 
     expect("ui tests complete", check_ui_tests(
         "frame.intersects isHittable modeHoldOverlay .keepAlways pngRepresentation -uitest-demo -uitest-free-drive "

@@ -332,6 +332,7 @@ final class GhostLaneScreenshotTests: XCTestCase {
         }
         waitUntilGone(tutorial, timeout: 5, "Get started closes the tutorial")
         XCTAssertTrue(element(app, UIID.tabBar).exists, "the app is behind it")
+        assertDriveReachableAfterTutorial(app, after: "Get started")
     }
 
     /// Skip closes the tutorial from the first card; replay from Settings shows it again.
@@ -341,13 +342,17 @@ final class GhostLaneScreenshotTests: XCTestCase {
         XCTAssertTrue(tutorial.waitForExistence(timeout: 10))
         tap(app, UIID.tutorialSkip)
         waitUntilGone(tutorial, timeout: 5, "Skip closes the tutorial")
-        showTab(app, UIID.tabRoutes, title: "Routes")
-        tap(app, UIID.settingsButton)
+        assertDriveReachableAfterTutorial(app, after: "Skip")
+        let gear = settingsGear(app, root: UIID.rootDrive)
+        gear.tap()
+        XCTAssertTrue(element(app, UIID.settingsScreen).waitForExistence(timeout: 10),
+                      "the Settings gear opens Settings after Skip")
         tap(app, UIID.settingsTutorialButton)
         XCTAssertTrue(tutorial.waitForExistence(timeout: 10), "Settings replays the tutorial")
         snap("14-tutorial-replay")
         tap(app, UIID.tutorialSkip)
         waitUntilGone(tutorial, timeout: 5, "Skip closes the replayed tutorial")
+        assertDriveReachableAfterTutorial(app, after: "replay Skip")
     }
 
     /// The Settings gear is on every tab root, in the same spot, and opens the same Settings sheet. Drive uses the
@@ -597,6 +602,17 @@ final class GhostLaneScreenshotTests: XCTestCase {
                                file: StaticString = #filePath, line: UInt = #line) {
         let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: e)
         XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: timeout), .completed, message, file: file, line: line)
+    }
+
+    /// After Skip / Get started, the Drive screen under the cover must actually be reachable.
+    /// Clearing `AccessibilityID.tutorial` alone would let `exists == false` pass while a stuck
+    /// invisible cover still ate taps (8160389). Start drive and the Settings gear have to be
+    /// hittable or this fails.
+    private func assertDriveReachableAfterTutorial(_ app: XCUIApplication, after action: String) {
+        XCTAssertTrue(waitHittable(element(app, UIID.driveStartButton)),
+                      "Start drive is reachable after \(action)")
+        let gear = settingsGear(app, root: UIID.rootDrive)
+        XCTAssertTrue(waitHittable(gear), "the Settings gear is reachable after \(action)")
     }
 
     /// Counts pixels close to the app accent (about 125, 245, 224) inside `frame` (points) of a screenshot.

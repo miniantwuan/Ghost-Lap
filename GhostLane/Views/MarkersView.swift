@@ -15,18 +15,45 @@ struct MarkersView: View {
     @State private var customDraft = ""
 
     private let analyzer = SightingAnalyzer()
-    private let now = Date()
+    /// Captured on appear and once a minute, never as a `let Date()` on the View
+    /// (that would be a new instant every time the struct is recreated).
+    @State private var now = Date()
+    @State private var catalog = MarkerCatalog.empty
+    private let clock = Timer.publish(every: 60, on: .main, in: .common).autoconnect()
 
     private var visibleSightings: [PoliceSighting] {
-        sightings.filter { sighting in
-            MarkerExpiry.isVisible(pinned: sighting.isPinned, timestamp: sighting.timestamp, now: now)
-                && filter.matches(sighting.markerTag)
-        }
+        let ids = Set(resolvedCatalog.visibleIDs)
+        return sightings.filter { ids.contains($0.id) }
     }
 
     // Patterns use every stored marker, including ones hidden after 90 days.
-    private var patterns: [SightingPattern] {
-        analyzer.patterns(for: sightings.map(\.record), now: now)
+    private var patterns: [SightingPattern] { resolvedCatalog.patterns }
+
+    /// First frame can run before onAppear has written `catalog`; use the stable
+    /// @State `now` without writing @State from the body.
+    private var resolvedCatalog: MarkerCatalog {
+        if catalog == .empty {
+            return MarkerCatalog.make(records: sightings.map(\.record), filter: filter, now: now,
+                                      analyzer: analyzer)
+        }
+        return catalog
+    }
+
+    /// Fingerprint of stored rows that affect visibility or patterns. Used to
+    /// refresh the catalog only when the data actually changed.
+    private var sightingSignature: String {
+        sightings.map {
+            "\($0.id.uuidString)|\($0.timestamp.timeIntervalSince1970)|\($0.isPinned)|"
+            + "\($0.markerTag.storageRaw)|\($0.markerTag.customLabel ?? "")"
+        }.joined(separator: ";")
+    }
+
+    private func refreshCatalog(at date: Date) {
+        let snapped = MarkerCatalog.coarseNow(date)
+        if now != snapped { now = snapped }
+        let next = MarkerCatalog.make(records: sightings.map(\.record), filter: filter, now: snapped,
+                                      analyzer: analyzer)
+        if catalog != next { catalog = next }
     }
 
     var body: some View {
@@ -72,6 +99,10 @@ struct MarkersView: View {
                     }
                 }
             }
+            .onAppear { refreshCatalog(at: Date()) }
+            .onReceive(clock) { refreshCatalog(at: $0) }
+            .onChange(of: filter) { _, _ in refreshCatalog(at: now) }
+            .onChange(of: sightingSignature) { _, _ in refreshCatalog(at: now) }
         }
     }
 

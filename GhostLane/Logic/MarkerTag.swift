@@ -189,6 +189,42 @@ enum MarkerExpiry {
     }
 }
 
+/// Snapshot of the Markers tab's visible set and recurring patterns. Computed once
+/// per data change (or once a minute), not on every View body pass, so a new `Date()`
+/// cannot invalidate the presenting tree (30348be, test14).
+struct MarkerCatalog: Equatable {
+    var now: Date
+    var filter: MarkerFilter
+    var visibleIDs: [UUID]
+    var patterns: [SightingPattern]
+
+    static let empty = MarkerCatalog(now: .distantPast, filter: .all, visibleIDs: [], patterns: [])
+
+    /// Drop seconds so a view clock can tick once a minute without rewriting @State
+    /// on every render or every timer fire in the same minute.
+    static func coarseNow(_ date: Date, calendar: Calendar = .current) -> Date {
+        let comps = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+        return calendar.date(from: comps) ?? date
+    }
+
+    /// Visible IDs keep the input order (the Markers query is newest first). Patterns
+    /// are computed from *every* record, including ones hidden after 90 days.
+    static func make(records: [SightingRecord], filter: MarkerFilter, now: Date,
+                     analyzer: SightingAnalyzer = SightingAnalyzer()) -> MarkerCatalog {
+        let visibleIDs = records.compactMap { rec -> UUID? in
+            guard MarkerExpiry.isVisible(pinned: rec.isPinned, timestamp: rec.timestamp, now: now),
+                  filter.matches(rec.tag) else { return nil }
+            return rec.id
+        }
+        return MarkerCatalog(
+            now: now,
+            filter: filter,
+            visibleIDs: visibleIDs,
+            patterns: analyzer.patterns(for: records, now: now)
+        )
+    }
+}
+
 /// Pure mapping of a V3 `PoliceSighting` row through the lightweight V4 defaults.
 enum MarkerMigration {
     /// `tagRaw` and `customLabel` nil → Police; `isPinned` nil/false → unpinned; timestamp is preserved.

@@ -238,4 +238,93 @@ final class MarkerTagTests: XCTestCase {
                        placed.addingTimeInterval(MarkerExpiry.defaultLifetime))
         XCTAssertTrue(MarkerExpiry.isVisible(pinned: true, timestamp: placed, now: later, inPattern: false))
     }
+
+    // MARK: - MarkerCatalog (computed once per data change, not per View body)
+
+    func testCatalogHidesExpiredUnpinnedAndKeepsPinned() {
+        let placed = Date(timeIntervalSince1970: 0)
+        let now = placed.addingTimeInterval(91 * 24 * 60 * 60)
+        let youngID = UUID()
+        let oldID = UUID()
+        let pinnedID = UUID()
+        let records = [
+            SightingRecord(id: youngID, location: GeoPoint(latitude: 40.7, longitude: -74),
+                           timestamp: now.addingTimeInterval(-89 * 24 * 60 * 60)),
+            SightingRecord(id: oldID, location: GeoPoint(latitude: 40.8, longitude: -74),
+                           timestamp: placed),
+            SightingRecord(id: pinnedID, location: GeoPoint(latitude: 40.9, longitude: -74),
+                           timestamp: placed, isPinned: true),
+        ]
+        let catalog = MarkerCatalog.make(records: records, filter: .all, now: now)
+        XCTAssertEqual(catalog.visibleIDs, [youngID, pinnedID],
+                       "hidden 91-day unpinned markers drop off the catalog; pinned stay")
+        XCTAssertFalse(catalog.visibleIDs.contains(oldID))
+    }
+
+    func testCatalogPatternsStillCountHiddenMarkers() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        var analyzer = SightingAnalyzer()
+        analyzer.calendar = cal
+
+        func date(_ year: Int, _ month: Int, _ day: Int, _ hour: Int, _ minute: Int) -> Date {
+            var c = DateComponents()
+            c.year = year; c.month = month; c.day = day; c.hour = hour; c.minute = minute
+            return cal.date(from: c)!
+        }
+
+        let now = date(2026, 10, 27, 8, 0)
+        let spotA = GeoPoint(latitude: 40.7000, longitude: -74.0000)
+        let patternOldID = UUID()
+        let patternOld = SightingRecord(id: patternOldID, location: spotA,
+                                        timestamp: now.addingTimeInterval(-120 * 24 * 60 * 60))
+        let tue1 = SightingRecord(location: spotA, timestamp: date(2026, 10, 20, 7, 10))
+        let tue2 = SightingRecord(location: spotA, timestamp: date(2026, 10, 13, 7, 10))
+        let catalog = MarkerCatalog.make(records: [patternOld, tue1, tue2], filter: .all, now: now,
+                                         analyzer: analyzer)
+        XCTAssertFalse(catalog.visibleIDs.contains(patternOldID),
+                       "the 120-day unpinned member is hidden from the map/list")
+        XCTAssertTrue(catalog.patterns.contains { $0.memberIDs.contains(patternOldID) },
+                      "the hidden member still counts in recurring patterns")
+    }
+
+    func testCatalogHonorsTheFilterAndKeepsInputOrder() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let police = SightingRecord(location: GeoPoint(latitude: 1, longitude: 1),
+                                    timestamp: now.addingTimeInterval(-60), tag: .police)
+        let hazard = SightingRecord(location: GeoPoint(latitude: 1, longitude: 1),
+                                    timestamp: now.addingTimeInterval(-120), tag: .hazard)
+        let records = [police, hazard]
+        let all = MarkerCatalog.make(records: records, filter: .all, now: now)
+        XCTAssertEqual(all.visibleIDs, [police.id, hazard.id])
+        let hazards = MarkerCatalog.make(records: records, filter: .hazard, now: now)
+        XCTAssertEqual(hazards.visibleIDs, [hazard.id])
+    }
+
+    func testCatalogIsStableForTheSameInputs() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let rec = SightingRecord(location: GeoPoint(latitude: 40.7, longitude: -74),
+                                 timestamp: now.addingTimeInterval(-3600))
+        let a = MarkerCatalog.make(records: [rec], filter: .all, now: now)
+        let b = MarkerCatalog.make(records: [rec], filter: .all, now: now)
+        XCTAssertEqual(a, b, "the same records, filter and now must produce an equal catalog")
+    }
+
+    func testCoarseNowSnapsToTheMinuteAndIgnoresSeconds() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        var c = DateComponents()
+        c.year = 2026; c.month = 11; c.day = 24; c.hour = 15; c.minute = 2; c.second = 34
+        let raw = cal.date(from: c)!
+        let snapped = MarkerCatalog.coarseNow(raw, calendar: cal)
+        let parts = cal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: snapped)
+        XCTAssertEqual(parts.minute, 2)
+        XCTAssertEqual(parts.second, 0)
+        c.second = 59
+        let later = cal.date(from: c)!
+        XCTAssertEqual(MarkerCatalog.coarseNow(later, calendar: cal), snapped)
+        c.minute = 3; c.second = 0
+        let nextMinute = cal.date(from: c)!
+        XCTAssertNotEqual(MarkerCatalog.coarseNow(nextMinute, calendar: cal), snapped)
+    }
 }
