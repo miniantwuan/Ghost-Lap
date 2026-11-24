@@ -92,6 +92,51 @@ enum LiveMapPins {
         var isPinned: Bool = false
     }
 
+    /// Destination pin for a live session, or `nil` when `end` is not a real destination.
+    ///
+    /// Loop routes, Walk/Run lap routes, track circuits, and an end at the loop center
+    /// or on the start/finish line are omitted — those planted an End flag mid-loop on
+    /// live Walk/Run laps (App Store 03-walk-lap on df0cc04). Point-to-point routes keep
+    /// their End pin. Saved summaries should call `build` with `end` directly and skip
+    /// this filter.
+    static func liveDestination(start: GeoPoint?,
+                                end: GeoPoint?,
+                                layout: TrackLayout? = nil,
+                                radius: Double = 250) -> GeoPoint? {
+        guard let end else { return nil }
+        guard showsLiveDestination(start: start, end: end, layout: layout, radius: radius) else {
+            return nil
+        }
+        return end
+    }
+
+    /// True when a live map should draw `end` as a destination pin.
+    static func showsLiveDestination(start: GeoPoint?,
+                                     end: GeoPoint,
+                                     layout: TrackLayout? = nil,
+                                     radius: Double = 250) -> Bool {
+        // A track circuit or Walk/Run lap line is not a point-to-point destination.
+        // An end on the start/finish line (or at a loop's center, caught below) is the
+        // same: it is not a separate place to drive to.
+        if let layout {
+            if isWithinStartFinishArea(end, line: layout.startFinish) { return false }
+            return false
+        }
+        if let start {
+            let geometry = RouteGeometry(start: start, end: end, radius: max(radius, 100))
+            if DrivePolicy().isLoop(geometry) { return false }
+        }
+        return true
+    }
+
+    /// True when `point` sits on or next to the start/finish line (the line itself plus
+    /// the Walk/Run end pad), so it is not a separate destination.
+    static func isWithinStartFinishArea(_ point: GeoPoint, line: TrackLine) -> Bool {
+        let pad = LineCrossingPolicy.walkLap.endBufferMeters
+        let corridor = max(line.widthMeters / 2, 10) + pad
+        return GeoPoint.closestPoint(onSegmentFrom: line.a, to: line.b, target: point).distance <= corridor
+    }
+
     /// Build the live-map pin list. Start and destination (when provided) are always included
     /// and are never dropped by deduping. User markers are first classified by
     /// `markerVisibility` against the analyzer's `patterns` (pinned, active pattern, recent

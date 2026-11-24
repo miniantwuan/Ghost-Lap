@@ -539,18 +539,63 @@ final class LiveMapMarkerVisibilityTests: XCTestCase {
         XCTAssertEqual(Set(all), Set(markers.map(\.id)))
     }
 
-    func testLiveSessionOmitsDestinationPinEvenWhenARouteHasAnEnd() {
-        // Live Drive / Walk / Track maps pass end: nil. A Walk/Run lap route stores its
-        // end at the loop center, which would otherwise plant an End flag mid-loop
-        // during a live session (03-walk-lap on df0cc04).
-        let start = GeoPoint(latitude: 38.6160, longitude: -109.6198)
-        let midLoop = GeoPoint(latitude: 38.6165, longitude: -109.6198)
-        let pins = LiveMapPins.build(start: start, end: nil)
+    func testLivePointToPointDriveShowsDestination() {
+        let start = point(north: 0, east: 0)
+        let end = point(north: 0, east: 15_000)
+        XCTAssertEqual(LiveMapPins.liveDestination(start: start, end: end), end)
+        XCTAssertTrue(LiveMapPins.showsLiveDestination(start: start, end: end))
+        let pins = LiveMapPins.build(start: start, end: LiveMapPins.liveDestination(start: start, end: end))
+        XCTAssertEqual(pins.map(\.kind), [.start, .destination])
+        XCTAssertEqual(pins[1].title, "End")
+    }
+
+    func testLiveWalkLapOmitsDestination() {
+        // Walk/Run lap routes store start = end = the loop center, and a start/finish
+        // line at the edge. The live End pin would sit mid-loop (03-walk-lap on df0cc04).
+        let center = point(north: 0, east: 0)
+        let line = TrackLine.across(center: point(north: 45, east: 0), headingDegrees: 90, width: 40)
+        let layout = TrackLayout(startFinish: line, sectors: [], isTrackCircuit: false)
+        XCTAssertNil(LiveMapPins.liveDestination(start: center, end: center, layout: layout))
+        let pins = LiveMapPins.build(start: center,
+                                     end: LiveMapPins.liveDestination(start: center, end: center, layout: layout))
         XCTAssertEqual(pins.map(\.kind), [.start])
         XCTAssertFalse(pins.contains(where: { $0.kind == .destination || $0.title == "End" }))
-        let saved = LiveMapPins.build(start: start, end: midLoop)
-        XCTAssertEqual(saved.map(\.kind), [.start, .destination])
-        XCTAssertEqual(saved[1].title, "End")
+    }
+
+    func testLiveTrackCircuitOmitsDestination() {
+        let center = point(north: 0, east: 0)
+        let line = TrackLine.across(center: center, headingDegrees: 0, width: 20)
+        let layout = TrackLayout(startFinish: line, sectors: [], isTrackCircuit: true)
+        XCTAssertNil(LiveMapPins.liveDestination(start: center, end: center, layout: layout))
+        let pins = LiveMapPins.build(start: center,
+                                     end: LiveMapPins.liveDestination(start: center, end: center, layout: layout))
+        XCTAssertEqual(pins.map(\.kind), [.start])
+        XCTAssertFalse(pins.contains(where: { $0.kind == .destination || $0.title == "End" }))
+    }
+
+    func testLiveLoopRouteOmitsDestination() {
+        let start = point(north: 0, east: 0)
+        let end = point(north: 40, east: 0) // well inside a 250 m geofence: a loop, not a destination
+        XCTAssertNil(LiveMapPins.liveDestination(start: start, end: end))
+        XCTAssertFalse(LiveMapPins.showsLiveDestination(start: start, end: end))
+    }
+
+    func testEndOnTheStartFinishLineIsNotADestination() {
+        let line = TrackLine.across(center: point(north: 0, east: 0), headingDegrees: 90, width: 40)
+        XCTAssertTrue(LiveMapPins.isWithinStartFinishArea(line.center, line: line))
+        XCTAssertTrue(LiveMapPins.isWithinStartFinishArea(line.a, line: line))
+        XCTAssertFalse(LiveMapPins.isWithinStartFinishArea(point(north: 200, east: 0), line: line))
+    }
+
+    func testSavedSummaryStillShowsEndOnALoopOrLap() {
+        // Summaries call `build` with the stored end and do not go through `liveDestination`.
+        let center = point(north: 0, east: 0)
+        let midLoop = point(north: 45, east: 0)
+        let savedLoop = LiveMapPins.build(start: center, end: midLoop)
+        XCTAssertEqual(savedLoop.map(\.kind), [.start, .destination])
+        XCTAssertEqual(savedLoop[1].title, "End")
+        let savedSame = LiveMapPins.build(start: center, end: center)
+        XCTAssertEqual(savedSame.map(\.kind), [.start, .destination])
     }
 
 }

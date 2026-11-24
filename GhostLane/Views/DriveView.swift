@@ -260,8 +260,13 @@ struct DriveView: View {
         // Built from @Query + the saved route, not from the GPS callback. A newly saved
         // a marker is in `sightings` as soon as `dropMarker` inserts it, so its pin appears
         // on the next view turn — the Map content is this list, not a one-shot snapshot.
+        let sessionLayout: TrackLayout? = {
+            if let track = route?.trackLayout, track.isCircuit { return track }
+            if let walk = state.walkLapLayout ?? route?.walkLapLayout, !walk.isCircuit { return walk }
+            return nil
+        }()
         let pins = liveMapPins(route: route, driveStartedAt: state.startedAt,
-                               pathStart: state.points.first?.geo)
+                               pathStart: state.points.first?.geo, layout: sessionLayout)
         let routePins = pins.filter { !$0.kind.isMarker }
         let markerPins = pins.filter { $0.kind.isMarker }
         return ZStack(alignment: .top) {
@@ -808,12 +813,14 @@ struct DriveView: View {
 
     /// Pins for the live map: the first recorded point (so the Start flag matches the path;
     /// the saved route start is the fallback before any point is in), checkpoints, segment ends,
-    /// and this phone's police reports along the route. The destination / End flag is omitted
-    /// during a live session (it belongs on a saved summary). A Walk/Run lap route stores its
-    /// end at the loop center, which planted an End flag mid-loop on the live map (App Store
-    /// 03-walk-lap on df0cc04, and live sessions too). Police red is only used for police markers.
-    /// No SwiftData work is done in the location callback.
-    private func liveMapPins(route: SavedRoute?, driveStartedAt: Date, pathStart: GeoPoint? = nil) -> [LiveMapPin] {
+    /// and this phone's police reports along the route. The destination / End flag is shown
+    /// only when the route has a real point-to-point destination (`LiveMapPins.liveDestination`).
+    /// Loop routes, Walk/Run lap routes, track circuits, and an end at the loop center or on
+    /// the start/finish line are omitted, so a live Walk/Run lap no longer plants an End flag
+    /// mid-loop (App Store 03-walk-lap on df0cc04). Saved summaries still draw End themselves.
+    /// Police red is only used for police markers. No SwiftData work is done in the location callback.
+    private func liveMapPins(route: SavedRoute?, driveStartedAt: Date, pathStart: GeoPoint? = nil,
+                             layout: TrackLayout? = nil) -> [LiveMapPin] {
         let path = (route != nil && usualPathRouteID == route?.id) ? usualPathCache : []
         let checkpoints = (route?.checkpoints ?? []).map {
             LiveMapPins.Checkpoint(id: $0.id, name: $0.name, point: $0.geo)
@@ -828,7 +835,10 @@ struct DriveView: View {
                                tag: $0.markerTag, isPinned: $0.isPinned)
         }
         return LiveMapPins.build(start: pathStart ?? route?.start,
-                                 end: nil,
+                                 end: LiveMapPins.liveDestination(start: route?.start,
+                                                                  end: route?.end,
+                                                                  layout: layout,
+                                                                  radius: route?.geofenceRadius ?? 250),
                                  checkpoints: checkpoints,
                                  segments: segs,
                                  reports: reports,
