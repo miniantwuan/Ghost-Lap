@@ -13,8 +13,8 @@ Fails if:
   * GoogleMobileAds is imported outside Services/AdsSDK.swift and Views/AdBannerSlot.swift;
   * a banner (`.adBanner(` / `AdBannerSlot(`) appears outside History, Routes, Plan and the summary
     (DriveDetailView), e.g. on the live Drive / Track / walk-run screens;
-  * the non-personalized extra (npa=1), personalization-disabled, tagForUnderAgeOfConsent=false or the
-    coarse-location opt-out is missing;
+  * the non-personalized extra (npa=1), personalization-disabled, tagForUnderAgeOfConsent=false, the
+    coarse-location opt-out, or setPublisherFirstPartyIDEnabled(false) before start() is missing;
   * the AdMob app ID differs between AdConfig.swift, Info.plist and project.yml; the real banner unit is reachable
     other than through AdUnitSelector's production path (non-DEBUG + verified production AppTransaction), the
     test unit is not Google's, or AppTransaction.refresh() is called; or SKAdNetworkItems lacks
@@ -103,6 +103,21 @@ def storekit_name_errors(path: str, src: str) -> list[str]:
     return out
 
 
+def check_publisher_first_party_id(sdk: str) -> list[str]:
+    """The publisher first-party ID must be turned off, and that call must run before start()."""
+    code = strip_comments(sdk)
+    enabled = re.search(r"setPublisherFirstPartyIDEnabled\s*\(\s*false\s*\)", code)
+    if not enabled:
+        return ["AdsSDK.swift: turn off the publisher first-party ID "
+                "(setPublisherFirstPartyIDEnabled(false)) before start()"]
+    starts = list(re.finditer(r"MobileAds\.shared\.start\s*\(", code))
+    if not starts:
+        return ["AdsSDK.swift: MobileAds.shared.start must be called"]
+    if any(s.start() < enabled.start() for s in starts):
+        return ["AdsSDK.swift: setPublisherFirstPartyIDEnabled(false) must run before MobileAds.shared.start()"]
+    return []
+
+
 def self_test() -> int:
     failures = []
     sample_bad = """import SwiftUI
@@ -140,13 +155,45 @@ func f() async { for await _ in Transaction.updates {} }
         failures.append(f"good sample flagged: {good}")
     if storekit_name_errors("NoSwiftUI.swift", sample_no_swiftui):
         failures.append("bare Transaction without SwiftUI must be allowed")
+
+    good_sdk = """
+        let configuration = MobileAds.shared.requestConfiguration
+        configuration.tagForUnderAgeOfConsent = false
+        configuration.setPublisherFirstPartyIDEnabled(false)
+        MobileAds.shared.start(completionHandler: nil)
+    """
+    if check_publisher_first_party_id(good_sdk):
+        failures.append(f"good SDK sample flagged: {check_publisher_first_party_id(good_sdk)}")
+    missing = check_publisher_first_party_id("MobileAds.shared.start(completionHandler: nil)")
+    if not any("setPublisherFirstPartyIDEnabled(false)" in e for e in missing):
+        failures.append(f"missing first-party opt-out not flagged: {missing}")
+    after = check_publisher_first_party_id("""
+        MobileAds.shared.start(completionHandler: nil)
+        MobileAds.shared.requestConfiguration.setPublisherFirstPartyIDEnabled(false)
+    """)
+    if not any("before MobileAds.shared.start" in e for e in after):
+        failures.append(f"call after start() not flagged: {after}")
+    commented = check_publisher_first_party_id("""
+        // configuration.setPublisherFirstPartyIDEnabled(false)
+        MobileAds.shared.start(completionHandler: nil)
+    """)
+    if not any("setPublisherFirstPartyIDEnabled(false)" in e for e in commented):
+        failures.append(f"commented-out opt-out must not count: {commented}")
+    enabled_true = check_publisher_first_party_id("""
+        configuration.setPublisherFirstPartyIDEnabled(true)
+        MobileAds.shared.start(completionHandler: nil)
+    """)
+    if not any("setPublisherFirstPartyIDEnabled(false)" in e for e in enabled_true):
+        failures.append(f"setPublisherFirstPartyIDEnabled(true) must not satisfy the check: {enabled_true}")
+
     if failures:
         print("check-ads --self-test: FAILED")
         for f in failures:
             print(f"  - {f}")
         return 1
     print("check-ads --self-test: OK — flags bare AppStore.sync/Environment/showManageSubscriptions/requestReview "
-          "and bare Transaction streams in SwiftUI files; allows StoreKit.-qualified names, our AppStore() and comments.")
+          "and bare Transaction streams in SwiftUI files; allows StoreKit.-qualified names, our AppStore() and comments; "
+          "requires setPublisherFirstPartyIDEnabled(false) before MobileAds.shared.start().")
     return 0
 
 
@@ -195,6 +242,7 @@ def run(repo: Path, release: bool) -> list[str]:
             errors.append(f"AdsSDK.swift: missing {why} ({needle})")
     if not re.search(r'nonPersonalizedExtras[^=]*=\s*\["npa":\s*"1"\]', config):
         errors.append('AdConfig.swift: nonPersonalizedExtras must be ["npa": "1"]')
+    errors.extend(check_publisher_first_party_id(sdk))
 
     # --- IDs: one app ID in three files; the banner unit is chosen at runtime by AdUnitSelector
     app_id = re.search(r'static let applicationID = "([^"]+)"', config)
@@ -333,7 +381,7 @@ def main() -> int:
         return 1
     print("check-ads: OK — no ATT/IDFA/NSUserTrackingUsageDescription; GoogleMobileAds only in AdsSDK/AdBannerSlot; "
           "banners only on History, Routes, Plan and the summary; npa=1, personalization off, TFUA false, "
-          "SDK coarse location off; AdMob IDs and SKAdNetworkItems agree; Remove Ads $0.99 non-consumable in "
+          "SDK coarse location off, publisher first-party ID off before start(); AdMob IDs and SKAdNetworkItems agree; Remove Ads $0.99 non-consumable in "
           "StoreKit/RemoveAds.storekit and the scheme; privacy manifest has no tracking or location"
           + "; StoreKit names qualified; one AdMob app ID in AdConfig/Info.plist/project.yml; real banner only via the production path, test banner for DEBUG/TestFlight/Xcode/errors"
           + ("; release IDs verified." if release else "."))

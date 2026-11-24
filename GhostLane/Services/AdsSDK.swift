@@ -7,7 +7,8 @@ import GoogleMobileAds
 /// zeros), no NSUserTrackingUsageDescription. Every request carries `npa=1`, the request configuration turns
 /// personalization off (publisher privacy treatment) and marks requests as not under the age of consent, and
 /// the SDK's own coarse-location collection (on by default from 13.12.0) is turned off, so the app's location
-/// stays on the phone. Started lazily, only when a banner may show (`AdPlacementPolicy.shouldStartSDK`).
+/// stays on the phone, and the publisher first-party ID (on by default since 10.14) is turned off before
+/// `start()`. Started lazily, only when a banner may show (`AdPlacementPolicy.shouldStartSDK`).
 @MainActor
 enum AdsSDK {
     private static var started = false
@@ -19,6 +20,10 @@ enum AdsSDK {
         configuration.tagForUnderAgeOfConsent = false
         configuration.publisherPrivacyPersonalizationState = .disabled
         configuration.coarseLocationCollectionEnabled = false
+        // SDK 13.x (pinned at major 13.12.0). The publisher first-party ID is on by
+        // default since 10.14; Compliance requires it off, and it must be set before start().
+        // https://developers.google.com/admob/ios/privacy/strategies
+        configuration.setPublisherFirstPartyIDEnabled(false)
         MobileAds.shared.start(completionHandler: nil)
     }
 
