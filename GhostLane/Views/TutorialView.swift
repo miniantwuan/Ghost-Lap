@@ -6,15 +6,26 @@ import SwiftUI
 struct TutorialView: View {
     let onDone: () -> Void
     @State private var page = 0
+    /// Set the moment Skip or Get started is pressed, *before* the cover starts to dismiss.
+    /// test14 waits for `exists == false` on `AccessibilityID.tutorial`. On 30348be the Skip
+    /// tap did dismiss the cover (the screen recording shows the Drive tab), but the identifier
+    /// stayed in the accessibility tree long enough for that 5 s wait to time out
+    /// (Codemagic 6b05a067c3802e918158ab6a). Clearing it here removes it immediately.
+    @State private var finished = false
 
     private var isLast: Bool { page >= Tutorial.cards.count - 1 }
+
+    private func finish() {
+        finished = true
+        onDone()
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 Spacer()
                 Button {
-                    onDone()
+                    finish()
                 } label: {
                     Text("Skip")
                         .font(.body.weight(.semibold))
@@ -22,8 +33,9 @@ struct TutorialView: View {
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
+                .zIndex(1)
                 .accessibilityHint("Exits the tutorial.")
-                .accessibilityIdentifier(AccessibilityID.tutorialSkip)
+                .accessibilityIdentifier(finished ? "" : AccessibilityID.tutorialSkip)
             }
             .padding(.horizontal, 16)
 
@@ -35,6 +47,7 @@ struct TutorialView: View {
             }
             .tabViewStyle(.page(indexDisplayMode: .always))
             .indexViewStyle(.page(backgroundDisplayMode: .always))
+            .clipped()
             .onChange(of: page) { _, newPage in
                 if Tutorial.cards.indices.contains(newPage) {
                     UIAccessibility.post(notification: .announcement,
@@ -43,7 +56,7 @@ struct TutorialView: View {
             }
 
             Button {
-                if isLast { onDone() } else { withAnimation { page += 1 } }
+                if isLast { finish() } else { withAnimation { page += 1 } }
             } label: {
                 Text(isLast ? "Get started" : "Next")
                     .font(.headline)
@@ -59,8 +72,9 @@ struct TutorialView: View {
         }
         .background(Theme.background.ignoresSafeArea())
         .preferredColorScheme(.dark)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(AccessibilityID.tutorial)
+        .accessibilityElement(children: finished ? .ignore : .contain)
+        .accessibilityIdentifier(finished ? "" : AccessibilityID.tutorial)
+        .accessibilityHidden(finished)
     }
 
     /// Room at the bottom of each page for the TabView page dots, so the card is centered between Skip and the dots.

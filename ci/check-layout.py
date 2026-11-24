@@ -635,6 +635,7 @@ def scan_repo(repo: Path) -> list[str]:
     ids = repo / "GhostLane/Logic/AccessibilityID.swift"
     errs += check_settings_gear(views)
     errs += check_tutorial_presentation(views)
+    errs += check_tutorial_identifier_cleared(views)
     errs += check_ids(ids.read_text(encoding="utf-8") if ids.exists() else "", ui_src, views)
     errs += check_ui_tests(ui_src)
     script = repo / "ci/ui_screenshots.sh"
@@ -792,6 +793,33 @@ def check_tutorial_presentation(views: dict[str, str]) -> list[str]:
         if "requestTutorialReplay()" not in settings:
             errs.append("SettingsView.swift: Show the tutorial must call requestTutorialReplay() so Skip clears the same flag")
     return errs
+
+
+def check_tutorial_identifier_cleared(views: dict[str, str]) -> list[str]:
+    """Skip / Get started must drop AccessibilityID.tutorial immediately so test14's
+    exists==false wait does not see a tearing-down cover (30348be, first Skip timed out
+    after the screen recording already showed the Drive tab)."""
+    src = next((s for path, s in views.items() if path.endswith("TutorialView.swift")), "")
+    if not src:
+        return []
+    c = blank(src)
+    if "AccessibilityID.tutorial" not in c:
+        return ["TutorialView.swift: the cover must use AccessibilityID.tutorial"]
+    # Identifier is cleared when a finished/dismissed flag is true. blank() keeps quotes but
+    # empties string contents, so `finished ? "" : AccessibilityID.tutorial` still matches.
+    cleared = re.search(
+        r"accessibilityIdentifier\(\s*(finished|dismissed)\s*\?\s*\"\"\s*:\s*AccessibilityID\.tutorial\b",
+        c,
+    ) or re.search(
+        r"accessibilityIdentifier\(\s*!\s*(finished|dismissed)\s*\?\s*AccessibilityID\.tutorial\b",
+        c,
+    )
+    if not cleared:
+        return ["TutorialView.swift: clear AccessibilityID.tutorial as soon as Skip or Get started runs "
+                "(a tearing-down cover that keeps the identifier fails test14)"]
+    if not re.search(r"\b(finished|dismissed)\s*=\s*true\b", c):
+        return ["TutorialView.swift: set the finished flag in the Skip / Get started action, then call onDone"]
+    return []
 
 
 GOOD_GEAR = """
@@ -1235,6 +1263,34 @@ struct RootView: View {
         .fullScreenCover(isPresented: tutorialShown) { TutorialView { tutorialShown.wrappedValue = false } }
         .sheet(isPresented: $shell.showingSettings) { SettingsView().environment(shell) }
         """}), "settingsDidDismiss")
+
+    good_tutorial_view = {
+        **good_tutorial,
+        "GhostLane/Views/TutorialView.swift": """
+        @State private var finished = false
+        private func finish() { finished = true; onDone() }
+        Button { finish() } label: { Text("Skip") }
+        Button { if isLast { finish() } else { page += 1 } } label: { Text(isLast ? "Get started" : "Next") }
+        .accessibilityIdentifier(finished ? "" : AccessibilityID.tutorial)
+        """,
+    }
+    expect("tutorial identifier cleared on finish", check_tutorial_identifier_cleared(good_tutorial_view), None)
+    expect("tutorial identifier missing", check_tutorial_identifier_cleared({
+        **good_tutorial, "GhostLane/Views/TutorialView.swift": "struct TutorialView: View { var body: some View { Text(\"Hi\") } }"
+    }), "must use AccessibilityID.tutorial")
+    expect("tutorial identifier not cleared", check_tutorial_identifier_cleared({
+        **good_tutorial, "GhostLane/Views/TutorialView.swift": """
+        Button { onDone() } label: { Text("Skip") }
+        .accessibilityIdentifier(AccessibilityID.tutorial)
+        """
+    }), "clear AccessibilityID.tutorial")
+    expect("tutorial finished flag never set", check_tutorial_identifier_cleared({
+        **good_tutorial, "GhostLane/Views/TutorialView.swift": """
+        @State private var finished = false
+        Button { onDone() } label: { Text("Skip") }
+        .accessibilityIdentifier(finished ? "" : AccessibilityID.tutorial)
+        """
+    }), "set the finished flag")
 
     expect("ui tests complete", check_ui_tests(
         "frame.intersects isHittable modeHoldOverlay .keepAlways pngRepresentation -uitest-demo -uitest-free-drive "
