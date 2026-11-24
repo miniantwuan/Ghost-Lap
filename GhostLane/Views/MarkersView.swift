@@ -99,7 +99,17 @@ struct MarkersView: View {
                     }
                 }
             }
-            .onAppear { refreshCatalog(at: Date()) }
+            .onAppear {
+                refreshCatalog(at: Date())
+                #if DEBUG
+                if UITestLaunch.appStoreScene == .markers {
+                    let mid = UITestAppStoreDemo.drivePoint(elapsed: 300, speed: UITestAppStoreDemo.driveLiveSpeed)
+                    camera = .region(MKCoordinateRegion(
+                        center: mid.coordinate,
+                        span: MKCoordinateSpan(latitudeDelta: 0.04, longitudeDelta: 0.08)))
+                }
+                #endif
+            }
             .onReceive(clock) { refreshCatalog(at: $0) }
             .onChange(of: filter) { _, _ in refreshCatalog(at: now) }
             .onChange(of: sightingSignature) { _, _ in refreshCatalog(at: now) }

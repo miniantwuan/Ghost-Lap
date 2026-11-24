@@ -807,9 +807,12 @@ struct DriveView: View {
     }
 
     /// Pins for the live map: the first recorded point (so the Start flag matches the path;
-    /// the saved route start is the fallback before any point is in), the saved destination,
-    /// checkpoints, segment ends, and this phone's police reports along the route. Police red
-    /// is only used for police markers. No SwiftData work is done in the location callback.
+    /// the saved route start is the fallback before any point is in), checkpoints, segment ends,
+    /// and this phone's police reports along the route. The destination / End flag is omitted
+    /// during a live session (it belongs on a saved summary). A Walk/Run lap route stores its
+    /// end at the loop center, which planted an End flag mid-loop on the live map (App Store
+    /// 03-walk-lap on df0cc04, and live sessions too). Police red is only used for police markers.
+    /// No SwiftData work is done in the location callback.
     private func liveMapPins(route: SavedRoute?, driveStartedAt: Date, pathStart: GeoPoint? = nil) -> [LiveMapPin] {
         let path = (route != nil && usualPathRouteID == route?.id) ? usualPathCache : []
         let checkpoints = (route?.checkpoints ?? []).map {
@@ -825,7 +828,7 @@ struct DriveView: View {
                                tag: $0.markerTag, isPinned: $0.isPinned)
         }
         return LiveMapPins.build(start: pathStart ?? route?.start,
-                                 end: route?.end,
+                                 end: nil,
                                  checkpoints: checkpoints,
                                  segments: segs,
                                  reports: reports,

@@ -538,4 +538,19 @@ final class LiveMapMarkerVisibilityTests: XCTestCase {
         XCTAssertEqual(all.count, markers.count)
         XCTAssertEqual(Set(all), Set(markers.map(\.id)))
     }
+
+    func testLiveSessionOmitsDestinationPinEvenWhenARouteHasAnEnd() {
+        // Live Drive / Walk / Track maps pass end: nil. A Walk/Run lap route stores its
+        // end at the loop center, which would otherwise plant an End flag mid-loop
+        // during a live session (03-walk-lap on df0cc04).
+        let start = GeoPoint(latitude: 38.6160, longitude: -109.6198)
+        let midLoop = GeoPoint(latitude: 38.6165, longitude: -109.6198)
+        let pins = LiveMapPins.build(start: start, end: nil)
+        XCTAssertEqual(pins.map(\.kind), [.start])
+        XCTAssertFalse(pins.contains(where: { $0.kind == .destination || $0.title == "End" }))
+        let saved = LiveMapPins.build(start: start, end: midLoop)
+        XCTAssertEqual(saved.map(\.kind), [.start, .destination])
+        XCTAssertEqual(saved[1].title, "End")
+    }
+
 }

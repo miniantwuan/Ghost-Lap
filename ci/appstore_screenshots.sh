@@ -27,7 +27,7 @@ UDID="$(python3 ci/pick_simulator.py --six-nine)"
 echo "Simulator UDID: $UDID"
 xcrun simctl boot "$UDID" || true
 xcrun simctl bootstatus "$UDID" -b || true
-xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 || true
+xcrun simctl status_bar "$UDID" override   --time "9:41"   --dataNetwork wifi --wifiMode active --wifiBars 3   --cellularMode active --cellularBars 4   --batteryState charged --batteryLevel 100 || true
 
 rm -rf "$RESULT" "$SHOTS"
 mkdir -p "$SHOTS"
@@ -55,6 +55,9 @@ if [ -n "$APP" ]; then
   fi
 fi
 
+# Status bar again after install, immediately before the tests, so 9:41 / full signal / full battery sticks.
+xcrun simctl status_bar "$UDID" override   --time "9:41"   --dataNetwork wifi --wifiMode active --wifiBars 3   --cellularMode active --cellularBars 4   --batteryState charged --batteryLevel 100 || true
+
 set +e
 TEST_RUNNER_SCREENSHOT_DIR="$ABS_SHOTS" \
 TEST_RUNNER_APPSTORE_SCREENSHOTS=1 \
@@ -78,6 +81,10 @@ EXPECTED=(
   01-drive-ghost
   02-track-live
   03-walk-lap
+  04-plan
+  05-summary
+  06-markers
+  07-history
 )
 for name in "${EXPECTED[@]}"; do
   if [ -z "$(find "$SHOTS" -name "$name*.png" -print -quit)" ]; then

@@ -82,13 +82,18 @@ enum UITestHarness {
     }
 
     static func seed(_ context: ModelContext) {
+        let now = Date()
+        if UITestLaunch.isAppStoreCapture {
+            sessionRouteID = seedAppStoreGallery(context, now: now)
+            try? context.save()
+            return
+        }
         let speed = 22.0
         let seconds = 360
         let route = SavedRoute(name: "Home to Work", startLabel: "Home", endLabel: "Work",
                                start: UITestDemoData.origin, end: UITestDemoData.end(seconds: seconds, speed: speed),
                                autoDetect: false)
         context.insert(route)
-        let now = Date()
         for (i, extra) in [0, 25, -12, 40].enumerated() {
             let duration = seconds + extra
             let pace = speed * Double(seconds) / Double(duration)
@@ -106,84 +111,101 @@ enum UITestHarness {
                                       timestamp: now.addingTimeInterval(-7_200), tag: .police, isPinned: true))
         context.insert(PoliceSighting(location: UITestDemoData.end(seconds: 240, speed: speed),
                                       timestamp: now.addingTimeInterval(-86_400)))
-        if let scene = UITestLaunch.appStoreScene {
-            sessionRouteID = seedAppStore(context, scene: scene, now: now)
-        }
         try? context.save()
     }
 
-    /// Fictional Shore Road / Cedar Circuit / Willow Path, plus enough prior runs for a ghost or best lap.
+    /// Fictional Shore Road / Cedar Circuit / Willow Path, plus enough prior runs for a ghost or best lap,
+    /// and markers only on the public interstate (never the 6.1-inch Cupertino seed).
     @discardableResult
-    private static func seedAppStore(_ context: ModelContext, scene: UITestLaunch.AppStoreScene,
-                                     now: Date) -> UUID {
-        switch scene {
-        case .driveGhost:
-            let route = SavedRoute(name: UITestAppStoreDemo.driveName,
-                                   startLabel: UITestAppStoreDemo.driveStartLabel,
-                                   endLabel: UITestAppStoreDemo.driveEndLabel,
-                                   start: UITestAppStoreDemo.origin,
-                                   end: UITestAppStoreDemo.driveEnd(),
-                                   autoDetect: false)
-            context.insert(route)
-            let speed = UITestAppStoreDemo.driveGhostSpeed
-            let seconds = UITestAppStoreDemo.driveSeconds
-            for (i, extra) in [0, 20, -8, 30].enumerated() {
-                let duration = seconds + extra
-                let pace = speed * Double(seconds) / Double(duration)
-                let departure = UITestDemoData.departure(now: now, index: i)
-                let points = UITestAppStoreDemo.driveBreadcrumbs(seconds: duration, speed: pace)
-                context.insert(Drive(departure: departure, arrival: departure.addingTimeInterval(Double(duration)),
-                                     breadcrumbs: points, distanceMeters: speed * Double(seconds),
-                                     wasAutoStarted: false, route: route))
-            }
-            return route.id
-        case .trackLive:
-            let center = UITestAppStoreDemo.trackCenter
-            let radius = UITestAppStoreDemo.trackRadius
-            let route = SavedRoute(name: UITestAppStoreDemo.trackName,
-                                   startLabel: "Start / Finish",
-                                   endLabel: "Start / Finish",
-                                   start: center, end: center, autoDetect: false)
-            route.trackLayout = TrackLayout(startFinish: UITestAppStoreDemo.trackLine(center: center, radius: radius),
-                                            sectors: [], isTrackCircuit: true)
-            context.insert(route)
-            insertPriorLoop(context, route: route, now: now, center: center, radius: radius,
-                            speed: UITestAppStoreDemo.trackBestSpeed, mode: .track)
-            return route.id
-        case .walkLap:
-            let center = UITestAppStoreDemo.walkCenter
-            let radius = UITestAppStoreDemo.walkRadius
-            let route = SavedRoute(name: UITestAppStoreDemo.walkName,
-                                   startLabel: "Lap line",
-                                   endLabel: "Lap line",
-                                   start: center, end: center, autoDetect: false)
-            route.walkLapLayout = TrackLayout(startFinish: UITestAppStoreDemo.walkLine(center: center, radius: radius),
-                                              sectors: [], isTrackCircuit: false)
-            context.insert(route)
-            insertPriorLoop(context, route: route, now: now, center: center, radius: radius,
-                            speed: UITestAppStoreDemo.walkBestSpeed, mode: .walk)
-            return route.id
+    private static func seedAppStoreGallery(_ context: ModelContext, now: Date) -> UUID? {
+        let drive = SavedRoute(name: UITestAppStoreDemo.driveName,
+                               startLabel: UITestAppStoreDemo.driveStartLabel,
+                               endLabel: UITestAppStoreDemo.driveEndLabel,
+                               start: UITestAppStoreDemo.origin,
+                               end: UITestAppStoreDemo.driveEnd(),
+                               autoDetect: false)
+        context.insert(drive)
+        let speed = UITestAppStoreDemo.driveGhostSpeed
+        let seconds = UITestAppStoreDemo.driveSeconds
+        for (i, extra) in [0, 20, -8, 30].enumerated() {
+            let duration = seconds + extra
+            let pace = speed * Double(seconds) / Double(duration)
+            let departure = UITestDemoData.departure(now: now, index: i + 1)
+            let points = UITestAppStoreDemo.driveBreadcrumbs(seconds: duration, speed: pace)
+            context.insert(Drive(departure: departure, arrival: departure.addingTimeInterval(Double(duration)),
+                                 breadcrumbs: points, distanceMeters: speed * Double(seconds),
+                                 wasAutoStarted: false, route: drive))
+        }
+        // A completed Shore Road run yesterday, newest in History, used for the summary still.
+        let summaryDeparture = now.addingTimeInterval(-20 * 3_600)
+        let summarySeconds = Int(UITestAppStoreDemo.driveElapsed)
+        let summaryPoints = UITestAppStoreDemo.driveBreadcrumbs(seconds: summarySeconds,
+                                                                speed: UITestAppStoreDemo.driveLiveSpeed)
+        context.insert(Drive(departure: summaryDeparture,
+                             arrival: summaryDeparture.addingTimeInterval(Double(summarySeconds)),
+                             breadcrumbs: summaryPoints,
+                             distanceMeters: UITestAppStoreDemo.driveLiveSpeed * Double(summarySeconds),
+                             wasAutoStarted: false, route: drive))
+
+        let trackCenter = UITestAppStoreDemo.trackCenter
+        let trackRadius = UITestAppStoreDemo.trackRadius
+        let track = SavedRoute(name: UITestAppStoreDemo.trackName,
+                               startLabel: "Start / Finish",
+                               endLabel: "Start / Finish",
+                               start: trackCenter, end: trackCenter, autoDetect: false)
+        track.trackLayout = TrackLayout(startFinish: UITestAppStoreDemo.trackLine(center: trackCenter, radius: trackRadius),
+                                        sectors: UITestAppStoreDemo.trackSectors(center: trackCenter, radius: trackRadius),
+                                        isTrackCircuit: true)
+        context.insert(track)
+        insertPriorLoop(context, route: track, now: now, index: 5, center: trackCenter, radius: trackRadius,
+                        speed: UITestAppStoreDemo.trackBestSpeed, mode: .track,
+                        lapDuration: UITestAppStoreDemo.trackBestLap)
+
+        let walkCenter = UITestAppStoreDemo.walkCenter
+        let walkRadius = UITestAppStoreDemo.walkRadius
+        let walk = SavedRoute(name: UITestAppStoreDemo.walkName,
+                              startLabel: "Lap line",
+                              endLabel: "Lap line",
+                              start: walkCenter, end: walkCenter, autoDetect: false)
+        walk.walkLapLayout = TrackLayout(startFinish: UITestAppStoreDemo.walkLine(center: walkCenter, radius: walkRadius),
+                                         sectors: [], isTrackCircuit: false)
+        context.insert(walk)
+        insertPriorLoop(context, route: walk, now: now, index: 6, center: walkCenter, radius: walkRadius,
+                        speed: UITestAppStoreDemo.walkBestSpeed, mode: .walk,
+                        lapDuration: UITestAppStoreDemo.walkBestLap)
+
+        for marker in UITestAppStoreDemo.markerPoints() {
+            context.insert(PoliceSighting(location: marker.point,
+                                          timestamp: now.addingTimeInterval(-marker.age),
+                                          tag: marker.tag, isPinned: marker.pinned))
+        }
+
+        switch UITestLaunch.appStoreScene {
+        case .driveGhost: return drive.id
+        case .trackLive: return track.id
+        case .walkLap: return walk.id
+        case .plan, .summary, .markers, .history, nil: return nil
         }
     }
 
-    /// One prior session with two counted laps, slower than the live script, so the live gap is ahead (green).
+    /// One prior session with two counted laps at `lapDuration`, used as the best-lap ghost.
     private static func insertPriorLoop(_ context: ModelContext, route: SavedRoute, now: Date,
-                                        center: GeoPoint, radius: Double, speed: Double, mode: ActivityMode) {
+                                        index: Int, center: GeoPoint, radius: Double, speed: Double,
+                                        mode: ActivityMode, lapDuration: TimeInterval) {
         let first = UITestAppStoreDemo.firstCountedLapAt(radius: radius, speed: speed)
         let period = 2 * .pi * radius / speed
         let seconds = Int((first + period).rounded()) + 2
         let points = UITestAppStoreDemo.loopBreadcrumbs(center: center, radius: radius, speed: speed, seconds: seconds)
-        let departure = UITestDemoData.departure(now: now, index: 0)
+        let departure = UITestDemoData.departure(now: now, index: index)
         let drive = Drive(departure: departure, arrival: departure.addingTimeInterval(Double(seconds)),
                           breadcrumbs: points, distanceMeters: Double(seconds) * speed,
                           wasAutoStarted: false, route: route, activityRaw: mode.storedRaw)
-        // Out-lap ends at `first - period` wait: first counted lap starts at the first line crossing
-        // (`0.5π r / v`) and ends one period later (`first`).
         let start1 = first - period
+        // Recorded lap times match the requested duration so BEST/LAST stills are predictable.
         let laps = [
-            Lap(number: 1, start: start1, end: first, sectors: [], topSpeed: speed,
+            Lap(number: 1, start: start1, end: start1 + lapDuration, sectors: [], topSpeed: speed,
                 distanceMeters: 2 * .pi * radius),
-            Lap(number: 2, start: first, end: first + period, sectors: [], topSpeed: speed,
+            Lap(number: 2, start: first, end: first + lapDuration, sectors: [], topSpeed: speed,
                 distanceMeters: 2 * .pi * radius),
         ]
         drive.lapData = Lap.encode(laps)
@@ -202,19 +224,47 @@ enum UITestHarness {
         guard let scene = UITestLaunch.appStoreScene else { return }
         started = true
         appStoreScene = scene
+        switch scene {
+        case .plan, .summary, .markers, .history:
+            return
+        case .driveGhost, .trackLive, .walkLap:
+            break
+        }
         let now = Date()
         coordinator.ingest([fix(index: 0, now: now)])
-        fixIndex = 1
         if let id = sessionRouteID, let route = coordinator.fetchRoute(id: id) {
             let mode: ActivityMode
             switch scene {
             case .driveGhost: mode = .drive
             case .trackLive: mode = .track
             case .walkLap: mode = .walk
+            case .plan, .summary, .markers, .history:
+                return
             }
             coordinator.startDrive(route: route, auto: false, at: now, mode: mode)
         }
+        let (elapsed, points, nextIndex) = demoClock(for: scene)
+        coordinator.applyDemoClock(elapsed: elapsed, points: points, now: now)
+        fixIndex = nextIndex
         beginFeeding(coordinator)
+    }
+
+    /// Pre-seeded mid-session path and elapsed clock, so stills do not wait out a real 8–12 minute run.
+    private static func demoClock(for scene: UITestLaunch.AppStoreScene)
+        -> (elapsed: TimeInterval, points: [BreadcrumbPoint], nextIndex: Int) {
+        switch scene {
+        case .driveGhost:
+            let points = UITestAppStoreDemo.driveLivePoints()
+            return (UITestAppStoreDemo.driveElapsed, points, Int((points.last?.t ?? 0).rounded()) + 1)
+        case .trackLive:
+            let points = UITestAppStoreDemo.trackLivePoints()
+            return (UITestAppStoreDemo.trackLiveElapsed, points, Int((points.last?.t ?? 0).rounded()) + 1)
+        case .walkLap:
+            let points = UITestAppStoreDemo.walkLivePoints()
+            return (UITestAppStoreDemo.walkLiveElapsed, points, Int((points.last?.t ?? 0).rounded()) + 1)
+        case .plan, .summary, .markers, .history:
+            return (0, [], 0)
+        }
     }
 
     private static func beginFeeding(_ coordinator: DriveCoordinator) {
@@ -229,15 +279,19 @@ enum UITestHarness {
         case .driveGhost:
             return UITestAppStoreDemo.driveFix(index: index, now: now)
         case .trackLive:
-            return UITestAppStoreDemo.loopFix(center: UITestAppStoreDemo.trackCenter,
-                                              radius: UITestAppStoreDemo.trackRadius,
-                                              speed: UITestAppStoreDemo.trackLiveSpeed,
-                                              index: index, now: now)
+            return UITestAppStoreDemo.liveLoopFix(center: UITestAppStoreDemo.trackCenter,
+                                                  radius: UITestAppStoreDemo.trackRadius,
+                                                  completedSpeed: UITestAppStoreDemo.trackCompletedSpeed,
+                                                  liveSpeed: UITestAppStoreDemo.trackLiveSpeed,
+                                                  completedLaps: UITestAppStoreDemo.trackCompletedLaps,
+                                                  index: index, now: now)
         case .walkLap:
-            return UITestAppStoreDemo.loopFix(center: UITestAppStoreDemo.walkCenter,
-                                              radius: UITestAppStoreDemo.walkRadius,
-                                              speed: UITestAppStoreDemo.walkLiveSpeed,
-                                              index: index, now: now)
+            return UITestAppStoreDemo.liveLoopFix(center: UITestAppStoreDemo.walkCenter,
+                                                  radius: UITestAppStoreDemo.walkRadius,
+                                                  completedSpeed: UITestAppStoreDemo.walkCompletedSpeed,
+                                                  liveSpeed: UITestAppStoreDemo.walkLiveSpeed,
+                                                  completedLaps: UITestAppStoreDemo.walkCompletedLaps,
+                                                  index: index, now: now)
         case nil:
             return UITestDemoData.freeDriveFix(index: index, now: now)
         }

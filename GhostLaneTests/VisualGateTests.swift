@@ -222,26 +222,42 @@ final class VisualGateTests: XCTestCase {
                        .trackLive)
         XCTAssertEqual(UITestLaunch.appStoreScene(["-uitest-demo", "-uitest-appstore-walk-lap"]),
                        .walkLap)
+        XCTAssertEqual(UITestLaunch.appStoreScene(["-uitest-demo", "-uitest-appstore-plan"]), .plan)
+        XCTAssertEqual(UITestLaunch.appStoreScene(["-uitest-demo", "-uitest-appstore-summary"]), .summary)
+        XCTAssertEqual(UITestLaunch.appStoreScene(["-uitest-demo", "-uitest-appstore-markers"]), .markers)
+        XCTAssertEqual(UITestLaunch.appStoreScene(["-uitest-demo", "-uitest-appstore-history"]), .history)
         XCTAssertNil(UITestLaunch.appStoreScene(["-uitest-demo"]))
         XCTAssertEqual(UITestLaunch.appStoreMode(["-uitest-demo", "-uitest-appstore-drive-ghost"]), .drive)
         XCTAssertEqual(UITestLaunch.appStoreMode(["-uitest-demo", "-uitest-appstore-track"]), .track)
         XCTAssertEqual(UITestLaunch.appStoreMode(["-uitest-demo", "-uitest-appstore-walk-lap"]), .onFoot)
+        XCTAssertEqual(UITestLaunch.appStoreMode(["-uitest-demo", "-uitest-appstore-plan"]), .drive)
+        XCTAssertFalse(UITestLaunch.hideAppStoreAds(["-uitest-appstore-hide-ads"]),
+                       "hide-ads requires -uitest-demo")
+        XCTAssertTrue(UITestLaunch.hideAppStoreAds(["-uitest-demo", "-uitest-appstore-hide-ads"]))
+        XCTAssertTrue(UITestLaunch.isAppStoreCapture(["-uitest-demo", "-uitest-appstore-plan"]))
+        XCTAssertFalse(UITestLaunch.isAppStoreCapture(["-uitest-demo"]))
     }
 
     func testAppStoreDemoPlacesAreFictionalAndNotTheVisualGateOrigin() {
         let names = [UITestAppStoreDemo.driveName, UITestAppStoreDemo.driveStartLabel,
                      UITestAppStoreDemo.driveEndLabel, UITestAppStoreDemo.trackName,
                      UITestAppStoreDemo.walkName]
-        XCTAssertEqual(names, ["Shore Road", "North Dock", "South Lookout", "Cedar Circuit", "Willow Path"])
+        XCTAssertEqual(names, ["Shore Road", "West Overlook", "East Mesa", "Cedar Circuit", "Willow Path"])
         for name in names {
             XCTAssertFalse(name.contains(where: { $0.isNumber }), "no street numbers in \(name)")
         }
         let origin = UITestAppStoreDemo.origin
         XCTAssertNotEqual(origin.latitude, UITestDemoData.origin.latitude, accuracy: 0.1)
         XCTAssertNotEqual(origin.longitude, UITestDemoData.origin.longitude, accuracy: 0.1)
-        // Open basin around 41°N, 117°W — not a city block and not Anthony's coordinates.
-        XCTAssertEqual(origin.latitude, 41.0, accuracy: 0.001)
-        XCTAssertEqual(origin.longitude, -117.0, accuracy: 0.001)
+        // I-70 in Utah's San Rafael Swell, west of Green River: a public interstate Apple Maps
+        // draws, far from Ohio (longitudes around 80–85°W) and from the 6.1-inch Cupertino seed.
+        XCTAssertEqual(origin.latitude, 38.9920, accuracy: 0.001)
+        XCTAssertEqual(origin.longitude, -110.5500, accuracy: 0.001)
+        XCTAssertLessThan(origin.longitude, -100, "west of the plains, not the Midwest")
+        let walk = UITestAppStoreDemo.walkCenter
+        XCTAssertEqual(walk.latitude, 38.6165, accuracy: 0.001)
+        XCTAssertEqual(walk.longitude, -109.6198, accuracy: 0.001)
+        XCTAssertLessThan(walk.longitude, -100)
     }
 
     func testAppStoreLiveDriveIsAheadOfTheSeededGhost() {
@@ -253,15 +269,37 @@ final class VisualGateTests: XCTestCase {
                                                            announceInterval: 8, announceMagnitude: 5))
         gap.prepare(ghostPoints: ghost)
         XCTAssertTrue(gap.hasGhost)
-        // 30 s of live driving at the faster scripted speed should be several seconds ahead (green).
-        let elapsed = 30.0
+        // Mid-run still: 10 minutes at the live speed is about 42 seconds ahead (green).
+        let elapsed = UITestAppStoreDemo.driveElapsed
         let distance = elapsed * UITestAppStoreDemo.driveLiveSpeed
         let now = Date()
         let output = gap.update(elapsed: elapsed, distanceMeters: distance, now: now)
         XCTAssertNotNil(output.delta)
-        XCTAssertLessThan(output.delta ?? 0, -2, "live is faster, so the gap is ahead (negative)")
+        XCTAssertEqual(output.delta ?? 0, -42, accuracy: 1.5, "the mid-run still targets a -0:42 gap")
         XCTAssertEqual(GhostDeltaStyle.state(output.delta ?? 0), .ahead)
         XCTAssertEqual(GhostDeltaStyle.caption(output.delta ?? 0), "ahead of ghost")
+    }
+
+    func testAppStoreTrackMidLapGapIsAboutZeroPointSixAhead() {
+        let period = UITestAppStoreDemo.trackBestLap
+        let mid = UITestAppStoreDemo.trackMidLapFraction
+        let bestTime = period * mid
+        let liveTime = UITestAppStoreDemo.trackLiveLap * mid
+        let gap = liveTime - bestTime
+        XCTAssertEqual(gap, -0.6, accuracy: 0.05)
+        XCTAssertEqual(LapFormat.delta(gap), "−0.6")
+        XCTAssertGreaterThan(UITestAppStoreDemo.trackLiveElapsed, UITestAppStoreDemo.firstCountedLapAt(
+            radius: UITestAppStoreDemo.trackRadius, speed: UITestAppStoreDemo.trackLiveSpeed))
+    }
+
+    func testAppStoreMarkersSitOnTheDemoHighway() {
+        for marker in UITestAppStoreDemo.markerPoints() {
+            XCTAssertEqual(marker.point.latitude, UITestAppStoreDemo.origin.latitude, accuracy: 0.0001,
+                           "markers stay on the eastbound interstate, not at a residential pin")
+            XCTAssertGreaterThan(marker.point.longitude, UITestAppStoreDemo.origin.longitude)
+            XCTAssertLessThan(marker.point.longitude, UITestAppStoreDemo.driveEnd().longitude)
+            XCTAssertLessThan(marker.point.longitude, -110.2, "west of Green River")
+        }
     }
     #endif
 }

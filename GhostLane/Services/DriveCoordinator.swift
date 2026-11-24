@@ -1989,4 +1989,33 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             self.handleMonitoringFailure(code: code, regionID: id)
         }
     }
+
+    #if DEBUG
+    /// Jump a UI-test / App Store demo session to a mid-run clock and path. The start-gate
+    /// fix must already have been accepted. `elapsed` is session time at `now`; points are
+    /// session-relative breadcrumbs whose last `t` matches that elapsed time.
+    func applyDemoClock(elapsed: TimeInterval, points: [BreadcrumbPoint], now: Date = Date()) {
+        guard var state = active, elapsed > 0, let last = points.last else { return }
+        state.waitingForStart = false
+        state.startedAt = now.addingTimeInterval(-elapsed)
+        state.points = points
+        state.smoothed = points
+        let distance = Breadcrumbs.length(of: points)
+        state.distanceMeters = distance
+        state.smoothedDistanceMeters = distance
+        state.lastFixAt = now
+        state.tail = last
+        active = state
+        lastLocation = CLLocation(
+            coordinate: CLLocationCoordinate2D(latitude: last.lat, longitude: last.lon),
+            altitude: 0,
+            horizontalAccuracy: last.acc ?? 5,
+            verticalAccuracy: -1,
+            timestamp: now)
+        lastFixDate = now
+        setUpLapTiming(route: fetchRoute(id: state.routeID))
+        applyLiveGap(liveGap.update(elapsed: elapsed, distanceMeters: distance, now: now))
+        persistActiveDrive()
+    }
+    #endif
 }

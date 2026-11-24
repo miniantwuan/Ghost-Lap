@@ -27,7 +27,10 @@ struct AdBannerSlot: View {
 
     private var allowed: Bool {
         // Hidden tab roots stay in the tree, so do not start or refresh a banner off-screen.
-        rootTabIsActive
+        #if DEBUG
+        if UITestLaunch.hideAppStoreAds { return false }
+        #endif
+        return rootTabIsActive
             && AdPlacementPolicy.showsBanner(on: screen,
                                              sessionActive: coordinator.active != nil,
                                              adsRemoved: purchases.adsRemoved)

@@ -15,6 +15,8 @@ Fails if:
     (DriveDetailView), e.g. on the live Drive / Track / walk-run screens;
   * the non-personalized extra (npa=1), personalization-disabled, tagForUnderAgeOfConsent=false, the
     coarse-location opt-out, or setPublisherFirstPartyIDEnabled(false) before start() is missing;
+  * `-uitest-appstore-hide-ads` / hideAppStoreAds is reachable in Release code (it must be DEBUG-only
+    and require `-uitest-demo`);
   * the AdMob app ID differs between AdConfig.swift, Info.plist and project.yml; the real banner unit is reachable
     other than through AdUnitSelector's production path (non-DEBUG + verified production AppTransaction), the
     test unit is not Google's, or AppTransaction.refresh() is called; or SKAdNetworkItems lacks
@@ -118,6 +120,54 @@ def check_publisher_first_party_id(sdk: str) -> list[str]:
     return []
 
 
+HIDE_ADS_FLAG = "-uitest-appstore-hide-ads"
+
+
+def release_only(src: str) -> str:
+    """The code a Release build compiles: drops `#if DEBUG` regions (keeps their `#else` branch)."""
+    out: list[str] = []
+    stack: list[bool] = []
+    for line in src.splitlines():
+        t = line.strip()
+        if t.startswith("#if"):
+            stack.append(t == "#if DEBUG")
+            out.append("")
+            continue
+        if t.startswith("#else") and stack:
+            stack[-1] = False if stack[-1] else stack[-1]
+            out.append("")
+            continue
+        if t.startswith("#endif") and stack:
+            stack.pop()
+            out.append("")
+            continue
+        out.append("" if any(stack) else line)
+    return "\n".join(out)
+
+
+def check_appstore_hide_ads(files: dict[str, str]) -> list[str]:
+    """The App Store capture flag that hides banners must exist, require the demo launch,
+    and never compile into a Release build (the 6.1-inch run still shows ads)."""
+    errors: list[str] = []
+    launch = files.get("GhostLane/Logic/UITestDemoData.swift", "")
+    if "hideAdsArgument" not in launch or HIDE_ADS_FLAG not in launch:
+        errors.append("UITestDemoData.swift: define -uitest-appstore-hide-ads for the App Store capture pass")
+    compact = "".join(launch.split())
+    if launch and "isDemo(arguments)&&arguments.contains(hideAdsArgument)" not in compact:
+        errors.append("UITestDemoData.swift: hideAppStoreAds must require -uitest-demo")
+    slot = files.get("GhostLane/Views/AdBannerSlot.swift", "")
+    if "UITestLaunch.hideAppStoreAds" not in slot:
+        errors.append("AdBannerSlot.swift: honor UITestLaunch.hideAppStoreAds inside #if DEBUG")
+    for path, text in files.items():
+        if not path.startswith("GhostLane/") or not path.endswith(".swift"):
+            continue
+        rel = release_only(text)
+        if HIDE_ADS_FLAG in rel or "hideAppStoreAds" in rel:
+            errors.append(f"{path}: App Store hide-ads flag must not compile into Release")
+    return errors
+
+
+
 def self_test() -> int:
     failures = []
     sample_bad = """import SwiftUI
@@ -186,6 +236,40 @@ func f() async { for await _ in Transaction.updates {} }
     if not any("setPublisherFirstPartyIDEnabled(false)" in e for e in enabled_true):
         failures.append(f"setPublisherFirstPartyIDEnabled(true) must not satisfy the check: {enabled_true}")
 
+    good_hide = {
+        "GhostLane/Logic/UITestDemoData.swift": (
+            "#if DEBUG\n"
+            "static let hideAdsArgument = \"-uitest-appstore-hide-ads\"\n"
+            "static func hideAppStoreAds(_ arguments: [String]) -> Bool {\n"
+            "    isDemo(arguments) && arguments.contains(hideAdsArgument)\n"
+            "}\n"
+            "#endif\n"
+        ),
+        "GhostLane/Views/AdBannerSlot.swift": (
+            "private var allowed: Bool {\n"
+            "    #if DEBUG\n"
+            "    if UITestLaunch.hideAppStoreAds { return false }\n"
+            "    #endif\n"
+            "    return true\n"
+            "}\n"
+        ),
+    }
+    hidden = check_appstore_hide_ads(good_hide)
+    if hidden:
+        failures.append(f"good hide-ads sample flagged: {hidden}")
+    leak = check_appstore_hide_ads({
+        **good_hide,
+        "GhostLane/Views/AdBannerSlot.swift": "if UITestLaunch.hideAppStoreAds { return false }\n",
+    })
+    if not any("must not compile into Release" in e for e in leak):
+        failures.append(f"unguarded hideAppStoreAds not flagged: {leak}")
+    missing = check_appstore_hide_ads({
+        "GhostLane/Logic/UITestDemoData.swift": "enum UITestLaunch {}",
+        "GhostLane/Views/AdBannerSlot.swift": "struct AdBannerSlot {}",
+    })
+    if not any("define -uitest-appstore-hide-ads" in e for e in missing):
+        failures.append(f"missing hide-ads flag not flagged: {missing}")
+
     if failures:
         print("check-ads --self-test: FAILED")
         for f in failures:
@@ -193,7 +277,7 @@ func f() async { for await _ in Transaction.updates {} }
         return 1
     print("check-ads --self-test: OK — flags bare AppStore.sync/Environment/showManageSubscriptions/requestReview "
           "and bare Transaction streams in SwiftUI files; allows StoreKit.-qualified names, our AppStore() and comments; "
-          "requires setPublisherFirstPartyIDEnabled(false) before MobileAds.shared.start().")
+          "requires setPublisherFirstPartyIDEnabled(false) before MobileAds.shared.start(); requires -uitest-appstore-hide-ads to be DEBUG-only and demo-gated.")
     return 0
 
 
@@ -243,6 +327,7 @@ def run(repo: Path, release: bool) -> list[str]:
     if not re.search(r'nonPersonalizedExtras[^=]*=\s*\["npa":\s*"1"\]', config):
         errors.append('AdConfig.swift: nonPersonalizedExtras must be ["npa": "1"]')
     errors.extend(check_publisher_first_party_id(sdk))
+    errors.extend(check_appstore_hide_ads(swift))
 
     # --- IDs: one app ID in three files; the banner unit is chosen at runtime by AdUnitSelector
     app_id = re.search(r'static let applicationID = "([^"]+)"', config)
@@ -381,7 +466,7 @@ def main() -> int:
         return 1
     print("check-ads: OK — no ATT/IDFA/NSUserTrackingUsageDescription; GoogleMobileAds only in AdsSDK/AdBannerSlot; "
           "banners only on History, Routes, Plan and the summary; npa=1, personalization off, TFUA false, "
-          "SDK coarse location off, publisher first-party ID off before start(); AdMob IDs and SKAdNetworkItems agree; Remove Ads $0.99 non-consumable in "
+          "SDK coarse location off, publisher first-party ID off before start(); App Store hide-ads flag is DEBUG-only; AdMob IDs and SKAdNetworkItems agree; Remove Ads $0.99 non-consumable in "
           "StoreKit/RemoveAds.storekit and the scheme; privacy manifest has no tracking or location"
           + "; StoreKit names qualified; one AdMob app ID in AdConfig/Info.plist/project.yml; real banner only via the production path, test banner for DEBUG/TestFlight/Xcode/errors"
           + ("; release IDs verified." if release else "."))
