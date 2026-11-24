@@ -260,7 +260,8 @@ struct DriveView: View {
         // Built from @Query + the saved route, not from the GPS callback. A newly saved
         // a marker is in `sightings` as soon as `dropMarker` inserts it, so its pin appears
         // on the next view turn — the Map content is this list, not a one-shot snapshot.
-        let pins = liveMapPins(route: route, driveStartedAt: state.startedAt)
+        let pins = liveMapPins(route: route, driveStartedAt: state.startedAt,
+                               pathStart: state.points.first?.geo)
         let routePins = pins.filter { !$0.kind.isMarker }
         let markerPins = pins.filter { $0.kind.isMarker }
         return ZStack(alignment: .top) {
@@ -805,10 +806,11 @@ struct DriveView: View {
         }
     }
 
-    /// Pins for the live map: saved start and destination (whole drive), checkpoints,
-    /// segment ends, and this phone's police reports along the route. Police red is only
-    /// used for police markers. No SwiftData work is done in the location callback.
-    private func liveMapPins(route: SavedRoute?, driveStartedAt: Date) -> [LiveMapPin] {
+    /// Pins for the live map: the first recorded point (so the Start flag matches the path;
+    /// the saved route start is the fallback before any point is in), the saved destination,
+    /// checkpoints, segment ends, and this phone's police reports along the route. Police red
+    /// is only used for police markers. No SwiftData work is done in the location callback.
+    private func liveMapPins(route: SavedRoute?, driveStartedAt: Date, pathStart: GeoPoint? = nil) -> [LiveMapPin] {
         let path = (route != nil && usualPathRouteID == route?.id) ? usualPathCache : []
         let checkpoints = (route?.checkpoints ?? []).map {
             LiveMapPins.Checkpoint(id: $0.id, name: $0.name, point: $0.geo)
@@ -822,7 +824,7 @@ struct DriveView: View {
             LiveMapPins.Report(id: $0.id, point: $0.location, timestamp: $0.timestamp,
                                tag: $0.markerTag, isPinned: $0.isPinned)
         }
-        return LiveMapPins.build(start: route?.start,
+        return LiveMapPins.build(start: pathStart ?? route?.start,
                                  end: route?.end,
                                  checkpoints: checkpoints,
                                  segments: segs,

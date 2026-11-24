@@ -142,6 +142,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     @ObservationIgnored private var lastFixDate: Date?
     @ObservationIgnored private var guardTask: Task<Void, Never>?
     @ObservationIgnored private var startDetector = StartDetector()
+    /// Recent accurate fixes while the app is open and idle, used to backfill an auto-start path.
+    @ObservationIgnored private var startFixBuffer = AutoStartBackfill.Buffer()
     @ObservationIgnored private var armedRoutes: [(id: UUID, geometry: RouteGeometry)] = []
     @ObservationIgnored private var reportPolicy = ReportPolicy()
     @ObservationIgnored private var lastReportPoint: GeoPoint?
@@ -598,7 +600,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     }
 
     /// - Parameter startPoint: where an auto-start left the start circle (interpolated between two fixes).
-    ///   When given, the track starts there at `date` instead of at the last fix.
+    ///   Used only when the pre-trigger buffer has no moving stretch to backfill.
     /// - Parameter mode: walk, run or drive; nil uses the selected mode (auto-start included).
     func startDrive(route: SavedRoute, auto: Bool, at date: Date = Date(), startPoint: GeoPoint? = nil,
                     mode: ActivityMode? = nil) {
@@ -631,7 +633,11 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
                                      autoStarted: auto, points: [], distanceMeters: 0,
                                      waitingForStart: !alreadyAtStart,
                                      activityRaw: runMode.storedRaw)
-        if let startPoint {
+        if auto, let seeded = AutoStartBackfill.path(from: startFixBuffer.snapshot, triggerTime: date) {
+            // Path starts where the car began to move, not at the geofence exit. Only
+            // StartPathGate-quality fixes from after motion began are used.
+            applyBackfill(seeded, to: &state)
+        } else if let startPoint {
             state.resetTrack(to: BreadcrumbPoint(lat: startPoint.latitude, lon: startPoint.longitude, t: 0,
                                                  speed: lastLocation.flatMap { BreadcrumbPoint.validSpeed($0.speed) }))
         } else if alreadyAtStart, let loc = lastLocation, recent != nil,
@@ -641,6 +647,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
                                                  t: 0, speed: BreadcrumbPoint.validSpeed(loc.speed),
                                                  acc: loc.horizontalAccuracy >= 0 ? loc.horizontalAccuracy : nil))
         }
+        startFixBuffer.removeAll()
         if runMode.isOnFoot, let layout = route.walkLapLayout {
             state.walkLapLayout = layout
         }
@@ -684,6 +691,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
                                                  t: 0, speed: BreadcrumbPoint.validSpeed(loc.speed),
                                                  acc: loc.horizontalAccuracy >= 0 ? loc.horizontalAccuracy : nil))
         }
+        startFixBuffer.removeAll()
         if runMode.isOnFoot, let layout = pendingWalkLapLayout {
             state.walkLapLayout = layout
         }
@@ -881,11 +889,20 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
                                   base: [BreadcrumbPoint]? = nil) -> [BreadcrumbPoint] {
         // Points recorded after the arrival (fixes that kept coming while the finish waited) are not part of the run.
         var points = PendingFinish.points(base ?? state.points, upTo: duration)
+        // A fix after the arrival is parked jitter (or a late circle-entry interpolation). Do not
+        // append it: the end of the run is the last real stop, not a later wander.
         if let loc = fix, loc.timestamp > state.startedAt {
-            let t = max(points.last?.t ?? 0, min(duration, loc.timestamp.timeIntervalSince(state.startedAt)))
-            points.append(BreadcrumbPoint(lat: loc.coordinate.latitude, lon: loc.coordinate.longitude,
-                                          t: t, speed: BreadcrumbPoint.validSpeed(loc.speed),
-                                          acc: loc.horizontalAccuracy >= 0 ? loc.horizontalAccuracy : nil))
+            let t = loc.timestamp.timeIntervalSince(state.startedAt)
+            if t <= duration + 1e-9 {
+                let geo = GeoPoint(loc.coordinate)
+                let duplicate = points.last.map { $0.geo.distance(to: geo) < 1 && abs($0.t - t) < 0.25 } ?? false
+                if !duplicate {
+                    points.append(BreadcrumbPoint(lat: loc.coordinate.latitude, lon: loc.coordinate.longitude,
+                                                  t: max(points.last?.t ?? 0, t),
+                                                  speed: BreadcrumbPoint.validSpeed(loc.speed),
+                                                  acc: loc.horizontalAccuracy >= 0 ? loc.horizontalAccuracy : nil))
+                }
+            }
         }
         return points
     }
@@ -1107,11 +1124,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         let now = Date()
         let typical = typicalDuration(of: route)
         let here = lastLocation.map { GeoPoint($0.coordinate) }
-        // A parked car sends no new fixes, so the arrival fix may be the last one we ever get: finish here too.
-        let fixTime = lastFixDate ?? now
-        if policy.hasArrived(elapsed: max(0, fixTime.timeIntervalSince(state.startedAt)), points: state.points,
-                             current: here, route: route.geometry, typicalDuration: typical) {
-            finishDrive(arrival: fixTime)
+        // A parked car sends no new fixes, so arrival may only settle on this timer: finish here too.
+        if finishIfSettled(state: state, route: route, typical: typical, now: now) {
             return
         }
         let verdict = policy.runningVerdict(
@@ -1124,7 +1138,17 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         switch verdict {
         case .keep: break
         case .cancel(let why): cancelDrive(reason: why)
-        case .finishAtDestination: finishDrive(arrival: fixTime)   // overdue but at the destination: save, do not delete
+        case .finishAtDestination:
+            // Overdue but at the destination: save now, even if the stop has not fully settled.
+            let arrival = lastFixDate ?? now
+            if case .finish(let arrivalOffset, let endIndex) = ArrivalTail.decision(
+                points: state.points, nowOffset: max(0, arrival.timeIntervalSince(state.startedAt))
+            ) {
+                trimActiveTrack(to: endIndex)
+                finishDrive(arrival: state.startedAt.addingTimeInterval(arrivalOffset))
+            } else {
+                finishDrive(arrival: arrival)
+            }
         }
     }
 
@@ -1537,6 +1561,15 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         if pendingReport { finishPendingReport() }
         if locationIssue != nil { locationIssue = nil }
 
+        // Keep a short ring of good fixes while idle and in the foreground so auto-start can
+        // backfill the path from the real start of motion. Never used in the background, and
+        // never after a session has begun (When In Use, session-only background tracking).
+        if active == nil, isForeground {
+            for loc in trackFixes {
+                startFixBuffer.append(Self.fixSample(loc), now: now)
+            }
+        }
+
         // Backup for the start geofence while the app is open: leaving a route's start circle starts a drive.
         // The detector is fed on EVERY fix, also during a drive (the result is ignored then), so it always knows the
         // car has left the start circle and cannot fire "just left" at the destination once the drive ends.
@@ -1584,8 +1617,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
                 updateWarnings()
                 return
             }
-            // Fixes from before the official start (an auto-start interpolated between them) are not part of the run.
-            for loc in trackFixes where loc.timestamp > state.startedAt {
+            // Fixes already on the backfilled path, or from before the official start, are not appended again.
+            let alreadyAt = state.points.last.map { state.startedAt.addingTimeInterval($0.t) } ?? state.startedAt
+            for loc in trackFixes where loc.timestamp > alreadyAt {
                 noteAwayFix(loc, in: &state)
                 if appendTrackFix(loc, to: &state) {
                     pointsSincePersist += 1
@@ -1611,26 +1645,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             // GPS-based arrival check (the geofence event is a slower fallback). No fixed minimum time:
             // `DrivePolicy.hasArrived` finishes as soon as saving the drive would pass the validity rules.
             if let route = fetchRoute(id: state.routeID),
-               policy.hasArrived(elapsed: elapsed, points: state.points, current: here,
-                                 route: route.geometry, typicalDuration: typicalDuration(of: route)) {
-                // Sub-second finish: when the path entered the end circle between two accepted fixes.
-                // If the car was already inside (e.g. waiting for the minimum time), keep the fix time.
-                if let entry = CrossingInterpolator.lastCircleEntry(along: crossingFixes,
-                                                                    center: route.geometry.end,
-                                                                    radius: route.geometry.radius),
-                   entry.time > state.startedAt {
-                    let fix = CLLocation(coordinate: CLLocationCoordinate2D(latitude: entry.point.latitude,
-                                                                            longitude: entry.point.longitude),
-                                         altitude: latest.altitude,
-                                         horizontalAccuracy: max(0, latest.horizontalAccuracy),
-                                         verticalAccuracy: latest.verticalAccuracy,
-                                         course: latest.course,
-                                         speed: latest.speed,
-                                         timestamp: entry.time)
-                    finishDrive(arrival: entry.time, arrivalFix: fix)
-                } else {
-                    finishDrive(arrival: latest.timestamp)
-                }
+               finishIfSettled(state: state, route: route, typical: typicalDuration(of: route), now: Date()) {
                 return
             }
 
@@ -1832,6 +1847,53 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
                                  driveID: drive.id, bestLap: sessionBest.duration, activity: .track)
     }
 
+    /// Seed the official track from a pre-trigger backfill (auto-start).
+    private func applyBackfill(_ result: AutoStartBackfill.Result, to state: inout ActiveDriveState) {
+        state.startedAt = result.startedAt
+        let crumbs = AutoStartBackfill.breadcrumbs(from: result)
+        guard let first = crumbs.first else { return }
+        state.resetTrack(to: first)
+        for fix in result.points.dropFirst() {
+            _ = state.appendFix(latitude: fix.point.latitude, longitude: fix.point.longitude,
+                                rawSpeed: fix.speed ?? -1, at: fix.timestamp,
+                                minSpacing: 10,
+                                accuracy: fix.horizontalAccuracy >= 0 ? fix.horizontalAccuracy : nil)
+        }
+    }
+
+    /// Trim the live track (raw and smoothed) to the last real stop.
+    private func trimActiveTrack(to endIndex: Int) {
+        guard var state = active else { return }
+        state.points = ArrivalTail.trimmed(state.points, endIndex: endIndex)
+        if state.smoothed.count >= state.points.count {
+            state.smoothed = ArrivalTail.trimmed(state.smoothed, endIndex: min(endIndex, state.smoothed.count - 1))
+        }
+        active = state
+    }
+
+    /// When the car is in the destination circle and a save would succeed, wait until it has
+    /// actually stopped, then end the run there (not at the geofence entry).
+    @discardableResult
+    private func finishIfSettled(state: ActiveDriveState, route: SavedRoute,
+                                 typical: TimeInterval?, now: Date) -> Bool {
+        let here = lastLocation.map { GeoPoint($0.coordinate) }
+        let fixTime = lastFixDate ?? now
+        let elapsed = max(0, fixTime.timeIntervalSince(state.startedAt))
+        guard policy.hasArrived(elapsed: elapsed, points: state.points, current: here,
+                                route: route.geometry, typicalDuration: typical) else {
+            return false
+        }
+        let nowOffset = max(elapsed, now.timeIntervalSince(state.startedAt))
+        switch ArrivalTail.decision(points: state.points, nowOffset: nowOffset) {
+        case .wait:
+            return false
+        case .finish(let arrivalOffset, let endIndex):
+            trimActiveTrack(to: endIndex)
+            finishDrive(arrival: state.startedAt.addingTimeInterval(arrivalOffset))
+            return true
+        }
+    }
+
     private static func fixSample(_ loc: CLLocation) -> FixSample {
         FixSample(point: GeoPoint(loc.coordinate), timestamp: loc.timestamp,
                   horizontalAccuracy: loc.horizontalAccuracy,
@@ -1860,7 +1922,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         if isWalkLapSession(state) { return }
         if policy.completion(duration: duration, points: points, route: route.geometry,
                              typicalDuration: typicalDuration(of: route)) == .complete {
-            finishDrive(arrival: now)
+            // Inside the end circle is not the stop: wait until the car has settled, same as GPS arrival.
+            _ = finishIfSettled(state: state, route: route, typical: typicalDuration(of: route), now: now)
         }
     }
 
