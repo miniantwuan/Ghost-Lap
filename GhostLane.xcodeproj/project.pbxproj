@@ -161,6 +161,7 @@
 		D6A39FC1BFA734DD6129D171 /* PoliceSightingV5.swift in Sources */ = {isa = PBXBuildFile; fileRef = A512FC5CF72F9B326684F4CA /* PoliceSightingV5.swift */;};
 		D7CCF182C851C7D41B01C126 /* ReCheckFixesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C20B5DE7DF0C35D7B9D4DB2 /* ReCheckFixesTests.swift */;};
 		DA454CED57E5723B27BED7E3 /* PoliceSighting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2AA26F9108B1A0AD65337621 /* PoliceSighting.swift */;};
+		DB1EBA2CDA722F9FED37B51E /* GhostLaneAppStoreScreenshotTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BAB08BF02391582D5C2BE50 /* GhostLaneAppStoreScreenshotTests.swift */;};
 		DDD258DB57859E6733950C68 /* SightingAnalyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4849B583E0391329F370FAE6 /* SightingAnalyzer.swift */;};
 		DDD2D0767D6E047EC52EE22C /* ReportPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF953214053A1D60F0289FD6 /* ReportPolicy.swift */;};
 		DEB6434EFC325604EACFCD52 /* StartGateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FB03FD7A404F541DD5F6B47 /* StartGateTests.swift */;};
@@ -262,6 +263,7 @@
 		4A4B01B543B5C24523A992DD /* LiveMapPins.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveMapPins.swift; sourceTree = "<group>";};
 		4A9D32A8E979B0A6F625B5F9 /* TabHoldMachine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabHoldMachine.swift; sourceTree = "<group>";};
 		4B3E76F9FA92F338B3AC47C0 /* TutorialView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TutorialView.swift; sourceTree = "<group>";};
+		4BAB08BF02391582D5C2BE50 /* GhostLaneAppStoreScreenshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhostLaneAppStoreScreenshotTests.swift; sourceTree = "<group>";};
 		4C1C8C3977A49D23B44994C5 /* ActivityModeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityModeTests.swift; sourceTree = "<group>";};
 		4D86AE8B658E096083F5BB0C /* AppStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStore.swift; sourceTree = "<group>";};
 		4E00D12290E568021BD3F9BD /* AutoStartBackfillTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoStartBackfillTests.swift; sourceTree = "<group>";};
@@ -593,6 +595,7 @@
 		70B27706499BCD794C866718 /* GhostLaneUITests */ = {
 			isa = PBXGroup;
 			children = (
+				4BAB08BF02391582D5C2BE50 /* GhostLaneAppStoreScreenshotTests.swift */,
 				E85A8CE1965F9BF6014591C1 /* GhostLaneScreenshotTests.swift */
 			);
 			path = GhostLaneUITests;
@@ -997,6 +1000,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				DB1EBA2CDA722F9FED37B51E /* GhostLaneAppStoreScreenshotTests.swift in Sources */,
 				390DEEB7019AF42AA340737B /* GhostLaneScreenshotTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

@@ -212,5 +212,56 @@ final class VisualGateTests: XCTestCase {
         XCTAssertEqual(crumbs.count, 61)
         XCTAssertEqual(crumbs.last!.lon, end.longitude, accuracy: 1e-9)
     }
+
+    func testAppStoreLaunchArgsNeedDemoAndPickOneScene() {
+        XCTAssertNil(UITestLaunch.appStoreScene(["-uitest-appstore-drive-ghost"]),
+                     "App Store scenes require -uitest-demo")
+        XCTAssertEqual(UITestLaunch.appStoreScene(["-uitest-demo", "-uitest-appstore-drive-ghost"]),
+                       .driveGhost)
+        XCTAssertEqual(UITestLaunch.appStoreScene(["-uitest-demo", "-uitest-appstore-track"]),
+                       .trackLive)
+        XCTAssertEqual(UITestLaunch.appStoreScene(["-uitest-demo", "-uitest-appstore-walk-lap"]),
+                       .walkLap)
+        XCTAssertNil(UITestLaunch.appStoreScene(["-uitest-demo"]))
+        XCTAssertEqual(UITestLaunch.appStoreMode(["-uitest-demo", "-uitest-appstore-drive-ghost"]), .drive)
+        XCTAssertEqual(UITestLaunch.appStoreMode(["-uitest-demo", "-uitest-appstore-track"]), .track)
+        XCTAssertEqual(UITestLaunch.appStoreMode(["-uitest-demo", "-uitest-appstore-walk-lap"]), .onFoot)
+    }
+
+    func testAppStoreDemoPlacesAreFictionalAndNotTheVisualGateOrigin() {
+        let names = [UITestAppStoreDemo.driveName, UITestAppStoreDemo.driveStartLabel,
+                     UITestAppStoreDemo.driveEndLabel, UITestAppStoreDemo.trackName,
+                     UITestAppStoreDemo.walkName]
+        XCTAssertEqual(names, ["Shore Road", "North Dock", "South Lookout", "Cedar Circuit", "Willow Path"])
+        for name in names {
+            XCTAssertFalse(name.contains(where: { $0.isNumber }), "no street numbers in \(name)")
+        }
+        let origin = UITestAppStoreDemo.origin
+        XCTAssertNotEqual(origin.latitude, UITestDemoData.origin.latitude, accuracy: 0.1)
+        XCTAssertNotEqual(origin.longitude, UITestDemoData.origin.longitude, accuracy: 0.1)
+        // Open basin around 41°N, 117°W — not a city block and not Anthony's coordinates.
+        XCTAssertEqual(origin.latitude, 41.0, accuracy: 0.001)
+        XCTAssertEqual(origin.longitude, -117.0, accuracy: 0.001)
+    }
+
+    func testAppStoreLiveDriveIsAheadOfTheSeededGhost() {
+        let ghost = UITestAppStoreDemo.driveBreadcrumbs(seconds: UITestAppStoreDemo.driveSeconds,
+                                                        speed: UITestAppStoreDemo.driveGhostSpeed)
+        var gap = LiveGhostGap(config: LiveGhostGap.Config(outputInterval: 0, emaAlpha: 1, deadBand: 0.5,
+                                                           trendLookback: 20, trendMinLookback: 10,
+                                                           trendMeters: 250, trendHysteresis: 2,
+                                                           announceInterval: 8, announceMagnitude: 5))
+        gap.prepare(ghostPoints: ghost)
+        XCTAssertTrue(gap.hasGhost)
+        // 30 s of live driving at the faster scripted speed should be several seconds ahead (green).
+        let elapsed = 30.0
+        let distance = elapsed * UITestAppStoreDemo.driveLiveSpeed
+        let now = Date()
+        let output = gap.update(elapsed: elapsed, distanceMeters: distance, now: now)
+        XCTAssertNotNil(output.delta)
+        XCTAssertLessThan(output.delta ?? 0, -2, "live is faster, so the gap is ahead (negative)")
+        XCTAssertEqual(GhostDeltaStyle.state(output.delta ?? 0), .ahead)
+        XCTAssertEqual(GhostDeltaStyle.caption(output.delta ?? 0), "ahead of ghost")
+    }
     #endif
 }

@@ -1,11 +1,14 @@
 # Codemagic CI/CD for Ghost Lap (repo, targets and workflow ids keep the GhostLane name).
 # Docs: https://docs.codemagic.io/yaml-quick-start/building-a-native-ios-app/
 #
-# Three workflows:
+# Four workflows:
 #   simulator-build  - no signing, no Apple account needed. Builds + runs unit tests on an iOS Simulator
 #                      to prove the project compiles. Run this one FIRST.
 #   ios-ui-screenshots - no signing. Runs the GhostLaneUITests visual gate on a 6.1-inch iPhone simulator and
 #                      keeps PNG screenshots of every main screen plus the .xcresult as artifacts. Manual start.
+#   ios-appstore-screenshots - no signing. Sibling of ios-ui-screenshots. Captures 6.9-inch App Store stills
+#                      (iPhone 16 Pro Max, or 17 / 18 Pro Max) with DEBUG demo data. Manual start. Does not
+#                      replace or change the 6.1-inch visual gate.
 #   testflight       - signs with an App Store distribution profile and uploads to TestFlight.
 #                      Needs an Apple Developer Program membership + App Store Connect API key.
 
@@ -86,6 +89,29 @@ workflows:
       - build/screenshots/**/*.png
       - build/screenshots.zip
       - build/UITestResults.xcresult
+
+  ios-appstore-screenshots:
+    name: iOS App Store screenshots (6.9-inch simulator, no signing)
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    environment:
+      xcode: latest
+      vars:
+        USE_XCODEGEN: "1"
+    # No triggering block: started by hand from Codemagic (Start new build > ios-appstore-screenshots).
+    scripts:
+      - name: Check layout and UI-test wiring
+        script: python3 ci/check-layout.py && python3 ci/check-layout.py --self-test
+      - name: Check location guard rails
+        script: python3 ci/check-location.py && python3 ci/check-location.py --self-test
+      - name: Check ads, Remove Ads and privacy guard rails
+        script: python3 ci/check-ads.py && python3 ci/check-ads.py --release && python3 ci/check-ads.py --self-test
+      - name: App Store screenshots on a 6.9-inch iPhone simulator
+        script: ./ci/appstore_screenshots.sh
+    artifacts:
+      - build/screenshots/appstore-6.9/**/*.png
+      - build/screenshots-appstore-6.9.zip
+      - build/AppStoreUITestResults.xcresult
 
   testflight:
     name: TestFlight (signed, uploads to App Store Connect)

@@ -63,6 +63,7 @@ set +e
 TEST_RUNNER_SCREENSHOT_DIR="$ABS_SHOTS" xcodebuild "${COMMON[@]}" \
   -resultBundlePath "$RESULT" \
   -only-testing:GhostLaneUITests \
+  -skip-testing:GhostLaneUITests/GhostLaneAppStoreScreenshotTests \
   test-without-building
 STATUS=$?
 set -e
