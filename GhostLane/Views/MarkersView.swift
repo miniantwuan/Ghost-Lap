@@ -254,7 +254,7 @@ struct MarkersView: View {
 
     private var emptyListCopy: String {
         if sightings.isEmpty {
-            return "Drop a marker on the Drive tab, touch and hold this map, or use Drop at center."
+            return "Drop a marker during a session, touch and hold this map, or use Drop at center."
         }
         if filter == .all {
             return "Every unpinned one-off marker is older than 90 days and has been removed. Pin a new one to keep it, or drop a new marker."
@@ -290,7 +290,7 @@ struct MarkersView: View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "info.circle.fill")
                 .foregroundStyle(Theme.ghost)
-            Text("Based only on your own markers. Ghost Lap has no shared or live data, so no warning does not mean no police. Obey posted limits and local laws, and don't use the app in ways that distract you while driving.")
+            Text("Based only on your own markers. Ghost Lap has no shared or live data, so no warning does not mean no police. Obey posted limits and local laws, and don't use the app in ways that distract you.")
                 .font(.footnote)
                 .foregroundStyle(Theme.textSecondary)
         }

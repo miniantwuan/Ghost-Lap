@@ -26,7 +26,7 @@ enum Tutorial {
              body: "Hold the center tab, slide onto Drive, Walk/Run or Track, and let go."),
         Card(id: 3, systemImage: "mappin.and.ellipse",
              title: "Drop markers",
-             body: "Tap Drop a marker during a drive to save a spot. Markers stay on this phone only."),
+             body: "Tap Drop a marker during a session to save a spot. Markers stay on this phone only."),
     ]
 
     /// Longest title and body, kept short so every card fits a 6.1" screen at large text (rule 6.17).

@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""Fail on a hard-coded user-facing 'drive' string in shared, walk/run or track paths.
+"""Fail on a hard-coded user-facing 'drive' string, or drive-only phrasing, in shared,
+walk/run or track paths.
 
 Session copy must go through SessionNoun (the session's mode, not the current tab).
-Genuinely drive-only wording (the Drive tab name, inclusive lists of every mode,
-and drive-only features such as markers) is allowlisted.
+Genuinely drive-only wording (the Drive tab name, inclusive lists of every mode)
+is allowlisted. Drive-only verbs such as "pull over", "while driving" and
+"keep driving" must not appear in walk/run/track paths; SessionNoun holds the
+mode-aware variants.
 
     python3 ci/check-session-nouns.py
     python3 ci/check-session-nouns.py --self-test
@@ -23,12 +26,25 @@ ALLOW_FILES = {
 }
 
 # User-facing literals that mention "drive" on purpose: the tab name, a list of every mode,
-# or a drive-only feature (markers are off in Walk/Run and Track).
+# or a drive-only feature.
 ALLOWED_LITERALS = {
     "Drive",
     "Switch to Drive",
-    "Tap Drop a marker during a drive to save a spot. Markers stay on this phone only.",
 }
+
+# Verbs and phrases that are only correct on a drive. Walks, runs and track sessions
+# must use SessionNoun (for example "Stop when it's safe to...").
+DRIVE_ONLY_PHRASES = re.compile(
+    r"\bpull over\b"
+    r"|\bwhile driving\b"
+    r"|\bbehind the wheel\b"
+    r"|\bkeep driving\b"
+    r"|\bthe car\b"
+    r"|\byour car\b"
+    r"|\bpark the\b"
+    r"|\bis driven\b",
+    re.IGNORECASE,
+)
 
 # After \(interpolations) are stripped. Tab names and inclusive "drive, walk, run or track" copy.
 ALLOWED_PATTERNS = [
@@ -115,16 +131,19 @@ def swift_string_literals(source: str) -> list[tuple[int, str]]:
     return out
 
 
-def is_allowed(literal: str) -> bool:
+def phrase_issue(literal: str) -> str | None:
+    """None if the literal is allowed; otherwise a short reason to flag it."""
     if literal in ALLOWED_LITERALS:
-        return True
+        return None
     text = strip_interpolations(literal)
-    if not DRIVE_WORD.search(text):
-        return True
-    for pat in ALLOWED_PATTERNS:
-        if pat.search(text):
-            return True
-    return False
+    allowed_pattern = any(pat.search(text) for pat in ALLOWED_PATTERNS)
+    if DRIVE_ONLY_PHRASES.search(text):
+        return "drive-only wording"
+    if DRIVE_WORD.search(text):
+        if allowed_pattern:
+            return None
+        return "hard-coded 'drive'"
+    return None
 
 
 def scan_source(rel: str, source: str) -> list[str]:
@@ -134,11 +153,10 @@ def scan_source(rel: str, source: str) -> list[str]:
     for line, literal in swift_string_literals(source):
         # Decode simple escapes so we compare the text a user would see.
         shown = literal.replace("\\n", "\n").replace("\\t", "\t").replace('\\"', '"')
-        if is_allowed(shown):
+        issue = phrase_issue(shown)
+        if issue is None:
             continue
-        if not DRIVE_WORD.search(strip_interpolations(shown)):
-            continue
-        errs.append(f"{rel}:{line}: hard-coded 'drive' in {shown!r}; use SessionNoun for the session's mode")
+        errs.append(f"{rel}:{line}: {issue} in {shown!r}; use SessionNoun for the session's mode")
     return errs
 
 
@@ -181,12 +199,24 @@ def self_test() -> int:
     expect("comment ignored", scan_source("GhostLane/Views/DriveView.swift",
                                           '// Discard drive\nlet ok = "Keep going"\n'), None)
 
+    expect("pull over flagged", scan_source("GhostLane/Views/DriveView.swift",
+                                            'Text("Pull over to discard this walk.")\n'),
+           "drive-only wording")
+    expect("while driving flagged", scan_source("GhostLane/Views/MarkersView.swift",
+                                                'Text("don\'t use the app in ways that distract you while driving.")\n'),
+           "drive-only wording")
+    expect("keep driving flagged", scan_source("GhostLane/Views/DriveView.swift",
+                                               'Button("Keep driving") {}\n'),
+           "drive-only wording")
+    expect("session noun file still allows pull over", scan_source(
+        "GhostLane/Logic/SessionNoun.swift", 'return "Pull over to discard this drive."\n'), None)
+
     if fails:
         print("check-session-nouns --self-test: FAILED")
         for f in fails:
             print(f"  - {f}")
         return 1
-    print("check-session-nouns --self-test: OK — flags a hard-coded 'Discard drive' in a shared view, "
+    print("check-session-nouns --self-test: OK — flags a hard-coded 'Discard drive' or 'Pull over' in a shared view, "
           "allows SessionNoun.swift, the Drive tab name, inclusive mode lists, interpolations and comments.")
     return 0
 
@@ -204,7 +234,7 @@ def main() -> int:
             print(f"  - {e}")
         return 1
     print("check-session-nouns: OK — shared, walk/run and track copy goes through SessionNoun; "
-          "the Drive tab name and drive-only features are allowlisted.")
+          "the Drive tab name is allowlisted; drive-only verbs are flagged.")
     return 0
 
 

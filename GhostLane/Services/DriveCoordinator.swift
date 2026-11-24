@@ -960,7 +960,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             }
         case .blockedMoving:
             // The "Save anyway?" dialog has a Discard button, so it waits until the car has stopped.
-            reportNotice = ReportNotice(kind: .refused, message: DriveSafety.pullOverToStopMessage)
+            reportNotice = ReportNotice(kind: .refused, message: DriveSafety.pullOverToStopMessage(for: state.mode))
         }
     }
 

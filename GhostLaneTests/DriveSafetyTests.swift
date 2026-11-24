@@ -167,7 +167,8 @@ final class DriveSafetyTests: XCTestCase {
         XCTAssertEqual(DriveSafety.stopAction(.discard(.impossiblyFast), moving: true), .blockedMoving)
         XCTAssertEqual(DriveSafety.stopAction(.discard(.tooShort), moving: true), .blockedMoving)
         XCTAssertEqual(DriveSafety.stopAction(.discard(.tooShort), moving: false), .finishNow)
-        XCTAssertTrue(DriveSafety.pullOverToStopMessage.hasPrefix("Pull over"))
+        XCTAssertTrue(DriveSafety.pullOverToStopMessage(for: .drive).hasPrefix("Pull over"))
+        XCTAssertTrue(DriveSafety.pullOverToStopMessage(for: .walk).hasPrefix("Stop when it's safe"))
     }
 
     func testDuplicateTapIsSilentButOtherRefusalsAreShown() {

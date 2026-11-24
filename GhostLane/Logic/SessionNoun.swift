@@ -188,12 +188,30 @@ enum SessionNoun {
         "This \(singular(mode)) covered too little of the route."
     }
 
+    /// "Pull over" on a drive; "Stop when it's safe" on a walk, run or track session.
+    static func stopWhenSafePrefix(_ mode: ActivityMode) -> String {
+        switch mode {
+        case .drive: return "Pull over"
+        case .walk, .run, .track: return "Stop when it's safe"
+        }
+    }
+
     static func pullOverToDiscard(_ mode: ActivityMode) -> String {
-        "Pull over to discard this \(singular(mode))."
+        "\(stopWhenSafePrefix(mode)) to discard this \(singular(mode))."
     }
 
     static func routesLocked(_ mode: ActivityMode) -> String {
-        "Pull over to edit routes. Routes are locked while a \(singular(mode)) is being timed."
+        "\(stopWhenSafePrefix(mode)) to edit routes. Routes are locked while a \(singular(mode)) is being timed."
+    }
+
+    /// Shown when Stop is refused because the user is still moving.
+    static func pullOverToStop(_ mode: ActivityMode) -> String {
+        switch mode {
+        case .drive:
+            return "Pull over to stop. Stopping here would not save a normal run."
+        case .walk, .run, .track:
+            return "Stop when it's safe. Stopping here would not save a normal \(singular(mode))."
+        }
     }
 
     static func editorClosed(_ mode: ActivityMode) -> String {

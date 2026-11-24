@@ -152,7 +152,7 @@ struct TrackEditorView: View {
                 } header: {
                     Text("Lines")
                 } footer: {
-                    Text("The arrow points the way a lap is driven. A crossing the other way never counts.")
+                    Text("The arrow points the direction a lap counts. A crossing the other way never counts.")
                 }
 
                 if !sectors.isEmpty {

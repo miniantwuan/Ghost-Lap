@@ -75,8 +75,25 @@ final class SessionNounTests: XCTestCase {
         XCTAssertTrue(DriveRejectReason.noTrack.message(for: ActivityMode.run).hasPrefix("Run not saved:"))
         XCTAssertTrue(DriveCancelReason.trackingGap.message(for: ActivityMode.track).hasPrefix("Session ended:"))
         XCTAssertTrue(DriveSafety.routesLockedMessage(for: ActivityMode.walk).contains("while a walk is being timed"))
+        XCTAssertEqual(DriveSafety.routesLockedMessage(for: ActivityMode.walk),
+                       "Stop when it's safe to edit routes. Routes are locked while a walk is being timed.")
+        XCTAssertEqual(DriveSafety.routesLockedMessage(for: ActivityMode.drive),
+                       "Pull over to edit routes. Routes are locked while a drive is being timed.")
         XCTAssertTrue(DriveSafety.editorClosedMessage(for: ActivityMode.walk).hasPrefix("A walk started"))
-        XCTAssertEqual(DriveSafety.pullOverToDiscardMessage(for: ActivityMode.walk), "Pull over to discard this walk.")
+        XCTAssertEqual(DriveSafety.pullOverToDiscardMessage(for: ActivityMode.walk),
+                       "Stop when it's safe to discard this walk.")
+        XCTAssertEqual(DriveSafety.pullOverToDiscardMessage(for: ActivityMode.run),
+                       "Stop when it's safe to discard this run.")
+        XCTAssertEqual(DriveSafety.pullOverToDiscardMessage(for: ActivityMode.track),
+                       "Stop when it's safe to discard this session.")
+        XCTAssertEqual(DriveSafety.pullOverToDiscardMessage(for: ActivityMode.drive),
+                       "Pull over to discard this drive.")
+        XCTAssertEqual(DriveSafety.pullOverToStopMessage(for: ActivityMode.walk),
+                       "Stop when it's safe. Stopping here would not save a normal walk.")
+        XCTAssertEqual(DriveSafety.pullOverToStopMessage(for: ActivityMode.track),
+                       "Stop when it's safe. Stopping here would not save a normal session.")
+        XCTAssertEqual(DriveSafety.pullOverToStopMessage(for: ActivityMode.drive),
+                       "Pull over to stop. Stopping here would not save a normal run.")
         XCTAssertTrue(SessionNoun.cannotStart(ActivityMode.walk).hasPrefix("Walks cannot be started"))
         XCTAssertTrue(SessionNoun.cannotStart(ActivityMode.track).hasPrefix("Sessions cannot be started"))
         XCTAssertEqual(SessionNoun.routeDeletedNotSaved(ActivityMode.walk), "Route was deleted, so this walk wasn't saved.")

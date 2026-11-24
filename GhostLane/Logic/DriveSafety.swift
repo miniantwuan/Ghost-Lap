@@ -33,11 +33,11 @@ enum DriveSafety {
         case finishNow
         /// Ask "Save anyway?".
         case showOffer
-        /// Moving: do not open the dialog (its Discard would bypass the moving lock). Say "Pull over to stop".
+        /// Moving: do not open the dialog (its Discard would bypass the moving lock). Say the mode-aware stop-when-safe message.
         case blockedMoving
     }
 
-    static let pullOverToStopMessage = "Pull over to stop. Stopping here would not save a normal run."
+    static func pullOverToStopMessage(for mode: ActivityMode) -> String { SessionNoun.pullOverToStop(mode) }
 
     /// A Stop that saves the run, or can only discard it, stays instant even while moving. Only the "Save anyway?" question
     /// waits until the car has stopped.
