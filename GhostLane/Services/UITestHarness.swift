@@ -292,6 +292,10 @@ enum UITestHarness {
                                                   liveSpeed: UITestAppStoreDemo.walkLiveSpeed,
                                                   completedLaps: UITestAppStoreDemo.walkCompletedLaps,
                                                   index: index, now: now)
+        case .plan, .summary, .markers, .history:
+            // Gallery stills have no live session and are not fed. Stay parked on the
+            // demo highway so a stray call cannot drop the user at the 6.1-inch origin.
+            return UITestAppStoreDemo.driveFix(index: Int(UITestAppStoreDemo.driveElapsed), now: now)
         case nil:
             return UITestDemoData.freeDriveFix(index: index, now: now)
         }

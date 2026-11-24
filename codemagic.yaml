@@ -61,6 +61,8 @@ workflows:
         script: python3 ci/check-tabbar.py && python3 ci/check-tabbar.py --self-test
       - name: Check layout (Stop and marker line up with the pill, scroll clears the bar, shared map stroke)
         script: python3 ci/check-layout.py && python3 ci/check-layout.py --self-test
+      - name: Check App Store scene switches are exhaustive
+        script: python3 ci/check-exhaustive-switches.py && python3 ci/check-exhaustive-switches.py --self-test
       - name: Build and test on iOS Simulator
         script: ./ci/simulator_build_and_test.sh
     artifacts:
@@ -83,6 +85,8 @@ workflows:
         script: python3 ci/check-layout.py && python3 ci/check-layout.py --self-test
       - name: Check location guard rails
         script: python3 ci/check-location.py && python3 ci/check-location.py --self-test
+      - name: Check App Store scene switches are exhaustive
+        script: python3 ci/check-exhaustive-switches.py && python3 ci/check-exhaustive-switches.py --self-test
       - name: UI tests and screenshots on a 6.1-inch iPhone simulator
         script: ./ci/ui_screenshots.sh
     artifacts:
@@ -106,6 +110,8 @@ workflows:
         script: python3 ci/check-location.py && python3 ci/check-location.py --self-test
       - name: Check ads, Remove Ads and privacy guard rails
         script: python3 ci/check-ads.py && python3 ci/check-ads.py --release && python3 ci/check-ads.py --self-test
+      - name: Check App Store scene switches are exhaustive
+        script: python3 ci/check-exhaustive-switches.py && python3 ci/check-exhaustive-switches.py --self-test
       - name: App Store screenshots on a 6.9-inch iPhone simulator
         script: ./ci/appstore_screenshots.sh
     artifacts:
