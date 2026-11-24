@@ -95,7 +95,7 @@ enum LiveMapPins {
     /// Build the live-map pin list. Start and destination (when provided) are always included
     /// and are never dropped by deduping. User markers are first classified by
     /// `markerVisibility` against the analyzer's `patterns` (pinned, active pattern, recent
-    /// one-off, or hidden; expired ones are hidden, not deleted). Of the shown ones, markers placed at or after `driveStartedAt` are always
+    /// one-off, or hidden; unpinned markers older than 90 days are hidden, not deleted). Of the shown ones, markers placed at or after `driveStartedAt` are always
     /// included; older ones only if they lie along the route. User markers are not merged away
     /// into a route pin.
     static func build(start: GeoPoint?,
@@ -260,14 +260,17 @@ enum LiveMapPins {
     /// `patterns` come from `SightingAnalyzer.patterns` (the same list the Markers tab and the
     /// spoken warnings use); there is no second clustering rule here.
     ///
-    /// 1. Expired one-off markers (`MarkerExpiry.isVisible` false) are `.hidden` and never join a pattern pin.
-    ///    Pinned markers and live-pattern members stay visible even after 90 days.
+    /// 1. Unpinned markers past 90 days (`MarkerExpiry.isVisible` false) are hidden as their
+    ///    own pin, but they still belong to a pattern pin and still count in its `memberIDs`.
+    ///    Pinned markers stay visible even after 90 days.
     /// 2. A pattern whose weekday/time window is active now (`SightingAnalyzer.isActive`, the same
     ///    test and lead/trail minutes as the warnings) becomes one `.pattern(count:)` entry at the
-    ///    newest of its live member markers, covering them all (pinned members included). Its tag
-    ///    must match the members' tag.
+    ///    newest map-visible member, covering every member (hidden and pinned included). Its tag
+    ///    must match the members' tag. A pattern with no map-visible member is not pinned on
+    ///    the drive map; it still lives in the analyzer's pattern list.
     /// 3. Every other marker: pinned → `.pinned`; 0…2 calendar days old → `.recent(daysAgo:)`;
-    ///    older → `.hidden`. A member of a pattern that isn't active now lands here by its age.
+    ///    older or past 90 days → `.hidden`. A member of a pattern that isn't active now lands
+    ///    here by its age and pin state.
     ///
     /// Every input marker is either returned once or listed in exactly one pattern's `memberIDs`.
     /// Output order: patterns first (newest first), then the rest in input order.
@@ -275,22 +278,20 @@ enum LiveMapPins {
                                  patterns: [SightingPattern],
                                  now: Date,
                                  calendar: Calendar) -> [ClassifiedMarker] {
-        let patternIDs = Set(patterns.flatMap(\.memberIDs))
-        let live = markers.filter {
-            MarkerExpiry.isVisible(pinned: $0.isPinned, timestamp: $0.timestamp, now: now,
-                                   inPattern: patternIDs.contains($0.id))
-        }
-        let liveIDs = Set(live.map(\.id))
+        let mapVisibleIDs = Set(markers.filter {
+            MarkerExpiry.isVisible(pinned: $0.isPinned, timestamp: $0.timestamp, now: now)
+        }.map(\.id))
 
         var covered = Set<UUID>()
         var patternEntries: [ClassifiedMarker] = []
         for pattern in patterns where SightingAnalyzer.isActive(pattern, at: now, calendar: calendar) {
             let ids = Set(pattern.memberIDs)
-            let members = live.filter {
+            let members = markers.filter {
                 ids.contains($0.id) && !covered.contains($0.id) && $0.tag == pattern.tag
             }
-            guard members.count >= 2 else { continue }
-            let newest = members.max { a, b in
+            let visibleMembers = members.filter { mapVisibleIDs.contains($0.id) }
+            guard members.count >= 2, !visibleMembers.isEmpty else { continue }
+            let newest = visibleMembers.max { a, b in
                 if a.timestamp != b.timestamp { return a.timestamp < b.timestamp }
                 return a.id.uuidString < b.id.uuidString
             }!
@@ -309,7 +310,7 @@ enum LiveMapPins {
         var result = patternEntries
         for m in markers where !covered.contains(m.id) {
             let visibility: MarkerVisibility
-            if !liveIDs.contains(m.id) {
+            if !mapVisibleIDs.contains(m.id) {
                 visibility = .hidden
             } else if m.isPinned {
                 visibility = .pinned

@@ -20,7 +20,7 @@ Ghost Lap stores everything it records on your device only, in the app's own pro
 - your routes, tracks, start/finish and sector lines, segments and leave-time history
 - lap times, speeds, heat maps and the markers you drop (such as police reports)
 
-We don't run a server and don't receive any of this data. It isn't sold, shared or used for advertising. Unpinned one-off markers are automatically deleted after 90 days; pinned markers and markers that belong to a recurring pattern stay until you delete them or the app. If you delete the app, iOS deletes this data with it. Ghost Lap keeps its data out of iCloud and iTunes backups.
+We don't run a server and don't receive any of this data. It isn't sold, shared or used for advertising. Unpinned markers older than 90 days are hidden from the map and list, but they stay on your iPhone and still count in recurring patterns. Pinned markers stay visible. You can delete any marker yourself. If you delete the app, iOS deletes this data with it. Ghost Lap keeps its data out of iCloud and iTunes backups.
 
 ## No account
 
@@ -69,7 +69,7 @@ Ghost Lap isn't directed to children under 13 and doesn't knowingly collect pers
 
 - **Location:** change or revoke it in iOS Settings at any time. Without it, Ghost Lap can't time sessions.
 - **Ads:** buy Remove Ads to stop all ad requests.
-- **Your data:** delete routes, sessions and markers in the app, or delete the app to remove everything. Unpinned one-off markers are also removed automatically after 90 days.
+- **Your data:** delete routes, sessions and markers in the app, or delete the app to remove everything. Unpinned markers older than 90 days are hidden, not deleted, and still count in recurring patterns.
 
 ## Changes to this policy
 

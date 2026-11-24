@@ -509,7 +509,8 @@ final class LiveMapMarkerVisibilityTests: XCTestCase {
     }
 
     func testExpiredOneOffsAreHiddenButPatternMembersStayOnThePin() {
-        // Thursday Nov 12 08:05. Pattern members past 90 days stay on the pin; a one-off past 90 days is hidden.
+        // Thursday Nov 12 08:05. Pattern members past 90 days still count on the pattern pin;
+        // a one-off past 90 days is hidden as its own pin.
         let now = makeDate(2026, 11, 12, 8, 5)
         let expiredA = report(0, now.addingTimeInterval(-(MarkerExpiry.defaultLifetime + 86_400)))
         let expiredB = report(30, now.addingTimeInterval(-(MarkerExpiry.defaultLifetime + 2 * 86_400)))

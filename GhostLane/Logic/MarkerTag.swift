@@ -111,10 +111,13 @@ enum MarkerTag: Equatable, Hashable {
     }
 }
 
-/// Expiry, fade, and prune for unpinned one-off markers. Default lifetime is 90 days for every tag,
-/// police and speed trap included. Pinned markers, and markers that belong to a live recurring
-/// pattern (`SightingAnalyzer`), stay visible and are never auto-deleted.
-/// Pattern membership is recomputed from the full set before prune (`idsToPrune`).
+/// Map/list visibility and fade for unpinned markers. Default lifetime is 90 days for every tag,
+/// police and speed trap included. After 90 days an unpinned marker is hidden from the Markers
+/// map and list and the live Drive map, but it is never auto-deleted: it stays stored on this
+/// phone and still counts in recurring patterns and prediction stats (`SightingAnalyzer`).
+/// Pinned markers stay visible and never fade. `now` and `lifetime` are injectable for tests.
+/// The leftover `inPattern` argument is ignored; pattern membership no longer keeps a marker
+/// on the map.
 enum MarkerExpiry {
     static let defaultLifetime: TimeInterval = 90 * 24 * 60 * 60
     /// Floor for the visual fade so a nearly-expired marker is still readable.
@@ -123,26 +126,27 @@ enum MarkerExpiry {
     static func isVisible(pinned: Bool, timestamp: Date, now: Date,
                           lifetime: TimeInterval = defaultLifetime,
                           inPattern: Bool = false) -> Bool {
-        if pinned || inPattern { return true }
+        if pinned { return true }
+        _ = inPattern
         return now.timeIntervalSince(timestamp) < lifetime
     }
 
-    /// Unpinned, non-pattern markers at or past the 90-day lifetime. Recomputes patterns first
-    /// so a member of a live weekday/time-window cluster survives, even if it is older than 90 days.
-    static func idsToPrune(_ records: [SightingRecord], now: Date,
-                           analyzer: SightingAnalyzer = SightingAnalyzer()) -> Set<UUID> {
-        let members = Set(analyzer.patterns(for: records, now: now).flatMap(\.memberIDs))
-        return Set(records.compactMap { rec in
+    /// Unpinned markers at or past the 90-day cutoff. Hidden from maps and lists only;
+    /// callers must not delete these rows. They still count in `SightingAnalyzer` patterns.
+    static func idsHiddenFromMap(_ records: [SightingRecord], now: Date,
+                                 lifetime: TimeInterval = defaultLifetime) -> Set<UUID> {
+        Set(records.compactMap { rec in
             isVisible(pinned: rec.isPinned, timestamp: rec.timestamp, now: now,
-                      inPattern: members.contains(rec.id)) ? nil : rec.id
+                      lifetime: lifetime) ? nil : rec.id
         })
     }
 
-    /// 0 = just placed, 1 = at or past expiry. Nil when pinned or in a live pattern (no fade).
+    /// 0 = just placed, 1 = at or past expiry. Nil when pinned (no fade).
     static func ageFraction(pinned: Bool, timestamp: Date, now: Date,
                             lifetime: TimeInterval = defaultLifetime,
                             inPattern: Bool = false) -> Double? {
-        if pinned || inPattern { return nil }
+        if pinned { return nil }
+        _ = inPattern
         guard lifetime > 0 else { return 1 }
         return min(1, max(0, now.timeIntervalSince(timestamp) / lifetime))
     }
@@ -161,7 +165,8 @@ enum MarkerExpiry {
     static func expiresAt(pinned: Bool, timestamp: Date,
                           lifetime: TimeInterval = defaultLifetime,
                           inPattern: Bool = false) -> Date? {
-        if pinned || inPattern { return nil }
+        if pinned { return nil }
+        _ = inPattern
         return timestamp.addingTimeInterval(lifetime)
     }
 

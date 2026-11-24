@@ -17,24 +17,16 @@ struct MarkersView: View {
     private let analyzer = SightingAnalyzer()
     private let now = Date()
 
-    private var patternMemberIDs: Set<UUID> {
-        Set(coordinator.cachedPatterns.flatMap(\.memberIDs))
-    }
-
     private var visibleSightings: [PoliceSighting] {
         sightings.filter { sighting in
-            MarkerExpiry.isVisible(pinned: sighting.isPinned, timestamp: sighting.timestamp, now: now,
-                                   inPattern: patternMemberIDs.contains(sighting.id))
+            MarkerExpiry.isVisible(pinned: sighting.isPinned, timestamp: sighting.timestamp, now: now)
                 && filter.matches(sighting.markerTag)
         }
     }
 
-    private var visibleRecords: [SightingRecord] {
-        visibleSightings.map(\.record)
-    }
-
+    // Patterns use every stored marker, including ones hidden after 90 days.
     private var patterns: [SightingPattern] {
-        analyzer.patterns(for: visibleRecords, now: now)
+        analyzer.patterns(for: sightings.map(\.record), now: now)
     }
 
     var body: some View {
@@ -221,8 +213,8 @@ struct MarkersView: View {
                             .buttonStyle(.plain)
                             .accessibilityLabel(s.isPinned ? "Unpin" : "Pin")
                             .accessibilityHint(s.isPinned
-                                               ? "Pinned markers stay on the map forever."
-                                               : "Pin this marker so it is not auto-deleted after 90 days.")
+                                               ? "Pinned markers stay on the map past 90 days."
+                                               : "Pin this marker so it stays on the map past 90 days.")
                         }
                     }
                     .buttonStyle(.plain)
@@ -244,7 +236,7 @@ struct MarkersView: View {
                 SectionTitle("Recent markers")
             } footer: {
                 if !visibleSightings.isEmpty {
-                    Text("Swipe a marker to edit or delete it. Pin a marker so it is kept past 90 days. Unpinned one-off markers are deleted after 90 days; pinned markers and markers in a recurring pattern are kept.")
+                    Text("Swipe a marker to edit or delete it. Pin a marker so it stays on the map past 90 days. Unpinned markers older than 90 days are hidden from the map and list, but they stay on this phone and still count in recurring patterns.")
                 }
             }
         }
@@ -257,7 +249,7 @@ struct MarkersView: View {
             return "Drop a marker during a session, touch and hold this map, or use Drop at center."
         }
         if filter == .all {
-            return "Every unpinned one-off marker is older than 90 days and has been removed. Pin a new one to keep it, or drop a new marker."
+            return "Every unpinned one-off marker is older than 90 days and is hidden. Pin a new one to keep it on the map, or drop a new marker."
         }
         return "No \(filter.title.lowercased()) markers are visible. Try All, or drop a new marker."
     }
@@ -357,14 +349,14 @@ private struct MarkerEditSheet: View {
                         get: { sighting.isPinned },
                         set: { sighting.isPinned = $0 }
                     )) {
-                        Label(sighting.isPinned ? "Pinned, stays forever" : "Pin this marker",
+                        Label(sighting.isPinned ? "Pinned, stays on the map" : "Pin this marker",
                               systemImage: sighting.isPinned ? "pin.fill" : "pin")
                     }
                     .listRowBackground(Theme.card)
                     .tint(Theme.accent)
                     Text(sighting.isPinned
-                         ? "Pinned markers stay on the map and in patterns. They never fade."
-                         : "Unpinned one-off markers are deleted after 90 days. Pinned markers and pattern members are kept on this phone.")
+                         ? "Pinned markers stay on the map and still count in patterns. They never fade."
+                         : "Unpinned markers older than 90 days are hidden from the map and list. They stay on this phone and still count in recurring patterns.")
                         .font(.footnote)
                         .foregroundStyle(Theme.textSecondary)
                         .listRowBackground(Color.clear)

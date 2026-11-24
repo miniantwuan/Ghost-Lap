@@ -117,8 +117,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     @ObservationIgnored private var container: ModelContainer?
     @ObservationIgnored private var liveGap = LiveGhostGap()
     @ObservationIgnored private var ghostAnnounceSequence = 0
-    /// Patterns from `refreshPatterns` (90-day one-offs pruned first). Read-only outside: the live
-    /// Drive map uses the same list as the spoken warnings.
+    /// Patterns from `refreshPatterns`, computed from every stored marker (hidden ones included).
+    /// Read-only outside: the live Drive map uses the same list as the spoken warnings.
     @ObservationIgnored private(set) var cachedPatterns: [SightingPattern] = []
     @ObservationIgnored private var lastWarned: [String: Date] = [:]
     @ObservationIgnored private var isForeground = false
@@ -1471,16 +1471,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         let sightings = (try? context.fetch(FetchDescriptor<PoliceSighting>())) ?? []
         let now = Date()
         let records = sightings.map { $0.record }
-        // Recompute pattern membership on the full set, then delete unpinned one-offs past 90 days.
-        let doomed = MarkerExpiry.idsToPrune(records, now: now, analyzer: analyzer)
-        if !doomed.isEmpty {
-            for row in sightings where doomed.contains(row.id) {
-                context.delete(row)
-            }
-            try? context.save()
-        }
-        let kept = records.filter { !doomed.contains($0.id) }
-        cachedPatterns = analyzer.patterns(for: kept, now: now)
+        // Patterns and predictions use every stored marker, including unpinned ones
+        // hidden after 90 days. Nothing is auto-deleted.
+        cachedPatterns = analyzer.patterns(for: records, now: now)
         updateWarnings()
     }
 
