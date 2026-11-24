@@ -70,6 +70,8 @@ final class GhostLaneAppStoreScreenshotTests: XCTestCase {
         XCTAssertTrue(waitForText(app, "Shore Road", timeout: 10)
                         || element(app, "driveDetailSegments").waitForExistence(timeout: 10),
                       "the session summary opened")
+        // Summary is already on screen; give Apple Maps a moment to draw I-70 under the path.
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
         snap("05-summary")
     }
 
@@ -82,7 +84,7 @@ final class GhostLaneAppStoreScreenshotTests: XCTestCase {
                       "a seeded weekday pattern should be visible")
         XCTAssertTrue(waitForText(app, "Recent Markers", timeout: 5),
                       "the Recent Markers header should sit above the tab bar at rest")
-        XCTAssertTrue(waitForText(app, "Construction", timeout: 5),
+        XCTAssertTrue(waitForFullyVisibleChip(app, "Construction", timeout: 5),
                       "the Construction filter chip must be fully visible at rest")
         snap("06-markers")
     }
@@ -132,6 +134,50 @@ final class GhostLaneAppStoreScreenshotTests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.4))
         }
         return app.staticTexts[text].exists
+    }
+
+    /// Construction is a Button (accessibility label), not a StaticText. The previous
+    /// check only queried static texts, so it failed while the chip was already fully
+    /// on screen. Wait until the chip's frame is stable and fully inside the window
+    /// so a mid-cut chip would still fail.
+    private func waitForFullyVisibleChip(_ app: XCUIApplication, _ title: String,
+                                         timeout: TimeInterval) -> Bool {
+        let chip = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).firstMatch
+        let deadline = Date().addingTimeInterval(timeout)
+        var lastFrame = CGRect.null
+        var stablePolls = 0
+        while Date() < deadline {
+            if chip.exists {
+                let frame = chip.frame
+                let window = app.windows.firstMatch.exists ? app.windows.firstMatch.frame : app.frame
+                if isFullyInside(frame, of: window) {
+                    if !lastFrame.isNull, abs(frame.minX - lastFrame.minX) < 0.5,
+                       abs(frame.minY - lastFrame.minY) < 0.5,
+                       abs(frame.width - lastFrame.width) < 0.5,
+                       abs(frame.height - lastFrame.height) < 0.5 {
+                        stablePolls += 1
+                        if stablePolls >= 2 { return true }
+                    } else {
+                        stablePolls = 0
+                        lastFrame = frame
+                    }
+                }
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        }
+        let frame = chip.exists ? chip.frame : .null
+        let window = app.windows.firstMatch.exists ? app.windows.firstMatch.frame : app.frame
+        print("Construction chip frame \(frame) window \(window) exists=\(chip.exists)")
+        return chip.exists && isFullyInside(frame, of: window)
+    }
+
+    private func isFullyInside(_ frame: CGRect, of window: CGRect) -> Bool {
+        frame.width > 1
+            && frame.height > 1
+            && frame.minX >= window.minX - 0.5
+            && frame.minY >= window.minY - 0.5
+            && frame.maxX <= window.maxX + 0.5
+            && frame.maxY <= window.maxY + 0.5
     }
 
     private func snap(_ name: String) {

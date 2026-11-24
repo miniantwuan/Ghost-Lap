@@ -397,5 +397,60 @@ final class VisualGateTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(patterns[0].hits, 2)
         XCTAssertEqual(patterns[0].tag, .police)
     }
+
+    func testAppStoreSummaryDurationMatchesTheSpeedProfile() {
+        let session = UITestAppStoreDemo.seededSummarySession()
+        XCTAssertEqual(session.duration, 22 * 60, accuracy: 90,
+                       "the summary run should be about 22 minutes")
+        let mph = (session.distanceMeters / session.duration) * 2.236936
+        XCTAssertGreaterThan(mph, 50)
+        XCTAssertLessThan(mph, 55.5)
+        let topMph = (session.points.compactMap(\.speed).max() ?? 0) * 2.236936
+        XCTAssertLessThanOrEqual(mph, topMph + 0.5)
+        XCTAssertEqual(session.points.last?.t ?? 0, session.duration, accuracy: 0.5)
+        XCTAssertEqual(Breadcrumbs.length(of: session.points), session.distanceMeters, accuracy: 50)
+    }
+
+    func testEverySeededDemoSessionHasConsistentDurationDistanceAndSpeed() {
+        let scenes: [UITestLaunch.AppStoreScene?] = [
+            .driveGhost, .trackLive, .walkLap, .plan, .summary, .markers, .history, nil
+        ]
+        var seen = Set<String>()
+        for scene in scenes {
+            for session in UITestAppStoreDemo.seededSessions(for: scene) {
+                if seen.contains(session.name) { continue }
+                seen.insert(session.name)
+                assertSessionConsistent(session)
+            }
+        }
+        XCTAssertGreaterThanOrEqual(seen.count, 6, "priors, summary, track and walk sessions are all checked")
+    }
+
+    private func assertSessionConsistent(_ session: UITestAppStoreDemo.SeededSession,
+                                         file: StaticString = #filePath, line: UInt = #line) {
+        let points = session.points
+        XCTAssertGreaterThan(points.count, 2, "\(session.name) has a path", file: file, line: line)
+        let firstT = points.first?.t ?? 0
+        let lastT = points.last?.t ?? 0
+        XCTAssertEqual(lastT - firstT, session.duration, accuracy: 1.5,
+                       "\(session.name): point timestamps must span the stored duration",
+                       file: file, line: line)
+        let pathLength = Breadcrumbs.length(of: points)
+        XCTAssertEqual(pathLength, session.distanceMeters, accuracy: max(25, session.distanceMeters * 0.02),
+                       "\(session.name): breadcrumb length must match stored distance",
+                       file: file, line: line)
+        XCTAssertGreaterThan(session.duration, 0, file: file, line: line)
+        let average = session.distanceMeters / session.duration
+        let displayed = AutoPause.averageSpeed(distanceMeters: session.distanceMeters,
+                                               movingSeconds: session.duration) ?? average
+        XCTAssertEqual(displayed, average, accuracy: 0.25,
+                       "\(session.name): distance/duration must match the displayed average",
+                       file: file, line: line)
+        let top = points.compactMap(\.speed).max() ?? 0
+        XCTAssertGreaterThan(top, 0, "\(session.name) records speeds", file: file, line: line)
+        XCTAssertLessThanOrEqual(average, top + 0.3,
+                                 "\(session.name): average \(average) m/s must not exceed top \(top) m/s",
+                                 file: file, line: line)
+    }
     #endif
 }

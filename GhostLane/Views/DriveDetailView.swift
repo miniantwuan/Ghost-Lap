@@ -777,8 +777,23 @@ struct DriveDetailView: View {
         if resetCamera {
             focusedStretch = nil
             highlightVertices = []
+            #if DEBUG
+            if UITestLaunch.appStoreScene == .summary {
+                // A local curved stretch of I-70, not the whole 32 km swell, so
+                // road tiles stay in the same zoom range as the 01 Drive still.
+                cameraRequest = HeatmapCameraRequest.fitting(
+                    points: UITestAppStoreDemo.driveSummaryCameraPoints(),
+                    id: cameraRequest.id + 1,
+                    paddingFraction: 0.18,
+                    minSpanMeters: 2_500)
+            } else {
+                cameraRequest = HeatmapCameraRequest.fitting(points: points.map(\.geo),
+                                                             id: cameraRequest.id + 1)
+            }
+            #else
             cameraRequest = HeatmapCameraRequest.fitting(points: points.map(\.geo),
                                                          id: cameraRequest.id + 1)
+            #endif
         } else {
             applyFocus(focusedStretch, bumpCamera: false)
         }

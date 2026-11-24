@@ -305,33 +305,130 @@ enum UITestAppStoreDemo {
                            course: driveCourse(elapsed: elapsed, speed: driveLiveSpeed))
     }
 
-    /// A full-highway run whose speed varies by stretch, for the 05 Summary still.
-    static func driveSummaryBreadcrumbs() -> [BreadcrumbPoint] {
+    /// Time to cover the whole highway at `summarySpeedFactors`. About 22 minutes,
+    /// average ~54 mph, under the fastest stretch.
+    static func driveSummaryDuration() -> TimeInterval {
+        let n = max(1, summarySpeedFactors.count)
+        let slice = highwayLength / Double(n)
+        return summarySpeedFactors.reduce(0) { total, factor in
+            total + slice / max(1, factor * driveGhostSpeed)
+        }
+    }
+
+    /// Distance along the highway and instantaneous speed at elapsed time `t`.
+    static func summaryDistanceAndSpeed(at t: TimeInterval) -> (distance: Double, speed: Double) {
         let factors = summarySpeedFactors
         let n = max(1, factors.count)
         let slice = highwayLength / Double(n)
+        var remaining = max(0, t)
+        var distance = 0.0
+        var speed = max(1, factors[0] * driveGhostSpeed)
+        for (index, factor) in factors.enumerated() {
+            speed = max(1, factor * driveGhostSpeed)
+            let sliceTime = slice / speed
+            if remaining <= sliceTime || index == n - 1 {
+                return (min(highwayLength, distance + remaining * speed), speed)
+            }
+            remaining -= sliceTime
+            distance += slice
+        }
+        return (highwayLength, speed)
+    }
+
+    /// A full-highway run whose speed varies by stretch, for the 05 Summary still.
+    /// Points are one per second plus the exact end, so `last.t` equals
+    /// `driveSummaryDuration()` and the path covers the whole polyline. The previous
+    /// step-along-the-line loop broke out at a stretch boundary (`dt <= 1e-6`) after
+    /// only three stretches (~8m 25s, ~12 km) while the seed still stored the full
+    /// 19.8 mi, which made average speed 141 mph, above the 57 mph top speed.
+    static func driveSummaryBreadcrumbs() -> [BreadcrumbPoint] {
+        let duration = driveSummaryDuration()
         var points: [BreadcrumbPoint] = []
         var t = 0.0
-        var distance = 0.0
-        let step = 1.0
-        let p0 = pointOnHighway(distance: 0)
-        points.append(BreadcrumbPoint(lat: p0.latitude, lon: p0.longitude, t: 0, speed: factors[0] * driveGhostSpeed, acc: 5))
-        while distance < highwayLength - 0.5 {
-            let i = min(n - 1, Int(distance / slice))
-            let speed = max(1, factors[i] * driveGhostSpeed)
-            let remaining = min(slice * Double(i + 1), highwayLength) - distance
-            let dt = min(step, remaining / speed)
-            if dt <= 1e-6 { break }
-            t += dt
-            distance = min(highwayLength, distance + speed * dt)
-            let p = pointOnHighway(distance: distance)
-            points.append(BreadcrumbPoint(lat: p.latitude, lon: p.longitude, t: t, speed: speed, acc: 5))
+        while t < duration - 0.5 {
+            let state = summaryDistanceAndSpeed(at: t)
+            let p = pointOnHighway(distance: state.distance)
+            points.append(BreadcrumbPoint(lat: p.latitude, lon: p.longitude, t: t, speed: state.speed, acc: 5))
+            t += 1
         }
+        let end = summaryDistanceAndSpeed(at: duration)
+        let p = pointOnHighway(distance: highwayLength)
+        points.append(BreadcrumbPoint(lat: p.latitude, lon: p.longitude, t: duration, speed: end.speed, acc: 5))
         return points
     }
 
-    static func driveSummaryDuration() -> TimeInterval {
-        driveSummaryBreadcrumbs().last?.t ?? 0
+    /// Mid-swell stretch used to frame the 05 summary map so I-70 stays visible
+    /// under the trace, instead of fitting all 32 km.
+    static func driveSummaryCameraPoints() -> [GeoPoint] {
+        let mid = 15_000.0
+        let half = 3_500.0
+        return stride(from: mid - half, through: mid + half, by: 200).map {
+            pointOnHighway(distance: min(highwayLength, max(0, $0)))
+        }
+    }
+
+    /// Every completed App Store demo session the harness can seed, for consistency checks.
+    struct SeededSession {
+        var name: String
+        var points: [BreadcrumbPoint]
+        var duration: TimeInterval
+        var distanceMeters: Double
+    }
+
+    static func seededHighwayPriors() -> [SeededSession] {
+        let length = highwayLength
+        let seconds = driveSeconds
+        return [0, 20, -8, 30].enumerated().map { i, extra in
+            let duration = TimeInterval(seconds + extra)
+            let pace = length / duration
+            return SeededSession(name: "highway-prior-\(i)",
+                                 points: driveBreadcrumbs(seconds: Int(duration.rounded()), speed: pace),
+                                 duration: duration,
+                                 distanceMeters: length)
+        }
+    }
+
+    static func seededSummarySession() -> SeededSession {
+        SeededSession(name: "summary",
+                      points: driveSummaryBreadcrumbs(),
+                      duration: driveSummaryDuration(),
+                      distanceMeters: highwayLength)
+    }
+
+    static func seededTrackPrior() -> SeededSession {
+        let speed = trackBestSpeed
+        let first = firstCountedLapAt(radius: trackRadius, speed: speed)
+        let period = 2 * .pi * trackRadius / speed
+        let seconds = Int((first + period).rounded()) + 2
+        return SeededSession(name: "track-prior",
+                             points: loopBreadcrumbs(center: trackCenter, radius: trackRadius, speed: speed, seconds: seconds),
+                             duration: TimeInterval(seconds),
+                             distanceMeters: Double(seconds) * speed)
+    }
+
+    static func seededWalkPrior() -> SeededSession {
+        let speed = walkBestSpeed
+        let first = firstCountedLapAt(radius: walkRadius, speed: speed)
+        let period = 2 * .pi * walkRadius / speed
+        let seconds = Int((first + period).rounded()) + 2
+        return SeededSession(name: "walk-prior",
+                             points: loopBreadcrumbs(center: walkCenter, radius: walkRadius, speed: speed, seconds: seconds),
+                             duration: TimeInterval(seconds),
+                             distanceMeters: Double(seconds) * speed)
+    }
+
+    /// Sessions seeded for a given App Store scene (and, for `nil`, the live-drive priors only).
+    static func seededSessions(for scene: UITestLaunch.AppStoreScene?) -> [SeededSession] {
+        var sessions = seededHighwayPriors()
+        switch scene {
+        case .driveGhost:
+            break
+        case .trackLive, .walkLap, .plan, .summary, .markers, .history, nil:
+            sessions.append(seededSummarySession())
+        }
+        sessions.append(seededTrackPrior())
+        sessions.append(seededWalkPrior())
+        return sessions
     }
 
     /// Off-path distance from `point` to the closest segment of `highway`.

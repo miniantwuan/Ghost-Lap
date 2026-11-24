@@ -144,7 +144,7 @@ enum UITestHarness {
         if UITestLaunch.appStoreScene != .driveGhost {
             let summaryDeparture = now.addingTimeInterval(-20 * 3_600)
             let summaryPoints = UITestAppStoreDemo.driveSummaryBreadcrumbs()
-            let summarySeconds = summaryPoints.last?.t ?? UITestAppStoreDemo.driveSummaryDuration()
+            let summarySeconds = UITestAppStoreDemo.driveSummaryDuration()
             context.insert(Drive(departure: summaryDeparture,
                                  arrival: summaryDeparture.addingTimeInterval(summarySeconds),
                                  breadcrumbs: summaryPoints,

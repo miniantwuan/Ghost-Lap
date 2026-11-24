@@ -327,7 +327,16 @@ private struct HeatmapMapRepresentable: UIViewRepresentable {
         map.showsCompass = false
         map.showsUserLocation = false
         map.overrideUserInterfaceStyle = .dark
-        let config = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted)
+        // Muted keeps the heat line readable in the product. The 6.9" App Store
+        // summary still uses default emphasis (same as the live Drive map) so I-70
+        // is visible under the trace; muted at a 32 km fit looked like an empty grid.
+        let emphasis: MKStandardMapConfiguration.EmphasisStyle
+        #if DEBUG
+        emphasis = UITestLaunch.appStoreScene == .summary ? .default : .muted
+        #else
+        emphasis = .muted
+        #endif
+        let config = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: emphasis)
         config.pointOfInterestFilter = .excludingAll
         config.showsTraffic = false
         map.preferredConfiguration = config
