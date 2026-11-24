@@ -96,6 +96,24 @@ enum TabRootScrollMetrics {
     static let bottomMargin: Double = 16
 }
 
+/// Markers tab: the map is a fixed sister of the list, not a scrolling header. It has to stay
+/// short enough that the filter chips, the note, a recurring-pattern card, the Recent Markers
+/// header and at least one row are visible at rest on both 6.1" and 6.9" phones (the tab band
+/// already sits below this stack in RootView).
+enum MarkersMapLayout {
+    static let minHeight: Double = 240
+    static let maxHeight: Double = 300
+    static let fraction: Double = 0.36
+    /// Chips (two rows) + note + pattern section + Recent Markers header + one row + padding.
+    static let reservedBelowMap: Double = 420
+
+    static func height(containerHeight: Double) -> Double {
+        let desired = min(maxHeight, max(minHeight, containerHeight * fraction))
+        let available = max(minHeight, containerHeight - reservedBelowMap)
+        return min(desired, available)
+    }
+}
+
 /// Vertical budget of the live Drive screen on a 6.1" phone (844 pt tall) with a drive running, so the map
 /// keeps room (rule 6.17: nothing clipped, nothing behind the bar).
 enum DriveScreenBudget {

@@ -21,6 +21,8 @@ final class GhostLaneAppStoreScreenshotTests: XCTestCase {
         XCTAssertTrue(stop.waitForExistence(timeout: 20), "the live drive shows Stop")
         XCTAssertTrue(waitForText(app, "ahead of ghost", timeout: 10),
                       "the scripted mid-run gap should read ahead of ghost (green)")
+        // HUD is already green; give Apple Maps a moment to draw I-70 under the trace.
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
         snap("01-drive-ghost")
     }
 
@@ -44,6 +46,10 @@ final class GhostLaneAppStoreScreenshotTests: XCTestCase {
         XCTAssertTrue(stop.waitForExistence(timeout: 20), "the live walk shows Stop")
         XCTAssertTrue(waitForText(app, "This lap", timeout: 10),
                       "the Walk/Run lap HUD should show this lap's time")
+        XCTAssertTrue(waitForText(app, "3:00.0", timeout: 5),
+                      "BEST / LAST times must be fully visible, not truncated")
+        XCTAssertTrue(waitForText(app, "/mi", timeout: 5),
+                      "the pace under each lap time must be fully visible")
         XCTAssertFalse(app.staticTexts["End"].exists, "a live session must not show an End flag")
         snap("03-walk-lap")
     }
@@ -72,6 +78,12 @@ final class GhostLaneAppStoreScreenshotTests: XCTestCase {
         tapTab(app, "tab.markers", title: "Markers")
         XCTAssertTrue(app.navigationBars["Markers"].firstMatch.waitForExistence(timeout: 10),
                       "Markers is on screen")
+        XCTAssertTrue(waitForText(app, "of the last", timeout: 10),
+                      "a seeded weekday pattern should be visible")
+        XCTAssertTrue(waitForText(app, "Recent Markers", timeout: 5),
+                      "the Recent Markers header should sit above the tab bar at rest")
+        XCTAssertTrue(waitForText(app, "Construction", timeout: 5),
+                      "the Construction filter chip must be fully visible at rest")
         snap("06-markers")
     }
 

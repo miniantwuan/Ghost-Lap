@@ -60,7 +60,7 @@ struct MarkersView: View {
         NavigationStack {
             GeometryReader { geo in
                 VStack(spacing: 0) {
-                    map(height: max(420, geo.size.height * 0.48))
+                    map(height: CGFloat(MarkersMapLayout.height(containerHeight: Double(geo.size.height))))
                     // Outside the List, so the row runs edge to edge with the 16 pt content margin.
                     filterChips
                         .padding(.vertical, 6)
@@ -106,7 +106,7 @@ struct MarkersView: View {
                     let mid = UITestAppStoreDemo.drivePoint(elapsed: 300, speed: UITestAppStoreDemo.driveLiveSpeed)
                     camera = .region(MKCoordinateRegion(
                         center: mid.coordinate,
-                        span: MKCoordinateSpan(latitudeDelta: 0.04, longitudeDelta: 0.08)))
+                        span: MKCoordinateSpan(latitudeDelta: 0.025, longitudeDelta: 0.04)))
                 }
                 #endif
             }
@@ -296,27 +296,39 @@ struct MarkersView: View {
     }
 
     private var filterChips: some View {
-        ChipRow {
-                ForEach(MarkerFilter.allCases) { item in
-                    let selected = filter == item
-                    Button {
-                        filter = item
-                    } label: {
-                        Text(item.title)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(selected ? Theme.onAccent : Theme.textPrimary)
-                            .padding(.horizontal, 12)
-                            .frame(minWidth: 44, minHeight: 44)
-                            .background(selected ? Theme.accent : Theme.card, in: Capsule())
-                            .overlay(Capsule().stroke(Theme.cardStroke, lineWidth: 1))
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(item.title)
-                    .accessibilityAddTraits(selected ? [.isSelected, .isButton] : [.isButton])
-                }
+        // Two ChipRows so every chip, including Construction, is fully visible at rest
+        // on a 6.9" phone. A single row mid-cut the last visible chip.
+        let filters = Array(MarkerFilter.allCases)
+        let split = (filters.count + 1) / 2
+        return VStack(alignment: .leading, spacing: 8) {
+            chipRow(Array(filters.prefix(split)))
+            chipRow(Array(filters.suffix(from: split)))
         }
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("Filter markers by tag")
+    }
+
+    private func chipRow(_ items: [MarkerFilter]) -> some View {
+        ChipRow {
+            ForEach(items) { item in
+                let selected = filter == item
+                Button {
+                    filter = item
+                } label: {
+                    Text(item.title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(selected ? Theme.onAccent : Theme.textPrimary)
+                        .padding(.horizontal, 10)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .background(selected ? Theme.accent : Theme.card, in: Capsule())
+                        .overlay(Capsule().stroke(Theme.cardStroke, lineWidth: 1))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(item.title)
+                .accessibilityAddTraits(selected ? [.isSelected, .isButton] : [.isButton])
+            }
+        }
     }
 
     private var noteCard: some View {

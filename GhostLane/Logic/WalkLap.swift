@@ -10,6 +10,12 @@ enum WalkLapFormat {
         return "\(time)  \(pace)"
     }
 
+    /// Pace only, e.g. "17:06 /mi", or nil when pace is not meaningful.
+    static func pace(duration: Double, meters: Double) -> String? {
+        let mps = (duration > 0 && meters > 0) ? meters / duration : nil
+        return PaceFormat.string(metersPerSecond: mps).nilIfDash
+    }
+
     /// VoiceOver: "4 minutes 12 seconds, 18 minutes 30 seconds per mile".
     static func spoken(duration: Double, meters: Double) -> String {
         let time = LapFormat.spokenTime(duration)

@@ -145,9 +145,89 @@ enum UITestDemoData {
 /// actually draws, never Ohio, never Anthony's coordinates, and never mixed into the
 /// 6.1-inch visual-gate seed (that one stays at the Cupertino test origin).
 enum UITestAppStoreDemo {
-    /// I-70 in Utah's San Rafael Swell, west of Green River: a public eastbound interstate
-    /// with no house addresses on this stretch, far from Ohio.
-    static let origin = GeoPoint(latitude: 38.9920, longitude: -110.5500)
+    /// Eastbound I-70 through Utah's San Rafael Swell, from the Ghost Rock View Area to
+    /// the Spotted Wolf Canyon View Area. A public interstate with no house addresses
+    /// on this stretch, far from Ohio.
+    ///
+    /// Viewpoint coordinates from published rest-area listings (not invented):
+    /// - Ghost Rock View Area (eastbound): 38.86206, -110.81213 (usaletsgo.de; cf.
+    ///   Waymarking WMFW58 ≈ 38.86363, -110.81377).
+    /// - Spotted Wolf Canyon View Area (eastbound): 38.939333, -110.482027
+    ///   (usaletsgo.de; cf. findrestareas.com westbound 38.939745, -110.482009).
+    /// Utah I-70 mileposts (Wikipedia, "Interstate 70 in Utah"): Ghost Rocks view area
+    /// MM 122.566, Spotted Wolf Canyon view area MM 142.585, about 20 miles (32 km).
+    ///
+    /// Vertices are a distance-and-heading subsample of the OpenStreetMap I-70
+    /// geometry returned by the public OSRM demo server for a driving route between
+    /// those two viewpoints
+    /// (`https://router.project-osrm.org/route/v1/driving/-110.81213,38.86206;-110.482027,38.939333?overview=full&geometries=geojson`),
+    /// retrieved 24 November 2026. The raw route continued east of Spotted Wolf and
+    /// doubled back into the viewpoint parking; only the first eastbound pass
+    /// (Ghost Rock to the closest I-70 point to the Spotted Wolf viewpoint, 32.0 km)
+    /// is kept. Demo fixes and ghost/live positions are interpolated by distance
+    /// along this polyline.
+    static let highway: [GeoPoint] = [
+        GeoPoint(latitude: 38.862283, longitude: -110.812004),
+        GeoPoint(latitude: 38.865465, longitude: -110.808716),
+        GeoPoint(latitude: 38.866121, longitude: -110.804241),
+        GeoPoint(latitude: 38.865747, longitude: -110.801648),
+        GeoPoint(latitude: 38.864442, longitude: -110.795989),
+        GeoPoint(latitude: 38.864598, longitude: -110.793375),
+        GeoPoint(latitude: 38.867174, longitude: -110.782483),
+        GeoPoint(latitude: 38.868591, longitude: -110.776593),
+        GeoPoint(latitude: 38.870572, longitude: -110.768272),
+        GeoPoint(latitude: 38.873340, longitude: -110.756648),
+        GeoPoint(latitude: 38.874731, longitude: -110.750508),
+        GeoPoint(latitude: 38.874908, longitude: -110.743751),
+        GeoPoint(latitude: 38.871837, longitude: -110.731425),
+        GeoPoint(latitude: 38.867338, longitude: -110.715240),
+        GeoPoint(latitude: 38.866886, longitude: -110.708433),
+        GeoPoint(latitude: 38.872395, longitude: -110.683309),
+        GeoPoint(latitude: 38.876008, longitude: -110.667930),
+        GeoPoint(latitude: 38.878106, longitude: -110.662838),
+        GeoPoint(latitude: 38.880786, longitude: -110.658809),
+        GeoPoint(latitude: 38.885678, longitude: -110.651650),
+        GeoPoint(latitude: 38.888653, longitude: -110.647013),
+        GeoPoint(latitude: 38.890668, longitude: -110.641300),
+        GeoPoint(latitude: 38.891748, longitude: -110.634300),
+        GeoPoint(latitude: 38.892531, longitude: -110.628948),
+        GeoPoint(latitude: 38.893986, longitude: -110.618989),
+        GeoPoint(latitude: 38.895005, longitude: -110.611987),
+        GeoPoint(latitude: 38.895813, longitude: -110.606417),
+        GeoPoint(latitude: 38.896606, longitude: -110.600983),
+        GeoPoint(latitude: 38.897181, longitude: -110.593430),
+        GeoPoint(latitude: 38.897454, longitude: -110.583945),
+        GeoPoint(latitude: 38.897864, longitude: -110.577571),
+        GeoPoint(latitude: 38.900689, longitude: -110.567956),
+        GeoPoint(latitude: 38.903609, longitude: -110.558936),
+        GeoPoint(latitude: 38.905091, longitude: -110.552683),
+        GeoPoint(latitude: 38.905099, longitude: -110.546841),
+        GeoPoint(latitude: 38.904684, longitude: -110.541520),
+        GeoPoint(latitude: 38.904636, longitude: -110.536025),
+        GeoPoint(latitude: 38.905557, longitude: -110.532936),
+        GeoPoint(latitude: 38.908390, longitude: -110.528525),
+        GeoPoint(latitude: 38.911815, longitude: -110.523435),
+        GeoPoint(latitude: 38.913892, longitude: -110.519649),
+        GeoPoint(latitude: 38.914553, longitude: -110.515996),
+        GeoPoint(latitude: 38.914053, longitude: -110.512064),
+        GeoPoint(latitude: 38.913122, longitude: -110.507187),
+        GeoPoint(latitude: 38.913731, longitude: -110.504701),
+        GeoPoint(latitude: 38.915303, longitude: -110.502541),
+        GeoPoint(latitude: 38.917073, longitude: -110.501675),
+        GeoPoint(latitude: 38.921179, longitude: -110.500195),
+        GeoPoint(latitude: 38.925049, longitude: -110.497307),
+        GeoPoint(latitude: 38.928557, longitude: -110.494588),
+        GeoPoint(latitude: 38.929902, longitude: -110.492195),
+        GeoPoint(latitude: 38.931652, longitude: -110.489412),
+        GeoPoint(latitude: 38.933650, longitude: -110.488272),
+        GeoPoint(latitude: 38.936469, longitude: -110.486740),
+        GeoPoint(latitude: 38.937150, longitude: -110.485936),
+        GeoPoint(latitude: 38.937668, longitude: -110.484884),
+        GeoPoint(latitude: 38.937995, longitude: -110.483600),
+        GeoPoint(latitude: 38.938048, longitude: -110.482378)
+    ]
+
+    static var origin: GeoPoint { highway[0] }
 
     static let driveName = "Shore Road"
     static let driveStartLabel = "West Overlook"
@@ -159,11 +239,13 @@ enum UITestAppStoreDemo {
     static let driveElapsed: TimeInterval = 10 * 60
     static let driveLiveSpeed = 25.0
     static let driveGhostSpeed = 15_000.0 / (driveElapsed + 42)
-    /// Full saved route is 20 minutes of ghost driving, still west of Green River.
-    static let driveSeconds = 1_200
+    /// Full saved route follows the whole Ghost Rock → Spotted Wolf polyline.
+    static var highwayLength: Double { polylineLength(highway) }
+    static var driveSeconds: Int { max(1, Int((highwayLength / driveGhostSpeed).rounded())) }
 
     /// 400 m running track (radius 400 / 2π). Prior best is 90.0 s; the live mid-lap-4
-    /// pace is about 0.6 s ahead at halfway.
+    /// pace is about 0.6 s ahead at halfway. Anchored near I-70 west of Green River,
+    /// independent of the swell polyline origin so the 02 Track still stays put.
     static let trackRadius = 400 / (2 * Double.pi)
     static let trackBestLap: TimeInterval = 90.0
     static let trackCompletedLaps = 3
@@ -175,7 +257,7 @@ enum UITestAppStoreDemo {
     }
     static var trackBestSpeed: Double { 2 * .pi * trackRadius / trackBestLap }
     static var trackLiveSpeed: Double { 2 * .pi * trackRadius / trackLiveLap }
-    static let trackCenter = origin.offset(east: 0, north: 800)
+    static let trackCenter = GeoPoint(latitude: 38.999186, longitude: -110.5500)
 
     /// Loop around the Arches National Park visitor-center footprint (a public building
     /// in Utah, not a residential address).
@@ -188,17 +270,24 @@ enum UITestAppStoreDemo {
     static let walkCompletedLaps = 2
     static let walkMidLapFraction = 0.55
 
-    static func driveEnd() -> GeoPoint {
-        origin.offset(east: Double(driveSeconds) * driveGhostSpeed, north: 0)
-    }
+    /// Relative speeds versus `driveGhostSpeed` on eight equal-distance stretches of the
+    /// summary drive. Most are faster (ahead / green chips); two are slower (behind).
+    static let summarySpeedFactors: [Double] = [1.10, 1.06, 0.90, 1.08, 1.12, 0.94, 1.07, 1.05]
+
+    static func driveEnd() -> GeoPoint { highway.last ?? origin }
 
     static func drivePoint(elapsed: TimeInterval, speed: Double) -> GeoPoint {
-        origin.offset(east: elapsed * speed, north: 0)
+        pointOnHighway(distance: max(0, elapsed * speed))
+    }
+
+    static func driveCourse(elapsed: TimeInterval, speed: Double) -> Double {
+        courseOnHighway(distance: max(0, elapsed * speed))
     }
 
     static func driveBreadcrumbs(seconds: Int, speed: Double) -> [BreadcrumbPoint] {
         (0...max(1, seconds)).map { t in
-            let p = drivePoint(elapsed: Double(t), speed: speed)
+            let distance = min(Double(t) * speed, highwayLength)
+            let p = pointOnHighway(distance: distance)
             return BreadcrumbPoint(lat: p.latitude, lon: p.longitude, t: Double(t), speed: speed, acc: 5)
         }
     }
@@ -209,9 +298,112 @@ enum UITestAppStoreDemo {
     }
 
     static func driveFix(index: Int, now: Date) -> LocationFix {
-        let p = drivePoint(elapsed: Double(index), speed: driveLiveSpeed)
+        let elapsed = Double(index)
+        let p = drivePoint(elapsed: elapsed, speed: driveLiveSpeed)
         return LocationFix(latitude: p.latitude, longitude: p.longitude, timestamp: now,
-                           horizontalAccuracy: 5, speed: driveLiveSpeed, course: 90)
+                           horizontalAccuracy: 5, speed: driveLiveSpeed,
+                           course: driveCourse(elapsed: elapsed, speed: driveLiveSpeed))
+    }
+
+    /// A full-highway run whose speed varies by stretch, for the 05 Summary still.
+    static func driveSummaryBreadcrumbs() -> [BreadcrumbPoint] {
+        let factors = summarySpeedFactors
+        let n = max(1, factors.count)
+        let slice = highwayLength / Double(n)
+        var points: [BreadcrumbPoint] = []
+        var t = 0.0
+        var distance = 0.0
+        let step = 1.0
+        let p0 = pointOnHighway(distance: 0)
+        points.append(BreadcrumbPoint(lat: p0.latitude, lon: p0.longitude, t: 0, speed: factors[0] * driveGhostSpeed, acc: 5))
+        while distance < highwayLength - 0.5 {
+            let i = min(n - 1, Int(distance / slice))
+            let speed = max(1, factors[i] * driveGhostSpeed)
+            let remaining = min(slice * Double(i + 1), highwayLength) - distance
+            let dt = min(step, remaining / speed)
+            if dt <= 1e-6 { break }
+            t += dt
+            distance = min(highwayLength, distance + speed * dt)
+            let p = pointOnHighway(distance: distance)
+            points.append(BreadcrumbPoint(lat: p.latitude, lon: p.longitude, t: t, speed: speed, acc: 5))
+        }
+        return points
+    }
+
+    static func driveSummaryDuration() -> TimeInterval {
+        driveSummaryBreadcrumbs().last?.t ?? 0
+    }
+
+    /// Off-path distance from `point` to the closest segment of `highway`.
+    static func distanceOffHighway(_ point: GeoPoint) -> Double {
+        distanceOffPolyline(point, polyline: highway)
+    }
+
+    /// Greatest perpendicular distance from the start–end chord of `points`.
+    static func straightLineDeviation(_ points: [GeoPoint]) -> Double {
+        guard let start = points.first, let end = points.last, points.count >= 3 else { return 0 }
+        let chord = start.distance(to: end)
+        if chord < 1 { return 0 }
+        var maxDev = 0.0
+        for p in points {
+            let snapped = GeoPoint.closestPoint(onSegmentFrom: start, to: end, target: p)
+            maxDev = max(maxDev, snapped.distance)
+        }
+        return maxDev
+    }
+
+    static func polylineLength(_ points: [GeoPoint]) -> Double {
+        zip(points, points.dropFirst()).reduce(0) { $0 + $1.0.distance(to: $1.1) }
+    }
+
+    static func pointOnHighway(distance: Double) -> GeoPoint {
+        point(along: highway, distance: distance)
+    }
+
+    static func courseOnHighway(distance: Double) -> Double {
+        course(along: highway, distance: distance)
+    }
+
+    static func point(along points: [GeoPoint], distance: Double) -> GeoPoint {
+        guard let first = points.first else { return origin }
+        if points.count == 1 || distance <= 0 { return first }
+        var remaining = distance
+        for (a, b) in zip(points, points.dropFirst()) {
+            let len = a.distance(to: b)
+            if remaining <= len {
+                if len < 1e-6 { return b }
+                let f = remaining / len
+                return GeoPoint(latitude: a.latitude + (b.latitude - a.latitude) * f,
+                                longitude: a.longitude + (b.longitude - a.longitude) * f)
+            }
+            remaining -= len
+        }
+        return points.last ?? first
+    }
+
+    static func course(along points: [GeoPoint], distance: Double) -> Double {
+        guard points.count >= 2 else { return 90 }
+        var remaining = max(0, distance)
+        var last = (a: points[0], b: points[1])
+        for (a, b) in zip(points, points.dropFirst()) {
+            last = (a, b)
+            let len = a.distance(to: b)
+            if remaining <= len { break }
+            remaining -= len
+        }
+        let en = last.a.eastNorth(to: last.b)
+        var course = atan2(en.east, en.north) * 180 / .pi
+        if course < 0 { course += 360 }
+        return course
+    }
+
+    static func distanceOffPolyline(_ point: GeoPoint, polyline: [GeoPoint]) -> Double {
+        var best = Double.greatestFiniteMagnitude
+        for (a, b) in zip(polyline, polyline.dropFirst()) {
+            let snapped = GeoPoint.closestPoint(onSegmentFrom: a, to: b, target: point)
+            best = min(best, snapped.distance)
+        }
+        return best.isFinite ? best : 0
     }
 
     /// Counterclockwise from the south point. Start/finish sits at the east point, crossed going north.
@@ -369,6 +561,32 @@ enum UITestAppStoreDemo {
             (drivePoint(elapsed: 300, speed: driveLiveSpeed), .hazard, false, 86_400),
             (drivePoint(elapsed: 480, speed: driveLiveSpeed), .speedTrap, false, 3_600),
         ]
+    }
+
+    /// A Police cluster just east of the mid-swell markers, used to seed a visible
+    /// recurring pattern (2+ of the last 4 same weekdays, around the same time).
+    static func patternPoint() -> GeoPoint {
+        pointOnHighway(distance: 9_000)
+    }
+
+    /// Past same-weekday reports at `patternPoint`, excluding today (SightingAnalyzer
+    /// lookback starts at yesterday). Three of the last four weekdays, at today's
+    /// time of day, so a pattern appears whenever the still is captured.
+    static func patternSightings(now: Date, calendar: Calendar = .current) -> [SightingRecord] {
+        let analyzer = SightingAnalyzer(calendar: calendar)
+        let weekday = calendar.component(.weekday, from: now)
+        let days = analyzer.pastOccurrences(of: weekday, count: 4, before: now)
+        let hour = calendar.component(.hour, from: now)
+        let minute = calendar.component(.minute, from: now)
+        let point = patternPoint()
+        return days.prefix(3).compactMap { day in
+            var comps = calendar.dateComponents([.year, .month, .day], from: day)
+            comps.hour = hour
+            comps.minute = minute
+            comps.second = 0
+            guard let stamp = calendar.date(from: comps) else { return nil }
+            return SightingRecord(location: point, timestamp: stamp, tag: .police, isPinned: false)
+        }
     }
 }
 

@@ -499,8 +499,10 @@ struct DriveView: View {
             let current = status?.lapStart.map { now - $0 }
             let last = status?.lastLap
             let best = status?.bestLap
-            let lastLabel = last.map { WalkLapFormat.timeAndPace(duration: $0, meters: status?.lastLapMeters ?? 0) }
-            let bestLabel = best.map { WalkLapFormat.timeAndPace(duration: $0, meters: status?.bestLapMeters ?? 0) }
+            let lastTime = last.map { LapFormat.time($0) }
+            let bestTime = best.map { LapFormat.time($0) }
+            let lastPace = last.flatMap { WalkLapFormat.pace(duration: $0, meters: status?.lastLapMeters ?? 0) }
+            let bestPace = best.flatMap { WalkLapFormat.pace(duration: $0, meters: status?.bestLapMeters ?? 0) }
             let delta = status?.delta
             return VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 10) {
@@ -511,11 +513,13 @@ struct DriveView: View {
                              spoken: "Laps completed, \(status?.completedLaps ?? 0)"
                                 + (current.map { ", this lap \(LapFormat.spokenTime($0))" } ?? ", no lap in progress"))
                     liveStat(title: "Last",
-                             value: lastLabel ?? "—",
+                             value: lastTime ?? "—",
+                             subtitle: lastPace,
                              color: Theme.textPrimary,
                              spoken: last.map { "Last lap, \(WalkLapFormat.spoken(duration: $0, meters: status?.lastLapMeters ?? 0))" } ?? "Last lap, none yet")
                     liveStat(title: "Best",
-                             value: bestLabel ?? "—",
+                             value: bestTime ?? "—",
+                             subtitle: bestPace,
                              color: Theme.good,
                              spoken: best.map { "Best lap, \(WalkLapFormat.spoken(duration: $0, meters: status?.bestLapMeters ?? 0))" } ?? "Best lap, none yet")
                 }
@@ -899,7 +903,21 @@ struct DriveView: View {
                                           previousHeading: lastCourseHeading,
                                           onFoot: onFoot,
                                           currentDistance: lastCameraDistance)
-        let distance = LiveMapCamera.preservedDistance(current: lastCameraDistance, onFoot: onFoot)
+        var distance = LiveMapCamera.preservedDistance(current: lastCameraDistance, onFoot: onFoot)
+        #if DEBUG
+        if UITestLaunch.appStoreScene == .driveGhost {
+            // Keep a local stretch of I-70 under the trace (~1.8 km), not the whole swell.
+            distance = 1_800
+            lastCameraDistance = distance
+            if let loc {
+                let heading = loc.course >= 0 ? loc.course : 0
+                driveCamera = .camera(MapCamera(centerCoordinate: loc.coordinate,
+                                                distance: distance, heading: heading, pitch: 0))
+                if loc.course >= 0 { lastCourseHeading = heading }
+                return
+            }
+        }
+        #endif
         switch choice {
         case .followUser(let followsHeading):
             if !followsHeading { lastCourseHeading = nil }

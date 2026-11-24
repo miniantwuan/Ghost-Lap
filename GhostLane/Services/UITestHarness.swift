@@ -125,27 +125,32 @@ enum UITestHarness {
                                end: UITestAppStoreDemo.driveEnd(),
                                autoDetect: false)
         context.insert(drive)
-        let speed = UITestAppStoreDemo.driveGhostSpeed
+        let length = UITestAppStoreDemo.highwayLength
         let seconds = UITestAppStoreDemo.driveSeconds
         for (i, extra) in [0, 20, -8, 30].enumerated() {
             let duration = seconds + extra
-            let pace = speed * Double(seconds) / Double(duration)
+            let pace = length / Double(duration)
             let departure = UITestDemoData.departure(now: now, index: i + 1)
             let points = UITestAppStoreDemo.driveBreadcrumbs(seconds: duration, speed: pace)
             context.insert(Drive(departure: departure, arrival: departure.addingTimeInterval(Double(duration)),
-                                 breadcrumbs: points, distanceMeters: speed * Double(seconds),
+                                 breadcrumbs: points, distanceMeters: length,
                                  wasAutoStarted: false, route: drive))
         }
-        // A completed Shore Road run yesterday, newest in History, used for the summary still.
-        let summaryDeparture = now.addingTimeInterval(-20 * 3_600)
-        let summarySeconds = Int(UITestAppStoreDemo.driveElapsed)
-        let summaryPoints = UITestAppStoreDemo.driveBreadcrumbs(seconds: summarySeconds,
-                                                                speed: UITestAppStoreDemo.driveLiveSpeed)
-        context.insert(Drive(departure: summaryDeparture,
-                             arrival: summaryDeparture.addingTimeInterval(Double(summarySeconds)),
-                             breadcrumbs: summaryPoints,
-                             distanceMeters: UITestAppStoreDemo.driveLiveSpeed * Double(summarySeconds),
-                             wasAutoStarted: false, route: drive))
+        // A completed Shore Road run with varied speeds, newest in History, used for
+        // the summary still. Omitted from the live mid-run scene so this quicker
+        // (or even a slower) completed drive cannot become the live ghost: ModeFiltering
+        // picks the shortest counted duration, and a 10-minute partial used to beat
+        // the ~22-minute full-highway priors, leaving the HUD "even" then slipping behind.
+        if UITestLaunch.appStoreScene != .driveGhost {
+            let summaryDeparture = now.addingTimeInterval(-20 * 3_600)
+            let summaryPoints = UITestAppStoreDemo.driveSummaryBreadcrumbs()
+            let summarySeconds = summaryPoints.last?.t ?? UITestAppStoreDemo.driveSummaryDuration()
+            context.insert(Drive(departure: summaryDeparture,
+                                 arrival: summaryDeparture.addingTimeInterval(summarySeconds),
+                                 breadcrumbs: summaryPoints,
+                                 distanceMeters: length,
+                                 wasAutoStarted: false, route: drive))
+        }
 
         let trackCenter = UITestAppStoreDemo.trackCenter
         let trackRadius = UITestAppStoreDemo.trackRadius
@@ -178,6 +183,11 @@ enum UITestHarness {
             context.insert(PoliceSighting(location: marker.point,
                                           timestamp: now.addingTimeInterval(-marker.age),
                                           tag: marker.tag, isPinned: marker.pinned))
+        }
+        for sighting in UITestAppStoreDemo.patternSightings(now: now) {
+            context.insert(PoliceSighting(location: sighting.location,
+                                          timestamp: sighting.timestamp,
+                                          tag: sighting.tag, isPinned: sighting.isPinned))
         }
 
         switch UITestLaunch.appStoreScene {

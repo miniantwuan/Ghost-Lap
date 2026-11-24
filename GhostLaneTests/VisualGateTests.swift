@@ -249,10 +249,13 @@ final class VisualGateTests: XCTestCase {
         let origin = UITestAppStoreDemo.origin
         XCTAssertNotEqual(origin.latitude, UITestDemoData.origin.latitude, accuracy: 0.1)
         XCTAssertNotEqual(origin.longitude, UITestDemoData.origin.longitude, accuracy: 0.1)
-        // I-70 in Utah's San Rafael Swell, west of Green River: a public interstate Apple Maps
+        // I-70 Ghost Rock View Area, San Rafael Swell: a public interstate Apple Maps
         // draws, far from Ohio (longitudes around 80–85°W) and from the 6.1-inch Cupertino seed.
-        XCTAssertEqual(origin.latitude, 38.9920, accuracy: 0.001)
-        XCTAssertEqual(origin.longitude, -110.5500, accuracy: 0.001)
+        XCTAssertEqual(origin.latitude, 38.86206, accuracy: 0.005)
+        XCTAssertEqual(origin.longitude, -110.81213, accuracy: 0.005)
+        let end = UITestAppStoreDemo.driveEnd()
+        XCTAssertEqual(end.latitude, 38.939333, accuracy: 0.005)
+        XCTAssertEqual(end.longitude, -110.482027, accuracy: 0.005)
         XCTAssertLessThan(origin.longitude, -100, "west of the plains, not the Midwest")
         let walk = UITestAppStoreDemo.walkCenter
         XCTAssertEqual(walk.latitude, 38.6165, accuracy: 0.001)
@@ -294,12 +297,105 @@ final class VisualGateTests: XCTestCase {
 
     func testAppStoreMarkersSitOnTheDemoHighway() {
         for marker in UITestAppStoreDemo.markerPoints() {
-            XCTAssertEqual(marker.point.latitude, UITestAppStoreDemo.origin.latitude, accuracy: 0.0001,
-                           "markers stay on the eastbound interstate, not at a residential pin")
+            XCTAssertLessThan(UITestAppStoreDemo.distanceOffHighway(marker.point), 15,
+                              "markers stay on the eastbound interstate, not at a residential pin")
             XCTAssertGreaterThan(marker.point.longitude, UITestAppStoreDemo.origin.longitude)
             XCTAssertLessThan(marker.point.longitude, UITestAppStoreDemo.driveEnd().longitude)
             XCTAssertLessThan(marker.point.longitude, -110.2, "west of Green River")
         }
+        XCTAssertLessThan(UITestAppStoreDemo.distanceOffHighway(UITestAppStoreDemo.patternPoint()), 15)
+    }
+
+    func testAppStoreDemoPointsFollowTheI70PolylineAndAreNotAStraightLine() {
+        XCTAssertGreaterThanOrEqual(UITestAppStoreDemo.highway.count, 40,
+                                    "enough vertices to show the highway's curves")
+        XCTAssertEqual(UITestAppStoreDemo.highwayLength, 32_000, accuracy: 2_000)
+
+        func geo(_ crumbs: [BreadcrumbPoint]) -> [GeoPoint] {
+            crumbs.map { GeoPoint(latitude: $0.lat, longitude: $0.lon) }
+        }
+        let length = UITestAppStoreDemo.highwayLength
+        let seconds = UITestAppStoreDemo.driveSeconds
+        var paths: [[GeoPoint]] = [
+            UITestAppStoreDemo.highway,
+            geo(UITestAppStoreDemo.driveLivePoints()),
+            geo(UITestAppStoreDemo.driveBreadcrumbs(seconds: seconds,
+                                                    speed: UITestAppStoreDemo.driveGhostSpeed)),
+            geo(UITestAppStoreDemo.driveSummaryBreadcrumbs()),
+        ]
+        for extra in [0, 20, -8, 30] {
+            let duration = seconds + extra
+            let pace = length / Double(duration)
+            paths.append(geo(UITestAppStoreDemo.driveBreadcrumbs(seconds: duration, speed: pace)))
+        }
+        for path in paths {
+            XCTAssertGreaterThan(path.count, 10)
+            for point in path {
+                XCTAssertLessThan(UITestAppStoreDemo.distanceOffHighway(point), 15,
+                                  "every demo point must snap to the I-70 polyline")
+            }
+            XCTAssertGreaterThan(UITestAppStoreDemo.straightLineDeviation(path), 500,
+                                 "no seeded path may be a straight line through the swell")
+        }
+    }
+
+    func testAppStoreLiveDriveStaysAheadAcrossTheCaptureWindow() {
+        // The live ghost is the fastest weekly prior (driveSeconds - 8), not the
+        // mid-run clock itself and not the varied summary (that run is not seeded
+        // in the drive-ghost scene).
+        let duration = Double(UITestAppStoreDemo.driveSeconds - 8)
+        let pace = UITestAppStoreDemo.highwayLength / duration
+        let ghost = UITestAppStoreDemo.driveBreadcrumbs(seconds: Int(duration.rounded()), speed: pace)
+        var gap = LiveGhostGap(config: LiveGhostGap.Config(outputInterval: 0, emaAlpha: 1, deadBand: 0.5,
+                                                           trendLookback: 20, trendMinLookback: 10,
+                                                           trendMeters: 250, trendHysteresis: 2,
+                                                           announceInterval: 8, announceMagnitude: 5))
+        gap.prepare(ghostPoints: ghost)
+        XCTAssertTrue(gap.hasGhost)
+        let now = Date()
+        for elapsed in stride(from: UITestAppStoreDemo.driveElapsed,
+                              through: UITestAppStoreDemo.driveElapsed + 30, by: 1) {
+            let distance = elapsed * UITestAppStoreDemo.driveLiveSpeed
+            let output = gap.update(elapsed: elapsed, distanceMeters: distance, now: now)
+            XCTAssertNotNil(output.delta)
+            XCTAssertLessThan(output.delta ?? 0, -20,
+                              "gap must stay ahead (green) for the ~20 s capture window, elapsed \(elapsed)")
+            XCTAssertEqual(GhostDeltaStyle.state(output.delta ?? 0), .ahead)
+            XCTAssertEqual(GhostDeltaStyle.caption(output.delta ?? 0), "ahead of ghost")
+        }
+    }
+
+    func testAppStoreSummarySplitsAndSpeedsVary() {
+        let comparison = GhostComparison.compare(
+            drive: UITestAppStoreDemo.driveSummaryBreadcrumbs(),
+            ghost: UITestAppStoreDemo.driveBreadcrumbs(seconds: UITestAppStoreDemo.driveSeconds,
+                                                       speed: UITestAppStoreDemo.driveGhostSpeed))
+        XCTAssertTrue(comparison.isReady)
+        XCTAssertGreaterThanOrEqual(comparison.stretches.count, 4)
+        let rounded = Set(comparison.stretches.map { Int(($0.delta / 5).rounded()) })
+        XCTAssertGreaterThan(rounded.count, 1, "stretch chips must not all show the same delta")
+        let ahead = comparison.stretches.filter { GhostDeltaStyle.state($0.delta) == .ahead }
+        let behind = comparison.stretches.filter { GhostDeltaStyle.state($0.delta) == .behind }
+        XCTAssertFalse(ahead.isEmpty, "mostly-ahead summary still needs some green chips")
+        XCTAssertFalse(behind.isEmpty, "varied splits include at least one behind chip")
+        XCTAssertGreaterThan(ahead.count, behind.count)
+        let speeds = Set(UITestAppStoreDemo.summarySpeedFactors.map { ($0 * 10).rounded() / 10 })
+        XCTAssertGreaterThan(speeds.count, 1)
+    }
+
+    func testAppStoreSeededMarkersIncludeAWeekdayPattern() {
+        let now = Date()
+        var records: [SightingRecord] = UITestAppStoreDemo.patternSightings(now: now)
+        XCTAssertGreaterThanOrEqual(records.count, 2)
+        for marker in UITestAppStoreDemo.markerPoints() {
+            records.append(SightingRecord(location: marker.point,
+                                          timestamp: now.addingTimeInterval(-marker.age),
+                                          tag: marker.tag, isPinned: marker.pinned))
+        }
+        let patterns = SightingAnalyzer().patterns(for: records, now: now)
+        XCTAssertFalse(patterns.isEmpty, "3 of the last 4 same-weekday Police reports should form a pattern")
+        XCTAssertGreaterThanOrEqual(patterns[0].hits, 2)
+        XCTAssertEqual(patterns[0].tag, .police)
     }
     #endif
 }
