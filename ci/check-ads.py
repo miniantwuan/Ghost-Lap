@@ -25,7 +25,11 @@ Fails if:
     .storekit product is not a $0.99 non-consumable, or the scheme / project.yml do not reference it;
   * StoreKit's AppStore members are used bare (our SwiftData `AppStore` class shadows StoreKit's; write
     `StoreKit.AppStore.sync()` etc.), or StoreKit's Transaction streams are used bare in a file importing SwiftUI;
-  * the privacy manifest declares tracking or any location type, or the privacy policy / in-app link is missing.
+  * the privacy manifest declares tracking, tracking domains, Precise Location, or values that do not
+    match the Nov 24 App Privacy answers (listing section 9): Device ID, Advertising Data, Product
+    Interaction and Coarse Location must be linked and not tracking, with Third-Party Advertising,
+    Developer Advertising and Analytics purposes; Performance Data and Other Diagnostic Data stay
+    not linked with those same purposes; Crash Data stays not linked, Analytics only;
   * GADDelayInitialization is not true in both Info.plist and project.yml, or the Remove Ads launch gate is
     bypassed: MobileAds.shared.start() outside AdsSDK, AdsSDK.startIfNeeded without `guard gate.mayStartSDK(`
     first, a BannerView built anywhere but after `guard ... AdsSDK.startIfNeeded(gate: ...) else { return }`, the
@@ -476,6 +480,54 @@ enum AdsSDK {
         if not any(expect in e for e in found):
             failures.append(f"gate case {name!r} not flagged with {expect!r}: {found}")
 
+    def _entry(t, linked, purposes):
+        return {
+            "NSPrivacyCollectedDataType": t,
+            "NSPrivacyCollectedDataTypeLinked": linked,
+            "NSPrivacyCollectedDataTypeTracking": False,
+            "NSPrivacyCollectedDataTypePurposes": list(purposes),
+        }
+
+    good_manifest = {
+        "NSPrivacyTracking": False,
+        "NSPrivacyTrackingDomains": [],
+        "NSPrivacyCollectedDataTypes": [
+            _entry(t, linked, purposes) for t, (linked, purposes) in MANIFEST_TYPES.items()
+        ],
+    }
+    if check_privacy_manifest(good_manifest):
+        failures.append(f"good manifest flagged: {check_privacy_manifest(good_manifest)}")
+    old_style = {
+        "NSPrivacyTracking": False,
+        "NSPrivacyTrackingDomains": [],
+        "NSPrivacyCollectedDataTypes": [
+            _entry("NSPrivacyCollectedDataTypeDeviceID", False, AD_PURPOSES),
+            _entry("NSPrivacyCollectedDataTypeAdvertisingData", False, AD_PURPOSES),
+            _entry("NSPrivacyCollectedDataTypeProductInteraction", False, AD_PURPOSES),
+            _entry("NSPrivacyCollectedDataTypeCrashData", False, CRASH_PURPOSES),
+            _entry("NSPrivacyCollectedDataTypePerformanceData", False, AD_PURPOSES),
+            _entry("NSPrivacyCollectedDataTypeOtherDiagnosticData", False, AD_PURPOSES),
+        ],
+    }
+    old_errs = check_privacy_manifest(old_style)
+    if not any("CoarseLocation" in e or "Coarse Location" in e or "missing" in e for e in old_errs):
+        failures.append(f"old unlinked manifest missing Coarse Location not flagged: {old_errs}")
+    if not any("DeviceID" in e and "linked" in e for e in old_errs):
+        failures.append(f"old unlinked Device ID not flagged: {old_errs}")
+    tracked = dict(good_manifest)
+    tracked["NSPrivacyTracking"] = True
+    if not any("NSPrivacyTracking" in e for e in check_privacy_manifest(tracked)):
+        failures.append("tracking true not flagged")
+    precise = {
+        "NSPrivacyTracking": False,
+        "NSPrivacyTrackingDomains": [],
+        "NSPrivacyCollectedDataTypes": good_manifest["NSPrivacyCollectedDataTypes"] + [
+            _entry("NSPrivacyCollectedDataTypePreciseLocation", False, AD_PURPOSES)
+        ],
+    }
+    if not any("PreciseLocation" in e or "Coarse Location" in e for e in check_privacy_manifest(precise)):
+        failures.append("Precise Location not flagged")
+
     if failures:
         print("check-ads --self-test: FAILED")
         for f in failures:
@@ -485,7 +537,8 @@ enum AdsSDK {
           "and bare Transaction streams in SwiftUI files; allows StoreKit.-qualified names, our AppStore() and comments; "
           "requires setPublisherFirstPartyIDEnabled(false) before MobileAds.shared.start(); requires -uitest-appstore-hide-ads to be DEBUG-only and demo-gated; requires "
           "GADDelayInitialization true in Info.plist and project.yml; SDK start and BannerView only behind the "
-          "AdsGate launch gate opened by refreshEntitlements().")
+          "AdsGate launch gate opened by refreshEntitlements(); requires the privacy manifest to match "
+          "the App Privacy answers (linked ad identifiers and Coarse Location, diagnostics not linked, no tracking).")
     return 0
 
 
@@ -638,16 +691,13 @@ def run(repo: Path, release: bool) -> list[str]:
     if "XCRemoteSwiftPackageReference" not in pbx or "productName = GoogleMobileAds;" not in pbx:
         errors.append("project.pbxproj lacks the GoogleMobileAds package (run tools/generate_xcodeproj.py)")
 
-    # --- privacy
-    manifest = plistlib.loads((repo / "GhostLane/PrivacyInfo.xcprivacy").read_bytes())
-    if manifest.get("NSPrivacyTracking") is not False or manifest.get("NSPrivacyTrackingDomains"):
-        errors.append("PrivacyInfo.xcprivacy: tracking must be false with no tracking domains")
-    for entry in manifest.get("NSPrivacyCollectedDataTypes", []):
-        t = entry.get("NSPrivacyCollectedDataType", "")
-        if "Location" in t:
-            errors.append(f"PrivacyInfo.xcprivacy: location must not be collected ({t})")
-        if entry.get("NSPrivacyCollectedDataTypeTracking") is not False:
-            errors.append(f"PrivacyInfo.xcprivacy: {t} must not be used for tracking")
+    # --- privacy (listing section 9)
+    try:
+        manifest = plistlib.loads((repo / "GhostLane/PrivacyInfo.xcprivacy").read_bytes())
+    except Exception as e:
+        errors.append(f"PrivacyInfo.xcprivacy: not a valid plist ({e})")
+    else:
+        errors.extend(check_privacy_manifest(manifest))
     if PRIVACY_URL not in config:
         errors.append(f"AdConfig.privacyPolicyURL must be {PRIVACY_URL}")
     if "AdConfig.privacyPolicyURL" not in swift.get("GhostLane/Views/RemoveAdsSection.swift", ""):
@@ -661,6 +711,67 @@ def run(repo: Path, release: bool) -> list[str]:
     for needle in ["While", "non-personalized", "policies.google.com", "Apple", "account"]:
         if needle.lower() not in text.lower():
             errors.append(f"docs/privacy-policy.md: missing {needle!r}")
+    return errors
+
+
+
+# App Privacy answers (listing section 9 / Compliance, Nov 24). All types are not used for tracking.
+AD_PURPOSES = [
+    "NSPrivacyCollectedDataTypePurposeThirdPartyAdvertising",
+    "NSPrivacyCollectedDataTypePurposeDeveloperAdvertising",
+    "NSPrivacyCollectedDataTypePurposeAnalytics",
+]
+CRASH_PURPOSES = ["NSPrivacyCollectedDataTypePurposeAnalytics"]
+# type -> (linked, purposes)
+MANIFEST_TYPES = {
+    "NSPrivacyCollectedDataTypeDeviceID": (True, AD_PURPOSES),
+    "NSPrivacyCollectedDataTypeAdvertisingData": (True, AD_PURPOSES),
+    "NSPrivacyCollectedDataTypeProductInteraction": (True, AD_PURPOSES),
+    "NSPrivacyCollectedDataTypeCoarseLocation": (True, AD_PURPOSES),
+    "NSPrivacyCollectedDataTypePerformanceData": (False, AD_PURPOSES),
+    "NSPrivacyCollectedDataTypeCrashData": (False, CRASH_PURPOSES),
+    "NSPrivacyCollectedDataTypeOtherDiagnosticData": (False, AD_PURPOSES),
+}
+
+
+def check_privacy_manifest(manifest) -> list[str]:
+    """Validate PrivacyInfo.xcprivacy against the App Privacy answers in listing section 9."""
+    errors: list[str] = []
+    if manifest.get("NSPrivacyTracking") is not False:
+        errors.append("PrivacyInfo.xcprivacy: NSPrivacyTracking must be false")
+    domains = manifest.get("NSPrivacyTrackingDomains")
+    if domains:
+        errors.append("PrivacyInfo.xcprivacy: tracking domains must be empty")
+    entries = manifest.get("NSPrivacyCollectedDataTypes")
+    if not isinstance(entries, list):
+        errors.append("PrivacyInfo.xcprivacy: NSPrivacyCollectedDataTypes missing")
+        return errors
+    found: dict[str, dict] = {}
+    for entry in entries:
+        t = entry.get("NSPrivacyCollectedDataType", "")
+        if t in found:
+            errors.append(f"PrivacyInfo.xcprivacy: duplicate {t}")
+        found[t] = entry
+        if "Location" in t and t != "NSPrivacyCollectedDataTypeCoarseLocation":
+            errors.append(f"PrivacyInfo.xcprivacy: only Coarse Location may be declared ({t})")
+        if entry.get("NSPrivacyCollectedDataTypeTracking") is not False:
+            errors.append(f"PrivacyInfo.xcprivacy: {t} must not be used for tracking")
+    missing = [t for t in MANIFEST_TYPES if t not in found]
+    extra = [t for t in found if t not in MANIFEST_TYPES]
+    if missing:
+        errors.append("PrivacyInfo.xcprivacy: missing " + ", ".join(missing))
+    if extra:
+        errors.append("PrivacyInfo.xcprivacy: unexpected " + ", ".join(extra))
+    for t, (linked, purposes) in MANIFEST_TYPES.items():
+        entry = found.get(t)
+        if not entry:
+            continue
+        if entry.get("NSPrivacyCollectedDataTypeLinked") is not linked:
+            want = "linked" if linked else "not linked"
+            errors.append(f"PrivacyInfo.xcprivacy: {t} must be {want}")
+        got = list(entry.get("NSPrivacyCollectedDataTypePurposes") or [])
+        if set(got) != set(purposes):
+            errors.append(f"PrivacyInfo.xcprivacy: {t} purposes must be {purposes}, got {got}")
     return errors
 
 
@@ -678,7 +789,8 @@ def main() -> int:
           "banners only on History, Routes, Plan and the summary; npa=1, personalization off, TFUA false, "
           "SDK coarse location off, publisher first-party ID off before start(); App Store hide-ads flag is DEBUG-only; GADDelayInitialization on; "
           "SDK start and BannerView only after the Remove Ads launch gate (AdsGate); AdMob IDs and SKAdNetworkItems agree; Remove Ads $0.99 non-consumable in "
-          "StoreKit/RemoveAds.storekit and the scheme; privacy manifest has no tracking or location"
+          "StoreKit/RemoveAds.storekit and the scheme; privacy manifest matches the App Privacy answers "
+          "(no tracking; Coarse Location and linked ad identifiers; diagnostics not linked)"
           + "; StoreKit names qualified; one AdMob app ID in AdConfig/Info.plist/project.yml; real banner only via the production path, test banner for DEBUG/TestFlight/Xcode/errors"
           + ("; release IDs verified." if release else "."))
     return 0

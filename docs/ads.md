@@ -58,10 +58,11 @@
 
 ## Privacy
 
-- **`GhostLane/PrivacyInfo.xcprivacy`:**
+- **`GhostLane/PrivacyInfo.xcprivacy`:** matches the Nov 24 App Privacy answers (listing section 9).
   - no tracking and no tracking domains
-  - collected types are the ad SDK's: device ID, advertising data, product interaction, crash, performance and other diagnostic data; all not linked and not tracking
-  - no location type is declared
+  - Device ID, Advertising Data, Product Interaction and Coarse Location: linked, not tracking; purposes Third-Party Advertising, Developer Advertising, Analytics. Coarse Location is declared because Google's 13.12.0 disclosure includes IP-derived coarse location (even though `coarseLocationCollectionEnabled` is off). Precise Location is not declared (app location never leaves the phone).
+  - Performance Data and Other Diagnostic Data: not linked, not tracking; same three purposes
+  - Crash Data: not linked, not tracking; purpose Analytics
   - required-reason API: UserDefaults CA92.1 only
   - the Google Mobile Ads SDK and UMP ship their own manifests inside the package
 - **Policy:** `docs/privacy-policy.md` is the text to host at `https://miniantwuan.github.io/ghostlap-privacy/` (`AdConfig.privacyPolicyURL`). The contact is ahoudeshell+ghostlap@mail.grokbot.com (same as the live page).
@@ -82,10 +83,16 @@
 
 1. **Create the in-app purchase:** non-consumable, Product ID `com.ghostlane.mini.removeads`, price $0.99, with display name, description and a review screenshot. Submit it with the next app version.
 2. **Agreements:** sign the Paid Applications agreement and add banking and tax info, otherwise StoreKit returns no products.
-3. **App Privacy answers:**
-   - Data used to track you: **No**.
-   - Data not linked to you: Identifiers > Device ID; Usage Data > Product Interaction and Advertising Data; Diagnostics > Crash Data, Performance Data, Other Diagnostic Data. Purposes: Third-Party Advertising, Analytics.
-   - Location: **not collected**, because it never leaves the device and the SDK's location collection is off.
+3. **App Privacy answers** (from Compliance, listing section 9 — use these, not the old "not linked / no location" answers):
+   - Data used to track you: **No**. None of the types below is used for tracking.
+   - **Device ID** — Linked: Yes — Used for Tracking: No — Purposes: Third-Party Advertising, Developer Advertising, Analytics
+   - **Advertising Data** — Linked: Yes — Used for Tracking: No — Purposes: Third-Party Advertising, Developer Advertising, Analytics
+   - **Product Interaction** — Linked: Yes — Used for Tracking: No — Purposes: Third-Party Advertising, Developer Advertising, Analytics
+   - **Coarse Location** — Linked: Yes — Used for Tracking: No — Purposes: Third-Party Advertising, Developer Advertising, Analytics (declare this even though `coarseLocationCollectionEnabled` is false, because Google's disclosure includes IP-derived coarse location and the privacy policy admits IP-region inference)
+   - **Performance Data** — Linked: No — Used for Tracking: No — Purposes: Third-Party Advertising, Developer Advertising, Analytics
+   - **Crash Data** — Linked: No — Used for Tracking: No — Purposes: Analytics
+   - **Other Diagnostic Data** — Linked: No — Used for Tracking: No — Purposes: Third-Party Advertising, Developer Advertising, Analytics
+   - Do not declare Precise Location, Contact Info, Purchases, or account data.
 4. **Privacy Policy URL:** `https://miniantwuan.github.io/ghostlap-privacy/`
 5. **AdMob:** the app and banner unit exist, and their IDs are in the build (see above). Add `app-ads.txt` to the developer website listed in App Store Connect. Registering test devices is optional; TestFlight already gets test ads.
 6. **US-only launch, so no UMP for now.** Ghost Lap launches in the United States only, so this build has no consent flow (Google's User Messaging Platform). AdMob requires a Google-certified consent message for users in the EEA, the UK and Switzerland, even for non-personalized ads. **Add the UMP consent flow before any EEA, UK or Swiss release.** Until then, keep the App Store availability to the US (and/or block those regions in AdMob).

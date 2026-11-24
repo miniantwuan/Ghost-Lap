@@ -38,10 +38,12 @@ final class GroupDCopyTests: XCTestCase {
         XCTAssertTrue(NotCountedReason.paused.detail.contains("your ghost"))
     }
 
-    /// The privacy manifest ships in the app bundle: no tracking, no tracking domains, no location of any kind
-    /// (driving data never leaves the phone), only the ad SDK's non-linked, non-tracking data types, and the one
-    /// required-reason API the code uses (UserDefaults, CA92.1). See docs/privacy-policy.md.
-    func testPrivacyManifestHasNoTrackingNoLocationAndOnlyAdData() throws {
+    /// The privacy manifest ships in the app bundle and matches the Nov 24 App Privacy answers
+    /// (listing section 9): no tracking, no tracking domains, Coarse Location plus the ad SDK types,
+    /// Device ID / Advertising Data / Product Interaction / Coarse Location linked, diagnostics not
+    /// linked, and the one required-reason API the code uses (UserDefaults, CA92.1). Precise location
+    /// is not declared (driving data never leaves the phone).
+    func testPrivacyManifestMatchesAppPrivacyAnswers() throws {
         // Resolve symlinks (the Linux package links the tests folder), then walk up to the repo root.
         var dir = URL(fileURLWithPath: #filePath).resolvingSymlinksInPath().deletingLastPathComponent()
         var url = dir.appendingPathComponent("GhostLane/PrivacyInfo.xcprivacy")
@@ -60,19 +62,34 @@ final class GroupDCopyTests: XCTestCase {
         XCTAssertEqual((plist["NSPrivacyTrackingDomains"] as? [Any])?.count, 0)
         let collected = try XCTUnwrap(plist["NSPrivacyCollectedDataTypes"] as? [[String: Any]])
         let types = Set(collected.compactMap { $0["NSPrivacyCollectedDataType"] as? String })
-        XCTAssertEqual(types, [
+        let adPurposes: Set<String> = [
+            "NSPrivacyCollectedDataTypePurposeThirdPartyAdvertising",
+            "NSPrivacyCollectedDataTypePurposeDeveloperAdvertising",
+            "NSPrivacyCollectedDataTypePurposeAnalytics",
+        ]
+        let linked: Set<String> = [
             "NSPrivacyCollectedDataTypeDeviceID",
             "NSPrivacyCollectedDataTypeAdvertisingData",
             "NSPrivacyCollectedDataTypeProductInteraction",
+            "NSPrivacyCollectedDataTypeCoarseLocation",
+        ]
+        let notLinked: Set<String> = [
             "NSPrivacyCollectedDataTypeCrashData",
             "NSPrivacyCollectedDataTypePerformanceData",
             "NSPrivacyCollectedDataTypeOtherDiagnosticData",
-        ])
-        XCTAssertFalse(types.contains { $0.contains("Location") }, "location must never be declared as collected")
+        ]
+        XCTAssertEqual(types, linked.union(notLinked))
+        XCTAssertFalse(types.contains("NSPrivacyCollectedDataTypePreciseLocation"))
         for entry in collected {
-            XCTAssertEqual(entry["NSPrivacyCollectedDataTypeLinked"] as? Bool, false)
-            XCTAssertEqual(entry["NSPrivacyCollectedDataTypeTracking"] as? Bool, false)
-            XCTAssertFalse((entry["NSPrivacyCollectedDataTypePurposes"] as? [String] ?? []).isEmpty)
+            let type = try XCTUnwrap(entry["NSPrivacyCollectedDataType"] as? String)
+            XCTAssertEqual(entry["NSPrivacyCollectedDataTypeTracking"] as? Bool, false, type)
+            XCTAssertEqual(entry["NSPrivacyCollectedDataTypeLinked"] as? Bool, linked.contains(type), type)
+            let purposes = Set(entry["NSPrivacyCollectedDataTypePurposes"] as? [String] ?? [])
+            if type == "NSPrivacyCollectedDataTypeCrashData" {
+                XCTAssertEqual(purposes, ["NSPrivacyCollectedDataTypePurposeAnalytics"])
+            } else {
+                XCTAssertEqual(purposes, adPurposes, type)
+            }
         }
         let apis = try XCTUnwrap(plist["NSPrivacyAccessedAPITypes"] as? [[String: Any]])
         XCTAssertEqual(apis.count, 1)

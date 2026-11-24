@@ -3,7 +3,7 @@ import XCTest
 
 /// Runs `ci/check-ads.py`: no ATT / IDFA / tracking string, the ad SDK only in two files, banners only on
 /// History, Routes, Plan and the summary, NPA + TFUA + location opt-out set, IDs and SKAdNetwork lists agree,
-/// the Remove Ads StoreKit product and scheme reference, and a privacy manifest with no tracking or location.
+/// the Remove Ads StoreKit product and scheme reference, and a privacy manifest that matches the App Privacy answers (no tracking; linked ad identifiers and Coarse Location; diagnostics not linked).
 final class AdsConfigTests: XCTestCase {
     func testAdsAndPrivacyGuardRails() throws {
 #if os(macOS) || os(Linux)
