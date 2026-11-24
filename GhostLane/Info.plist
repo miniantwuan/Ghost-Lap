@@ -23,6 +23,9 @@
 	<key>GADApplicationIdentifier</key>
 	<!-- Ghost Lap's AdMob app ID; must equal AdConfig.applicationID and project.yml (ci/check-ads.py). -->
 	<string>ca-app-pub-7377182278016021~5835415952</string>
+	<key>GADDelayInitialization</key>
+	<!-- No Google Mobile Ads SDK work before AdsSDK.startIfNeeded() (gated by AdsGate; ci/check-ads.py). -->
+	<true/>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSRequiresIPhoneOS</key>

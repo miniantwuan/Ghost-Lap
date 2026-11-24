@@ -24,6 +24,34 @@ enum LocationAccessPolicy {
         sessionActive
     }
 
+    /// The flags `applyLocationSettings` sets: on only while a user-started session runs AND location is still
+    /// authorized. A revoked permission or a denied error mid-session turns them off at once (pre-submit check).
+    static func backgroundUpdates(sessionActive: Bool, authorized: Bool) -> Bool {
+        backgroundUpdates(sessionActive: sessionActive) && authorized
+    }
+
+    /// What DriveCoordinator does when permission changes or the location manager reports an error.
+    enum LossAction: Equatable {
+        /// Nothing to undo (still authorized, or a harmless/temporary error such as no fix yet or no network).
+        case keepRunning
+        /// Permission is gone: background flags off (`applyLocationSettings`) and `stopUpdatingLocation`. A session
+        /// in progress stays open (nothing is thrown away); the running guard ends it on a tracking gap, and a
+        /// re-grant resumes tracking through `startTracking`.
+        case stopUpdates
+    }
+
+    /// CLError.denied.
+    static let deniedErrorCode = 1
+
+    /// - Parameters:
+    ///   - authorized: When In Use (or Always) is still granted per the latest status.
+    ///   - errorCode: the CLError raw value of a delivered error, or nil for an authorization change.
+    static func lossAction(authorized: Bool, errorCode: Int?) -> LossAction {
+        if !authorized { return .stopUpdates }
+        if errorCode == deniedErrorCode { return .stopUpdates }
+        return .keepRunning
+    }
+
     static func canTrack(_ state: LocationAuthState) -> Bool {
         state == .whenInUse || state == .always
     }

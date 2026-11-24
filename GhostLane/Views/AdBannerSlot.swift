@@ -30,10 +30,12 @@ struct AdBannerSlot: View {
         #if DEBUG
         if UITestLaunch.hideAppStoreAds { return false }
         #endif
+        // `AdsGate`: nothing until StoreKit has answered this launch and said Remove Ads is not owned (a cached
+        // "not owned" is not enough; a cached or later "owned" closes it for the launch and tears the banner down).
         return rootTabIsActive
-            && AdPlacementPolicy.showsBanner(on: screen,
-                                             sessionActive: coordinator.active != nil,
-                                             adsRemoved: purchases.adsRemoved)
+            && purchases.adsGate.mayShowBanner(on: screen,
+                                               sessionActive: coordinator.active != nil,
+                                               adsRemoved: purchases.adsRemoved)
     }
 
     /// Full-width anchored adaptive height, or 0 until an ad loads / if the placement is hidden. The slot never
@@ -54,6 +56,9 @@ struct AdBannerSlot: View {
                 // (a 0-pt-tall request never fills). The slot below clips it until `bannerViewDidReceiveAd`.
                 BannerContainer(unitID: unitID,
                                 width: CGFloat(width),
+                                gate: purchases.adsGate,
+                                adsRemoved: purchases.adsRemoved,
+                                sessionActive: coordinator.active != nil,
                                 onLoad: { hasAd = true },
                                 onFail: { hasAd = false })
                     .frame(width: CGFloat(width), height: BannerContainer.height(for: CGFloat(width)))
@@ -89,31 +94,41 @@ struct AdBannerSlot: View {
     }
 }
 
-/// UIKit `BannerView` in SwiftUI. Requests and is framed to the anchored adaptive size at `width`.
+/// UIKit `BannerView` in SwiftUI, inside a plain host view. Requests and is framed to the anchored adaptive size at
+/// `width`. The `BannerView` is built only after `AdsSDK.startIfNeeded(gate:...)` says the launch gate is open
+/// (`AdsGate`), and it is torn down (delegate cleared, removed) if the gate closes while it is on screen, for
+/// example a Restore that finds the purchase.
 private struct BannerContainer: UIViewRepresentable {
     let unitID: String
     let width: CGFloat
+    let gate: AdsGate
+    let adsRemoved: Bool
+    let sessionActive: Bool
     let onLoad: () -> Void
     let onFail: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(onLoad: onLoad, onFail: onFail) }
 
-    func makeUIView(context: Context) -> BannerView {
-        AdsSDK.startIfNeeded()
-        let banner = BannerView(adSize: Self.size(width))
-        banner.adUnitID = unitID
-        banner.delegate = context.coordinator
-        Self.applyBackground(banner)
-        context.coordinator.loadedWidth = Double(width)
-        banner.load(AdsSDK.request())
-        return banner
+    func makeUIView(context: Context) -> UIView {
+        let host = UIView()
+        host.backgroundColor = .clear
+        attachBannerIfAllowed(to: host, context: context)
+        return host
     }
 
-    func updateUIView(_ banner: BannerView, context: Context) {
+    func updateUIView(_ host: UIView, context: Context) {
         context.coordinator.onLoad = onLoad
         context.coordinator.onFail = onFail
+        guard gate.mayStartSDK(adsRemoved: adsRemoved, sessionActive: sessionActive) else {
+            Self.tearDown(context.coordinator)
+            return
+        }
+        guard let banner = context.coordinator.banner else {
+            attachBannerIfAllowed(to: host, context: context)
+            return
+        }
         if banner.rootViewController == nil {
-            banner.rootViewController = banner.window?.rootViewController
+            banner.rootViewController = host.window?.rootViewController
         }
         Self.applyBackground(banner)
         let unitChanged = banner.adUnitID != unitID
@@ -123,6 +138,42 @@ private struct BannerContainer: UIViewRepresentable {
             banner.adSize = Self.size(width)
             banner.load(AdsSDK.request())
         }
+    }
+
+    static func dismantleUIView(_ host: UIView, coordinator: Coordinator) {
+        tearDown(coordinator)
+    }
+
+    /// Starts the SDK and builds the banner only when the launch gate is open.
+    private func attachBannerIfAllowed(to host: UIView, context: Context) {
+        guard context.coordinator.banner == nil,
+              AdsSDK.startIfNeeded(gate: gate, adsRemoved: adsRemoved, sessionActive: sessionActive) else { return }
+        let banner = BannerView(adSize: Self.size(width))
+        banner.adUnitID = unitID
+        banner.delegate = context.coordinator
+        banner.rootViewController = host.window?.rootViewController
+        Self.applyBackground(banner)
+        banner.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(banner)
+        NSLayoutConstraint.activate([
+            banner.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            banner.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            banner.topAnchor.constraint(equalTo: host.topAnchor),
+            banner.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+        ])
+        context.coordinator.banner = banner
+        context.coordinator.loadedWidth = Double(width)
+        banner.load(AdsSDK.request())
+    }
+
+    /// No further loads or callbacks from a banner whose gate closed.
+    private static func tearDown(_ coordinator: Coordinator) {
+        guard let banner = coordinator.banner else { return }
+        banner.delegate = nil
+        banner.removeFromSuperview()
+        coordinator.banner = nil
+        coordinator.loadedWidth = nil
+        // `hasAd` is cleared by AdBannerSlot's onChange(of: allowed); no state write from inside a view update.
     }
 
     /// Standard anchored adaptive size (about 50–60 pt on an iPhone). SDK 13 deprecates this in favour of the
@@ -146,6 +197,8 @@ private struct BannerContainer: UIViewRepresentable {
         var onLoad: () -> Void
         var onFail: () -> Void
         var loadedWidth: Double?
+        /// The banner inside the host view, nil until the gate opens and after a teardown.
+        var banner: BannerView?
 
         init(onLoad: @escaping () -> Void, onFail: @escaping () -> Void) {
             self.onLoad = onLoad

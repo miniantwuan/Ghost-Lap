@@ -481,7 +481,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     /// Drive tab: the previous lighter settings. Only these two values change between the modes.
     /// Activity type follows the mode: `.fitness` on foot, `.automotiveNavigation` for a drive (as before) and for a
     /// track session (with best-for-navigation accuracy and no distance filter while it runs, like a drive).
-    private func applyLocationSettings() {
+    /// - Parameter locationLost: permission was revoked or a denied error arrived (`LocationAccessPolicy.lossAction`):
+    ///   background updates off even if a session is still open.
+    private func applyLocationSettings(locationLost: Bool = false) {
         let driving = active != nil
         let accuracy = driving ? kCLLocationAccuracyBestForNavigation : kCLLocationAccuracyBest
         let filter = driving ? kCLDistanceFilterNone : 10
@@ -492,7 +494,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         if manager.pausesLocationUpdatesAutomatically { manager.pausesLocationUpdatesAutomatically = false }
         // Background location only for exactly the session the user started (When In Use; the blue indicator shows).
         // Called again from `endActiveDriveState`, so stop, discard, auto-end, false start and errors all turn it off.
-        let background = LocationAccessPolicy.backgroundUpdates(sessionActive: driving)
+        // A revoked permission or a denied error turns them off too, even mid-session (pre-submit security check).
+        let background = LocationAccessPolicy.backgroundUpdates(sessionActive: driving,
+                                                                authorized: isAuthorized && !locationLost)
         if manager.allowsBackgroundLocationUpdates != background { manager.allowsBackgroundLocationUpdates = background }
         if manager.showsBackgroundLocationIndicator != background { manager.showsBackgroundLocationIndicator = background }
         applyModeTuning()
@@ -1927,11 +1931,27 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             if isForeground || active != nil { startTracking() }
         } else {
             geofenceIssue = nil
+            applyLocationLoss(LocationAccessPolicy.lossAction(authorized: false, errorCode: nil))
         }
     }
 
     private func handleLocationError(code: Int) {
         if let text = LocationAccessPolicy.message(forLocationErrorCode: code) { locationIssue = text }
+        if code == LocationAccessPolicy.deniedErrorCode { authorization = manager.authorizationStatus }
+        applyLocationLoss(LocationAccessPolicy.lossAction(authorized: isAuthorized, errorCode: code))
+    }
+
+    /// Permission is gone (revoked mid-session or a denied error): drop the background flags and stop updates at
+    /// once. Main actor, like every other location-manager call here. The session itself is left open (nothing is
+    /// thrown away); the running guard ends it on a tracking gap, and a re-grant resumes via `startTracking`.
+    private func applyLocationLoss(_ action: LocationAccessPolicy.LossAction) {
+        guard action == .stopUpdates else { return }
+        applyLocationSettings(locationLost: true)
+        if let locationSource {
+            locationSource.stop()
+        } else {
+            manager.stopUpdatingLocation()
+        }
     }
 
     private func handleMonitoringFailure(code: Int, regionID: String?) {

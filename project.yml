@@ -44,6 +44,8 @@ targets:
         CFBundleDisplayName: Ghost Lap
         # Ghost Lap's AdMob app ID; must equal AdConfig.applicationID and Info.plist (ci/check-ads.py).
         GADApplicationIdentifier: ca-app-pub-7377182278016021~5835415952
+        # No Google Mobile Ads SDK work before AdsSDK.startIfNeeded() (gated by AdsGate; ci/check-ads.py).
+        GADDelayInitialization: true
         ITSAppUsesNonExemptEncryption: false
         LSRequiresIPhoneOS: true
         NSLocationWhenInUseUsageDescription: Ghost Lap uses your location while the app is open, to time your drives, walks, runs and track sessions, draw them on the map, and place the police reports you log. During a session you started it keeps the session timed if you switch apps.

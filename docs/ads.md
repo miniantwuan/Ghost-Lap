@@ -52,6 +52,7 @@
   - family-shared purchases count
 - **Ads hide immediately:** a verified purchase flips `adsRemoved` right away.
 - **Cached at launch:** the last answer is cached in UserDefaults (`ghostlane.removeAdsEntitled`) so ads stay hidden until StoreKit answers.
+- **Launch gate (`Logic/AdsGate.swift`, pre-submit security check):** the SDK is never started and no `BannerView` is built until `refreshEntitlements()` has finished for this launch and said Remove Ads is not owned. A cached "not owned" is not permission (reinstall / new device: the cache is missing but the Apple Account may own it). A cached "owned", or "owned" seen at any point this launch (purchase, Restore, a transaction update), closes the gate for the rest of the launch and tears down any banner; a refund reopens it only on the next launch. **Failure / timeout policy:** nothing but a finished "not owned" answer opens the gate and there is no timeout that opens it, so if StoreKit never answers this launch, no ads and no SDK start this launch. `GADDelayInitialization = true` (Info.plist and project.yml) keeps the SDK from doing early work before `start()`. `ci/check-ads.py` enforces the key and the gate.
 - **UI:** the Remove Ads row, Restore Purchases (`AppStore.sync()`) and the Privacy Policy link are in the last section of Settings ("Ghost Lap"; gear at the top of Routes). Settings has no banner. Buying and restoring are disabled while a session is being timed.
 - **Local testing:** `StoreKit/RemoveAds.storekit` is referenced by the shared scheme's Run action (and `storeKitConfiguration` in project.yml). It isn't bundled.
 
@@ -75,7 +76,7 @@
   - the NPA, TFUA and location settings are present
   - IDs and SKAdNetwork lists agree
   - the StoreKit product, scheme reference and privacy manifest are correct
-- Logic tests: `AdPlacementPolicyTests`, `RemoveAdsEntitlementTests` and `AdUnitSelectorTests` (environment x build matrix, cache, errors).
+- Logic tests: `AdPlacementPolicyTests`, `RemoveAdsEntitlementTests`, `AdsGateTests` and `AdUnitSelectorTests` (environment x build matrix, cache, errors).
 
 ## App Store Connect (Anthony)
 

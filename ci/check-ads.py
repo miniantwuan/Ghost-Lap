@@ -26,6 +26,11 @@ Fails if:
   * StoreKit's AppStore members are used bare (our SwiftData `AppStore` class shadows StoreKit's; write
     `StoreKit.AppStore.sync()` etc.), or StoreKit's Transaction streams are used bare in a file importing SwiftUI;
   * the privacy manifest declares tracking or any location type, or the privacy policy / in-app link is missing.
+  * GADDelayInitialization is not true in both Info.plist and project.yml, or the Remove Ads launch gate is
+    bypassed: MobileAds.shared.start() outside AdsSDK, AdsSDK.startIfNeeded without `guard gate.mayStartSDK(`
+    first, a BannerView built anywhere but after `guard ... AdsSDK.startIfNeeded(gate: ...) else { return }`, the
+    slot not gated on purchases.adsGate, or PurchaseStore not opening the gate only from refreshEntitlements()
+    (pre-submit security check: no SDK activity until StoreKit has answered this launch).
 Exit 0 on success, 1 on failure.
 """
 
@@ -167,6 +172,102 @@ def check_appstore_hide_ads(files: dict[str, str]) -> list[str]:
     return errors
 
 
+DELAY_KEY = "GADDelayInitialization"
+
+
+def check_delay_key(info: dict, project_yml: str) -> list[str]:
+    """GADDelayInitialization must be true in Info.plist and in project.yml (so XcodeGen keeps it)."""
+    out = []
+    if info.get(DELAY_KEY) is not True:
+        out.append(f"Info.plist: {DELAY_KEY} must be true (no SDK work before AdsSDK.startIfNeeded)")
+    if not re.search(rf"^\s*{DELAY_KEY}:\s*(true|YES)\s*$", strip_comments_yaml(project_yml), re.M):
+        out.append(f"project.yml info.properties: {DELAY_KEY}: true missing (XcodeGen would drop it)")
+    return out
+
+
+def strip_comments_yaml(text: str) -> str:
+    return re.sub(r"#[^\n]*", "", text)
+
+
+def _func_body(code: str, header: str) -> str | None:
+    """Text of the first function whose declaration matches `header`, up to the matching closing brace."""
+    m = re.search(header, code)
+    if not m:
+        return None
+    i = code.find("{", m.end() - 1 if code[m.end() - 1] == "{" else m.end())
+    if i < 0:
+        return None
+    depth = 0
+    for j in range(i, len(code)):
+        if code[j] == "{":
+            depth += 1
+        elif code[j] == "}":
+            depth -= 1
+            if depth == 0:
+                return code[i + 1:j]
+    return None
+
+
+GATED_BANNER = re.compile(r"guard\b[^{]*?AdsSDK\.startIfNeeded\(gate:[^{]*?else\s*\{\s*return\b", re.S)
+
+
+def check_entitlement_gate(swift: dict[str, str]) -> list[str]:
+    """SDK start and BannerView construction are reachable only through the AdsGate launch gate."""
+    out = []
+    sdk_path, slot_path = "GhostLane/Services/AdsSDK.swift", "GhostLane/Views/AdBannerSlot.swift"
+    store_path, gate_path = "GhostLane/Services/PurchaseStore.swift", "GhostLane/Logic/AdsGate.swift"
+    code = {p: strip_comments(src) for p, src in swift.items()}
+    for path, c in code.items():
+        if re.search(r"MobileAds\.shared\.start\s*\(", c) and path != sdk_path:
+            out.append(f"{path}: MobileAds.shared.start() only in AdsSDK.startIfNeeded (behind AdsGate)")
+        if re.search(r"\bBannerView\s*\(", c) and path != slot_path:
+            out.append(f"{path}: BannerView may only be built in AdBannerSlot.swift, behind AdsGate")
+        if re.search(r"AdsSDK\.startIfNeeded\(\s*\)", c):
+            out.append(f"{path}: AdsSDK.startIfNeeded() must take the gate: startIfNeeded(gate:adsRemoved:sessionActive:)")
+    sdk = code.get(sdk_path, "")
+    body = _func_body(sdk, r"static func startIfNeeded\(gate: AdsGate[^)]*\)[^{]*\{")
+    if body is None:
+        out.append(f"{sdk_path}: static func startIfNeeded(gate: AdsGate, ...) not found")
+    else:
+        first = next((l.strip() for l in body.splitlines() if l.strip()), "")
+        if not first.startswith("guard gate.mayStartSDK("):
+            out.append(f"{sdk_path}: startIfNeeded must begin with `guard gate.mayStartSDK(...) else {{ return false }}`")
+        start = re.search(r"MobileAds\.shared\.start\s*\(", body)
+        if not start:
+            out.append(f"{sdk_path}: MobileAds.shared.start() must be inside startIfNeeded(gate:)")
+    if body is not None and re.search(r"MobileAds\.shared\.start\s*\(", sdk.replace(body, "")):
+        out.append(f"{sdk_path}: MobileAds.shared.start() outside startIfNeeded(gate:)")
+    slot = code.get(slot_path, "")
+    builds = list(re.finditer(r"\bBannerView\s*\(", slot))
+    if not builds:
+        out.append(f"{slot_path}: no BannerView construction found")
+    for m in builds:
+        func_start = slot.rfind("func ", 0, m.start())
+        before = slot[func_start:m.start()] if func_start >= 0 else ""
+        if not GATED_BANNER.search(before):
+            line = slot.count("\n", 0, m.start()) + 1
+            out.append(f"{slot_path}:{line}: BannerView( must follow `guard ... AdsSDK.startIfNeeded(gate: ...) else {{ return }}` in the same function")
+    if "purchases.adsGate.mayShowBanner(" not in slot:
+        out.append(f"{slot_path}: the slot must be gated on purchases.adsGate.mayShowBanner(...)")
+    if not re.search(r"if\s+allowed\b[^{]*\{\s*(//[^\n]*\s*)*BannerContainer\(", slot):
+        out.append(f"{slot_path}: BannerContainer( must sit inside `if allowed, ...`")
+    store = code.get(store_path, "")
+    if "AdsGate(cachedOwned:" not in store:
+        out.append(f"{store_path}: adsGate must start from AdsGate(cachedOwned:) at launch")
+    refresh = _func_body(store, r"func refreshEntitlements\(\)[^{]*\{") or ""
+    loop = refresh.find("currentEntitlements")
+    rec = refresh.find("adsGate.recordEntitlementCheck(")
+    if loop < 0 or rec < loop:
+        out.append(f"{store_path}: refreshEntitlements() must call adsGate.recordEntitlementCheck(owned:) after reading currentEntitlements")
+    if store.count("adsGate.recordEntitlementCheck(") != 1:
+        out.append(f"{store_path}: only refreshEntitlements() may record the entitlement check")
+    gate = code.get(gate_path, "")
+    allows = _func_body(gate, r"func allowsAds\(adsRemoved: Bool\)[^{]*\{") or ""
+    for needle in ["!adsRemoved", "!cachedOwnedAtLaunch", "!ownedSeenThisLaunch", "check == .finished(owned: false)"]:
+        if needle not in allows:
+            out.append(f"{gate_path}: allowsAds must require {needle}")
+    return out
+
 
 def self_test() -> int:
     failures = []
@@ -270,6 +371,111 @@ func f() async { for await _ in Transaction.updates {} }
     if not any("define -uitest-appstore-hide-ads" in e for e in missing):
         failures.append(f"missing hide-ads flag not flagged: {missing}")
 
+    # --- GADDelayInitialization
+    if check_delay_key({DELAY_KEY: True}, "      properties:\n        GADDelayInitialization: true\n"):
+        failures.append("delay key present in both must pass")
+    if not check_delay_key({}, "        GADDelayInitialization: true\n"):
+        failures.append("missing Info.plist delay key not flagged")
+    if not check_delay_key({DELAY_KEY: "YES"}, "        GADDelayInitialization: true\n"):
+        failures.append("string delay key must not count as true")
+    if not check_delay_key({DELAY_KEY: True}, "        # GADDelayInitialization: true\n"):
+        failures.append("commented-out project.yml delay key must not count")
+    if not check_delay_key({DELAY_KEY: True}, "        GADDelayInitialization: false\n"):
+        failures.append("project.yml delay key false not flagged")
+
+    # --- entitlement gate
+    gate_sdk = """
+enum AdsSDK {
+    static func startIfNeeded(gate: AdsGate, adsRemoved: Bool, sessionActive: Bool) -> Bool {
+        guard gate.mayStartSDK(adsRemoved: adsRemoved, sessionActive: sessionActive) else { return false }
+        configuration.setPublisherFirstPartyIDEnabled(false)
+        MobileAds.shared.start(completionHandler: nil)
+        return true
+    }
+}
+"""
+    gate_slot = """
+    var allowed: Bool { rootTabIsActive && purchases.adsGate.mayShowBanner(on: screen, sessionActive: s, adsRemoved: r) }
+    var body: some View {
+        if allowed, let unitID = adUnits.bannerID {
+            // comment
+            BannerContainer(unitID: unitID)
+        }
+    }
+    private func attach(to host: UIView) {
+        guard coordinator.banner == nil,
+              AdsSDK.startIfNeeded(gate: gate, adsRemoved: adsRemoved, sessionActive: sessionActive) else { return }
+        let banner = BannerView(adSize: size)
+    }
+    func bannerViewDidReceiveAd(_ bannerView: BannerView) {}
+"""
+    gate_store = """
+    init() { adsGate = AdsGate(cachedOwned: cached) }
+    func refreshEntitlements() async {
+        for await result in StoreKit.Transaction.currentEntitlements { records.append(result) }
+        adsGate.recordEntitlementCheck(owned: owned)
+    }
+"""
+    gate_logic = """
+    func allowsAds(adsRemoved: Bool) -> Bool {
+        guard !adsRemoved, !cachedOwnedAtLaunch, !ownedSeenThisLaunch else { return false }
+        return check == .finished(owned: false)
+    }
+"""
+    def gate_files(**over):
+        files = {"GhostLane/Services/AdsSDK.swift": gate_sdk, "GhostLane/Views/AdBannerSlot.swift": gate_slot,
+                 "GhostLane/Services/PurchaseStore.swift": gate_store, "GhostLane/Logic/AdsGate.swift": gate_logic}
+        files.update(over)
+        return files
+    good_gate = check_entitlement_gate(gate_files())
+    if good_gate:
+        failures.append(f"good gate sample flagged: {good_gate}")
+    gate_cases = [
+        ("ungated start()", gate_files(**{"GhostLane/Services/AdsSDK.swift": gate_sdk.replace(
+            "        guard gate.mayStartSDK(adsRemoved: adsRemoved, sessionActive: sessionActive) else { return false }\n", "")}),
+         "must begin with"),
+        ("bare startIfNeeded()", gate_files(**{"GhostLane/Views/AdBannerSlot.swift": gate_slot.replace(
+            "AdsSDK.startIfNeeded(gate: gate, adsRemoved: adsRemoved, sessionActive: sessionActive)", "AdsSDK.startIfNeeded()")}),
+         "must take the gate"),
+        ("BannerView before the guard", gate_files(**{"GhostLane/Views/AdBannerSlot.swift": gate_slot.replace(
+            "    private func attach(to host: UIView) {\n", "    private func attach(to host: UIView) {\n        let early = BannerView(adSize: size)\n")}),
+         "must follow"),
+        ("BannerView in another function", gate_files(**{"GhostLane/Views/AdBannerSlot.swift": gate_slot +
+            "    func makeUIView(context: Context) -> BannerView { BannerView(adSize: size) }\n"}),
+         "must follow"),
+        ("BannerView in another file", gate_files(**{"GhostLane/Views/Other.swift": "let b = BannerView(adSize: s)"}),
+         "only be built in AdBannerSlot"),
+        ("start() in another file", gate_files(**{"GhostLane/Views/Other.swift": "MobileAds.shared.start(completionHandler: nil)"}),
+         "only in AdsSDK"),
+        ("slot not gated", gate_files(**{"GhostLane/Views/AdBannerSlot.swift": gate_slot.replace(
+            "purchases.adsGate.mayShowBanner(", "AdPlacementPolicy.showsBanner(")}),
+         "purchases.adsGate.mayShowBanner"),
+        ("container outside if allowed", gate_files(**{"GhostLane/Views/AdBannerSlot.swift": gate_slot.replace(
+            "if allowed, let unitID", "if let unitID")}),
+         "inside `if allowed"),
+        ("gate recorded before StoreKit answers", gate_files(**{"GhostLane/Services/PurchaseStore.swift": """
+    init() { adsGate = AdsGate(cachedOwned: cached) }
+    func refreshEntitlements() async {
+        adsGate.recordEntitlementCheck(owned: false)
+        for await result in StoreKit.Transaction.currentEntitlements { records.append(result) }
+    }
+"""}), "after reading currentEntitlements"),
+        ("gate opened from the cache", gate_files(**{"GhostLane/Services/PurchaseStore.swift": gate_store.replace(
+            "init() { adsGate = AdsGate(cachedOwned: cached) }",
+            "init() { adsGate = AdsGate(cachedOwned: cached); adsGate.recordEntitlementCheck(owned: cached) }")}),
+         "only refreshEntitlements"),
+        ("cached false treated as permission", gate_files(**{"GhostLane/Logic/AdsGate.swift": gate_logic.replace(
+            "        return check == .finished(owned: false)\n", "        return true\n")}),
+         "check == .finished(owned: false)"),
+        ("commented-out guard", gate_files(**{"GhostLane/Services/AdsSDK.swift": gate_sdk.replace(
+            "        guard gate.mayStartSDK(", "        // guard gate.mayStartSDK(")}),
+         "must begin with"),
+    ]
+    for name, files, expect in gate_cases:
+        found = check_entitlement_gate(files)
+        if not any(expect in e for e in found):
+            failures.append(f"gate case {name!r} not flagged with {expect!r}: {found}")
+
     if failures:
         print("check-ads --self-test: FAILED")
         for f in failures:
@@ -277,7 +483,9 @@ func f() async { for await _ in Transaction.updates {} }
         return 1
     print("check-ads --self-test: OK — flags bare AppStore.sync/Environment/showManageSubscriptions/requestReview "
           "and bare Transaction streams in SwiftUI files; allows StoreKit.-qualified names, our AppStore() and comments; "
-          "requires setPublisherFirstPartyIDEnabled(false) before MobileAds.shared.start(); requires -uitest-appstore-hide-ads to be DEBUG-only and demo-gated.")
+          "requires setPublisherFirstPartyIDEnabled(false) before MobileAds.shared.start(); requires -uitest-appstore-hide-ads to be DEBUG-only and demo-gated; requires "
+          "GADDelayInitialization true in Info.plist and project.yml; SDK start and BannerView only behind the "
+          "AdsGate launch gate opened by refreshEntitlements().")
     return 0
 
 
@@ -328,6 +536,8 @@ def run(repo: Path, release: bool) -> list[str]:
         errors.append('AdConfig.swift: nonPersonalizedExtras must be ["npa": "1"]')
     errors.extend(check_publisher_first_party_id(sdk))
     errors.extend(check_appstore_hide_ads(swift))
+    errors.extend(check_delay_key(info, project_yml))
+    errors.extend(check_entitlement_gate(swift))
 
     # --- IDs: one app ID in three files; the banner unit is chosen at runtime by AdUnitSelector
     app_id = re.search(r'static let applicationID = "([^"]+)"', config)
@@ -466,7 +676,8 @@ def main() -> int:
         return 1
     print("check-ads: OK — no ATT/IDFA/NSUserTrackingUsageDescription; GoogleMobileAds only in AdsSDK/AdBannerSlot; "
           "banners only on History, Routes, Plan and the summary; npa=1, personalization off, TFUA false, "
-          "SDK coarse location off, publisher first-party ID off before start(); App Store hide-ads flag is DEBUG-only; AdMob IDs and SKAdNetworkItems agree; Remove Ads $0.99 non-consumable in "
+          "SDK coarse location off, publisher first-party ID off before start(); App Store hide-ads flag is DEBUG-only; GADDelayInitialization on; "
+          "SDK start and BannerView only after the Remove Ads launch gate (AdsGate); AdMob IDs and SKAdNetworkItems agree; Remove Ads $0.99 non-consumable in "
           "StoreKit/RemoveAds.storekit and the scheme; privacy manifest has no tracking or location"
           + "; StoreKit names qualified; one AdMob app ID in AdConfig/Info.plist/project.yml; real banner only via the production path, test banner for DEBUG/TestFlight/Xcode/errors"
           + ("; release IDs verified." if release else "."))

@@ -15,6 +15,9 @@ final class PurchaseStore {
 
     /// True when Remove Ads is owned. Banners read this, so a purchase hides them at once.
     private(set) var adsRemoved: Bool
+    /// Launch gate for the ads SDK and banners (`AdsGate`): closed until `refreshEntitlements()` has finished this
+    /// launch with "not owned". The cache alone never opens it; a cached or later "owned" keeps it closed.
+    private(set) var adsGate: AdsGate
     private(set) var product: StoreKit.Product?
     private(set) var isBusy = false
     private(set) var message: String?
@@ -25,8 +28,9 @@ final class PurchaseStore {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        adsRemoved = RemoveAdsEntitlement.resolve(cached: defaults.bool(forKey: RemoveAdsEntitlement.cacheKey),
-                                                  checked: nil)
+        let cached = defaults.bool(forKey: RemoveAdsEntitlement.cacheKey)
+        adsRemoved = RemoveAdsEntitlement.resolve(cached: cached, checked: nil)
+        adsGate = AdsGate(cachedOwned: cached)
     }
 
     /// Call once at launch: starts the updates listener, then checks entitlements and loads the price.
@@ -55,8 +59,11 @@ final class PurchaseStore {
         for await result in StoreKit.Transaction.currentEntitlements {
             records.append(Self.record(result))
         }
-        setEntitled(RemoveAdsEntitlement.resolve(cached: adsRemoved,
-                                                 checked: RemoveAdsEntitlement.isEntitled(records)))
+        let owned = RemoveAdsEntitlement.isEntitled(records)
+        setEntitled(RemoveAdsEntitlement.resolve(cached: adsRemoved, checked: owned))
+        // The fresh answer for this launch (also after Restore and transaction updates). Only this can open the
+        // ads gate; if this never finishes, ads stay off for the launch (conservative).
+        adsGate.recordEntitlementCheck(owned: owned)
     }
 
     func purchase() async {
@@ -119,6 +126,8 @@ final class PurchaseStore {
     }
 
     private func setEntitled(_ value: Bool) {
+        // Owned at any point this launch (purchase, Restore, update): the gate closes and banners are torn down.
+        if value { adsGate.recordOwned() }
         if adsRemoved != value { adsRemoved = value }
         defaults.set(value, forKey: RemoveAdsEntitlement.cacheKey)
     }

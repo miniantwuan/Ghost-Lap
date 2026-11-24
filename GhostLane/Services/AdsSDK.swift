@@ -8,13 +8,18 @@ import GoogleMobileAds
 /// personalization off (publisher privacy treatment) and marks requests as not under the age of consent, and
 /// the SDK's own coarse-location collection (on by default from 13.12.0) is turned off, so the app's location
 /// stays on the phone, and the publisher first-party ID (on by default since 10.14) is turned off before
-/// `start()`. Started lazily, only when a banner may show (`AdPlacementPolicy.shouldStartSDK`).
+/// `start()`. Started lazily, only when a banner may show and the launch gate is open (`AdsGate.mayStartSDK`); with
+/// `GADDelayInitialization` in Info.plist the SDK does no early work before that `start()`.
 @MainActor
 enum AdsSDK {
     private static var started = false
 
-    static func startIfNeeded() {
-        guard !started else { return }
+    /// Starts the SDK once, and only while the launch gate is open (`AdsGate.mayStartSDK`: StoreKit answered this
+    /// launch that Remove Ads is not owned, no session is running). Returns whether a banner may be built now.
+    @discardableResult
+    static func startIfNeeded(gate: AdsGate, adsRemoved: Bool, sessionActive: Bool) -> Bool {
+        guard gate.mayStartSDK(adsRemoved: adsRemoved, sessionActive: sessionActive) else { return false }
+        guard !started else { return true }
         started = true
         let configuration = MobileAds.shared.requestConfiguration
         configuration.tagForUnderAgeOfConsent = false
@@ -25,6 +30,7 @@ enum AdsSDK {
         // https://developers.google.com/admob/ios/privacy/strategies
         configuration.setPublisherFirstPartyIDEnabled(false)
         MobileAds.shared.start(completionHandler: nil)
+        return true
     }
 
     /// A banner request with the non-personalized extra.
