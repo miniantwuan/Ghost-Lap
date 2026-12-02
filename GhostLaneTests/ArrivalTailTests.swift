@@ -139,4 +139,81 @@ final class ArrivalTailTests: XCTestCase {
         XCTAssertLessThan(kept.count, pts.count)
         XCTAssertTrue(kept.allSatisfy { $0.t <= 24 })
     }
+
+    func testStillSinceStartsTheClockWhenTheCarStopped() {
+        // Last stored breadcrumb is still braking at t=26; the car actually stops at t=30.
+        let pts = [
+            point(t: 0, east: -300, speed: 12),
+            point(t: 10, east: -180, speed: 12),
+            point(t: 20, east: -60, speed: 9),
+            point(t: 26, east: -20, speed: 4),
+        ]
+        let live = point(t: 70, east: -10, speed: 0)
+        XCTAssertEqual(ArrivalTail.decision(points: pts, nowOffset: 71, live: live, stillSince: 30), .wait,
+                       "41 s after the real stop must not settle")
+        let later = ArrivalTail.decision(points: pts, nowOffset: 75, live: point(t: 75, east: -10, speed: 0),
+                                         stillSince: 30)
+        guard case .finish(let arrival, let endIndex) = later else {
+            return XCTFail("expected finish 45 s after stillSince, got \(later)")
+        }
+        XCTAssertEqual(arrival, 30, accuracy: 0.01, "saved arrival is when the car stopped, not t=26")
+        XCTAssertEqual(endIndex, 3)
+    }
+
+    func testStillLiveWithoutStillSinceDoesNotUseTheLastBrakingBreadcrumb() {
+        // The F5 snapshot: only a still live fix at t=70, no tracked stillSince.
+        let pts = [
+            point(t: 0, east: -300, speed: 12),
+            point(t: 26, east: -20, speed: 4),
+        ]
+        let live = point(t: 70, east: -10, speed: 0)
+        XCTAssertEqual(ArrivalTail.decision(points: pts, nowOffset: 71, live: live), .wait)
+        guard case .finish(let arrival, _) = ArrivalTail.decision(points: pts, nowOffset: 70 + 45, live: live) else {
+            return XCTFail("expected settle 45 s after the still live fix when stillSince is unknown")
+        }
+        XCTAssertEqual(arrival, 26, accuracy: 0.01, "without stillSince, arrival stays the last moving breadcrumb")
+    }
+
+    func testStaleMovingTailDoesNotBlockTheCleanStop() {
+        // F1: last tail is the stored braking point; no more fixes arrive.
+        let pts = [
+            point(t: 0, east: -80, speed: 12),
+            point(t: 26, east: -20, speed: 4),
+        ]
+        let stale = pts.last
+        let later = 26 + ArrivalTail.settleSeconds
+        guard case .finish(let arrival, _) = ArrivalTail.decision(points: pts, nowOffset: later, live: stale) else {
+            return XCTFail("a stale moving tail must not block F1 wall-clock settle")
+        }
+        XCTAssertEqual(arrival, 26, accuracy: 0.01)
+    }
+
+    func testUpdatedStillSinceResetsOnAMovingFix() {
+        let moving = point(t: 26, east: -20, speed: 4)
+        let still = point(t: 30, east: -10, speed: 0)
+        let laterStill = point(t: 70, east: -10, speed: 0)
+        let movingAgain = point(t: 80, east: 20, speed: 6)
+        XCTAssertNil(ArrivalTail.updatedStillSince(previous: nil, point: moving, prior: nil))
+        XCTAssertEqual(ArrivalTail.updatedStillSince(previous: nil, point: still, prior: moving) ?? -1, 30, accuracy: 0.01)
+        XCTAssertEqual(ArrivalTail.updatedStillSince(previous: 30, point: laterStill, prior: still) ?? -1, 30, accuracy: 0.01)
+        XCTAssertNil(ArrivalTail.updatedStillSince(previous: 30, point: movingAgain, prior: laterStill))
+    }
+
+    func testAppendFixTracksStillSinceFromTheLiveTail() {
+        var state = ActiveDriveState(routeID: UUID(), routeName: "R", startedAt: Date(timeIntervalSince1970: 0),
+                                     autoStarted: true)
+        _ = state.appendFix(latitude: 41.45, longitude: -82.20, rawSpeed: 12, at: Date(timeIntervalSince1970: 0),
+                            minSpacing: 20)
+        XCTAssertNil(state.stillSince)
+        // A still fix closer than 20 m updates tail and stillSince, but is not stored.
+        let dest = GeoPoint(latitude: 41.45, longitude: -82.20).offset(east: 5, north: 0)
+        XCTAssertFalse(state.appendFix(latitude: dest.latitude, longitude: dest.longitude, rawSpeed: 0,
+                                       at: Date(timeIntervalSince1970: 30), minSpacing: 20))
+        XCTAssertEqual(state.stillSince ?? -1, 30, accuracy: 0.01)
+        XCTAssertEqual(state.points.count, 1)
+        let dest2 = dest.offset(east: 2, north: 0)
+        XCTAssertFalse(state.appendFix(latitude: dest2.latitude, longitude: dest2.longitude, rawSpeed: 0,
+                                       at: Date(timeIntervalSince1970: 70), minSpacing: 20))
+        XCTAssertEqual(state.stillSince ?? -1, 30, accuracy: 0.01, "later still fixes keep the first stillSince")
+    }
 }

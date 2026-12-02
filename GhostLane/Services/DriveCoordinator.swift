@@ -607,10 +607,16 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     ///   Used only when the pre-trigger buffer has no moving stretch to backfill.
     /// - Parameter mode: walk, run or drive; nil uses the selected mode (auto-start included).
     func startDrive(route: SavedRoute, auto: Bool, at date: Date = Date(), startPoint: GeoPoint? = nil,
-                    mode: ActivityMode? = nil) {
+                    mode: ActivityMode? = nil, fromRegionExit: Bool = false) {
         guard active == nil else { return }
-        // Auto-start only after the post-stop cooldown and a good inside re-arm (F4).
-        if auto, !startDetector.allowsAutoStart(routeID: route.id, at: date) { return }
+        // Auto-start: GPS backup needs cooldown + re-arm (F4). A region exit after the
+        // cooldown may start without a GPS re-arm so a garage start is not stuck (F6).
+        if auto {
+            let allowed = fromRegionExit
+                ? startDetector.allowsRegionExitStart(routeID: route.id, at: date)
+                : startDetector.allowsAutoStart(routeID: route.id, at: date)
+            if !allowed { return }
+        }
         var runMode = mode.map { $0.isSelectable ? $0 : .drive } ?? selectedMode
         // A track is always timed in track mode; track mode needs a track (an auto-start on a commute is a drive).
         if route.isTrack {
@@ -1153,9 +1159,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             // lastFixDate, so the saved duration does not include the parked tail (F2).
             let nowOffset = max(0, now.timeIntervalSince(state.startedAt))
             let arrivalOffset = ArrivalTail.arrivalOffset(points: state.points, nowOffset: nowOffset,
-                                                          live: state.tail)
+                                                          live: state.tail, stillSince: state.stillSince)
             if case .finish(_, let endIndex) = ArrivalTail.decision(
-                points: state.points, nowOffset: nowOffset, live: state.tail
+                points: state.points, nowOffset: nowOffset, live: state.tail, stillSince: state.stillSince
             ) {
                 trimActiveTrack(to: endIndex)
             }
@@ -1893,7 +1899,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             return false
         }
         let nowOffset = max(elapsed, now.timeIntervalSince(state.startedAt))
-        switch ArrivalTail.decision(points: state.points, nowOffset: nowOffset, live: state.tail) {
+        switch ArrivalTail.decision(points: state.points, nowOffset: nowOffset, live: state.tail,
+                                    stillSince: state.stillSince) {
         case .wait:
             return false
         case .finish(let arrivalOffset, let endIndex):
@@ -1914,11 +1921,31 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         guard regionID.hasPrefix(Self.startPrefix), active == nil, isForeground,
               let id = UUID(uuidString: String(regionID.dropFirst(Self.startPrefix.count))),
               let route = fetchRoute(id: id),
-              startDetector.allowsAutoStart(routeID: id) else { return }
-        startDrive(route: route, auto: true)
+              startDetector.allowsRegionExitStart(routeID: id) else { return }
+        // Half-mile start: if a recent, good-accuracy (≤30 m) fix is on hand, require it
+        // to be beyond r+25 before trusting the region exit. Auto-start only runs while
+        // the app is open, so a confirming fix usually arrives and the path backfill still
+        // starts at first motion. A poor or missing fix does not veto — otherwise a garage
+        // start after cooldown would stay blocked (F6).
+        if let loc = lastLocation,
+           StartDetector.isDecisionAccuracy(loc.horizontalAccuracy),
+           abs(loc.timestamp.timeIntervalSinceNow) < 30 {
+            let here = GeoPoint(loc.coordinate)
+            if !startDetector.isConfirmedOutside(route: route.geometry, position: here,
+                                                 accuracy: loc.horizontalAccuracy) {
+                return
+            }
+        }
+        startDrive(route: route, auto: true, fromRegionExit: true)
     }
 
     private func handleEnter(regionID: String) {
+        if regionID.hasPrefix(Self.startPrefix),
+           let id = UUID(uuidString: String(regionID.dropFirst(Self.startPrefix.count))) {
+            // Re-arm this start circle without an accuracy gate (F6).
+            startDetector.noteRegionEntry(routeID: id)
+            return
+        }
         guard regionID.hasPrefix(Self.endPrefix),
               let state = active,
               let id = UUID(uuidString: String(regionID.dropFirst(Self.endPrefix.count))),

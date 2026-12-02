@@ -270,4 +270,20 @@ final class MapOrientationTests: XCTestCase {
         let bad = LiveMapCamera.pausedFollowCamera(center: here, heading: .nan, distance: 0)
         XCTAssertEqual(bad, .course(center: here, heading: 0, distance: LiveMapCamera.distance(onFoot: false)))
     }
+
+    func testProgrammaticWatchdogClearsStaleFlagsAfter1_5Seconds() {
+        let t0 = Date(timeIntervalSince1970: 5_000)
+        XCTAssertFalse(LiveMapCamera.programmaticWriteExpired(writtenAt: nil, now: t0))
+        XCTAssertFalse(LiveMapCamera.programmaticWriteExpired(writtenAt: t0, now: t0.addingTimeInterval(1.49)))
+        XCTAssertTrue(LiveMapCamera.programmaticWriteExpired(writtenAt: t0, now: t0.addingTimeInterval(1.5)))
+        XCTAssertEqual(LiveMapCamera.programmaticWatchdogAction(writtenAt: t0, pendingNorthUpFollow: false,
+                                                                now: t0.addingTimeInterval(1.0)), .none)
+        XCTAssertEqual(LiveMapCamera.programmaticWatchdogAction(writtenAt: t0, pendingNorthUpFollow: false,
+                                                                now: t0.addingTimeInterval(1.5)),
+                       .clear(applyPendingNorthUpFollow: false))
+        XCTAssertEqual(LiveMapCamera.programmaticWatchdogAction(writtenAt: t0, pendingNorthUpFollow: true,
+                                                                now: t0.addingTimeInterval(2)),
+                       .clear(applyPendingNorthUpFollow: true))
+        XCTAssertEqual(LiveMapCamera.programmaticWatchdogSeconds, 1.5, accuracy: 0.001)
+    }
 }

@@ -47,16 +47,32 @@ enum ArrivalTail {
         return meters > jitterMeters
     }
 
+    /// First accepted still fix (`speed < stopSpeed`), or `nil` after any moving fix.
+    /// Production tracks this on `ActiveDriveState` from live tails, not only stored breadcrumbs (F5).
+    static func updatedStillSince(previous: TimeInterval?, point: BreadcrumbPoint,
+                                  prior: BreadcrumbPoint?) -> TimeInterval? {
+        if isMoving(point, previous: prior) { return nil }
+        return previous ?? point.t
+    }
+
     /// Decide whether the arrival-zone tail has settled, and where the run should end.
     /// - Parameter nowOffset: seconds from session start to "now" (wall clock, so a parked
     ///   car that stops sending fixes can still settle, including on a run-guard tick).
     /// - Parameter live: the newest accepted fix (`ActiveDriveState.tail`), even one closer
     ///   than the breadcrumb spacing. A still-moving live fix keeps the session running.
+    /// - Parameter stillSince: when the car first went still (`updatedStillSince`). The 45 s
+    ///   clock starts at `max(lastMoving.t, stillSince)`, not at the last stored braking
+    ///   breadcrumb, so a 37–44 s red light after a stop does not end the run (F5).
     static func decision(points: [BreadcrumbPoint], nowOffset: TimeInterval,
-                         live: BreadcrumbPoint? = nil) -> Decision {
+                         live: BreadcrumbPoint? = nil,
+                         stillSince: TimeInterval? = nil) -> Decision {
         guard !points.isEmpty else { return .wait }
-        // A live fix that is still moving means the car has not parked, even if breadcrumbs are quiet.
-        if let live, isMoving(live, previous: points.last) { return .wait }
+        // A recent live fix that is still moving means the car has not parked. A stale
+        // moving tail (no fixes since the last stored braking point) must not block F1.
+        if let live, isMoving(live, previous: points.last),
+           nowOffset - live.t < settleSeconds {
+            return .wait
+        }
 
         var lastMoving = -1
         for i in points.indices {
@@ -71,18 +87,41 @@ enum ArrivalTail {
         }
         // Last stored point is still moving — the usual case with 20 m drive spacing, because
         // the last breadcrumb while braking is above stopSpeed and a parked car stores nothing
-        // more. Settle on wall-clock time from that last moving fix (0c1ca14 / F1).
+        // more. The clock starts when the car actually stopped (F5), falling back to that last
+        // moving breadcrumb when there is no still observation (F1 quiet GPS / guard tick).
         let last = points.count - 1
-        let stoppedAt = points[last].t
-        guard nowOffset - stoppedAt >= settleSeconds else { return .wait }
-        return .finish(arrivalOffset: stoppedAt, endIndex: last)
+        let lastMovingT = points[last].t
+        let clockStart = settleClockStart(lastMovingT: lastMovingT, live: live,
+                                          stillSince: stillSince, previous: points[last])
+        guard nowOffset - clockStart >= settleSeconds else { return .wait }
+        // Saved arrival is the time the car stopped (stillSince) when known, else the last
+        // moving breadcrumb — never the latest parked fix (F2).
+        let arrival = stillSince.map { max(lastMovingT, $0) } ?? lastMovingT
+        return .finish(arrivalOffset: arrival, endIndex: last)
+    }
+
+    /// When the 45 s settle clock starts if the last stored breadcrumb is still moving.
+    static func settleClockStart(lastMovingT: TimeInterval, live: BreadcrumbPoint?,
+                                 stillSince: TimeInterval?, previous: BreadcrumbPoint) -> TimeInterval {
+        if let stillSince {
+            return max(lastMovingT, stillSince)
+        }
+        if let live, !isMoving(live, previous: previous) {
+            // No tracked stillSince: a still live fix means the stop was after lastMoving.
+            // Use live.t so a single snapshot (the F5 test) does not treat a 41 s light as 45 s.
+            // Production always passes stillSince from the first still fix so the clock does
+            // not restart on every new tail.
+            return max(lastMovingT, live.t)
+        }
+        return lastMovingT
     }
 
     /// Arrival time to save when the overdue cap fires: the settled stop if known, otherwise
     /// the last moving fix (or the last point), never "now" / the latest parked fix (F2).
     static func arrivalOffset(points: [BreadcrumbPoint], nowOffset: TimeInterval,
-                              live: BreadcrumbPoint? = nil) -> TimeInterval {
-        switch decision(points: points, nowOffset: nowOffset, live: live) {
+                              live: BreadcrumbPoint? = nil,
+                              stillSince: TimeInterval? = nil) -> TimeInterval {
+        switch decision(points: points, nowOffset: nowOffset, live: live, stillSince: stillSince) {
         case .finish(let offset, _):
             return offset
         case .wait:

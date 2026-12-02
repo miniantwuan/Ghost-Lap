@@ -63,11 +63,39 @@ struct StartDetector {
         return false
     }
 
-    /// True when an auto-start (GPS backup or region exit) is allowed for this route.
+    /// True when a GPS-backup auto-start is allowed for this route (cooldown elapsed and,
+    /// after a session end, a re-arm for this route). Region exit after the cooldown may
+    /// start without re-arm; see `allowsRegionExitStart`.
     func allowsAutoStart(routeID: UUID, at now: Date = Date()) -> Bool {
         if let until = cooldownUntil, now < until { return false }
         if needsRearm, !rearmed.contains(routeID) { return false }
         return true
+    }
+
+    /// After the post-stop cooldown, an iOS start-region exit may begin a drive even if
+    /// the route never got a ≤30 m inside fix (a garage start cannot re-arm from GPS
+    /// alone, F6). The GPS backup still requires `allowsAutoStart`. Duplicate sessions
+    /// are refused by `startDrive` (`active != nil`).
+    func allowsRegionExitStart(routeID: UUID, at now: Date = Date()) -> Bool {
+        if let until = cooldownUntil, now < until { return false }
+        return true
+    }
+
+    /// iOS reported entry into this route's start geofence. Marks the route as inside and
+    /// re-arms it without an accuracy gate, so a garage that never produces a ≤30 m fix
+    /// can still auto-start after the next exit (F6).
+    mutating func noteRegionEntry(routeID: UUID) {
+        inside[routeID] = true
+        if needsRearm { rearmed.insert(routeID) }
+    }
+
+    /// A recent, good-accuracy fix (≤30 m) confirms a region-exit start only when it is
+    /// beyond r+25 m. Used to ignore a noisy geofence exit while the driver is still
+    /// inside the start circle (half-mile starts). Fixes worse than 30 m do not confirm
+    /// or veto, so a garage start is not blocked after cooldown (F6).
+    func isConfirmedOutside(route: RouteGeometry, position: GeoPoint, accuracy: Double) -> Bool {
+        guard Self.isDecisionAccuracy(accuracy) else { return false }
+        return route.start.distance(to: position) > route.radius + hysteresisMeters
     }
 
     /// Call when a session ends so a noisy fix at a reverse-route start cannot immediately

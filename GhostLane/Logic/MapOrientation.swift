@@ -218,6 +218,30 @@ enum LiveMapCamera: Equatable {
         return vehicleOffCamera(center: cameraCenter, vehicle: vehicle)
     }
 
+    /// If MapKit never delivers `.onEnd` after a programmatic write (a no-op of an
+    /// identical camera), clear the programmatic flags after this many seconds (C4).
+    static let programmaticWatchdogSeconds: TimeInterval = 1.5
+
+    /// True when a programmatic write has been outstanding longer than the watchdog.
+    static func programmaticWriteExpired(writtenAt: Date?, now: Date) -> Bool {
+        guard let writtenAt else { return false }
+        return now.timeIntervalSince(writtenAt) >= programmaticWatchdogSeconds
+    }
+
+    /// Outcome of a missed `.onEnd` after a programmatic write (watchdog or next location tick).
+    enum ProgrammaticWatchdogAction: Equatable {
+        case none
+        /// Clear the programmatic flag, arm follow, and if a North Up heading-0 handoff
+        /// was pending, apply the follow camera now.
+        case clear(applyPendingNorthUpFollow: Bool)
+    }
+
+    static func programmaticWatchdogAction(writtenAt: Date?, pendingNorthUpFollow: Bool,
+                                           now: Date) -> ProgrammaticWatchdogAction {
+        guard programmaticWriteExpired(writtenAt: writtenAt, now: now) else { return .none }
+        return .clear(applyPendingNorthUpFollow: pendingNorthUpFollow)
+    }
+
     /// Whether the live map should write a new camera for this location tick.
     /// Auto-start and the orientation button clear `followPaused` first, then recenter.
     /// North-up / compass follow are not rewritten on every fix unless the vehicle has

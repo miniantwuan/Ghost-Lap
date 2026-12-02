@@ -42,6 +42,10 @@ struct ActiveDriveState: Codable, Equatable {
     /// The newest accepted fix, even one closer than the breadcrumb spacing (so auto-pause sees a stop while no new
     /// points are stored). Not persisted.
     var tail: BreadcrumbPoint?
+    /// Session offset of the first accepted still fix (`speed < ArrivalTail.stopSpeed`), reset
+    /// on any moving fix. Used so the 45 s auto-stop clock starts when the car actually stopped,
+    /// not at the last stored braking breadcrumb (F5). Not persisted.
+    var stillSince: TimeInterval? = nil
 
     init(routeID: UUID, routeName: String, startedAt: Date, autoStarted: Bool,
          points: [BreadcrumbPoint] = [], distanceMeters: Double = 0,
@@ -102,6 +106,7 @@ struct ActiveDriveState: Codable, Equatable {
         away = try c.decodeIfPresent(AwayFixTracker.self, forKey: .away)
         isFreeDrive = try c.decodeIfPresent(Bool.self, forKey: .isFreeDrive) ?? false
         walkLapData = try c.decodeIfPresent(Data.self, forKey: .walkLapData)
+        stillSince = nil
     }
 
     /// Replace the track (the official start at A): raw and smoothed restart together.
@@ -111,6 +116,7 @@ struct ActiveDriveState: Codable, Equatable {
         distanceMeters = 0
         smoothedDistanceMeters = 0
         tail = nil
+        stillSince = nil
     }
 
     /// Track points plus the live tail, for `AutoPause` (walks and runs).
@@ -139,7 +145,11 @@ struct ActiveDriveState: Codable, Equatable {
         let geo = GeoPoint(latitude: latitude, longitude: longitude)
         if smoothed.count != points.count { smoothed = points }
         let smooth = smoothedPoint ?? geo
-        tail = BreadcrumbPoint(lat: latitude, lon: longitude, t: t, speed: BreadcrumbPoint.validSpeed(rawSpeed))
+        let speedForStill = BreadcrumbPoint.validSpeed(rawSpeed)
+        let incoming = BreadcrumbPoint(lat: latitude, lon: longitude, t: t, speed: speedForStill)
+        stillSince = ArrivalTail.updatedStillSince(previous: stillSince, point: incoming,
+                                                   prior: tail ?? points.last)
+        tail = incoming
         if let last = points.last {
             let moved = last.geo.distance(to: geo)
             guard moved >= minSpacing else { return false }

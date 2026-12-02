@@ -316,6 +316,40 @@ final class StartDetectorTests: XCTestCase {
         XCTAssertFalse(d.update(routeID: id, route: route, position: at(meters: 200), now: later, accuracy: 20))
         XCTAssertTrue(d.update(routeID: id, route: route, position: at(meters: 300), now: later, accuracy: 20))
     }
+
+    func testRegionEntryRearmsWithoutAGoodFix() {
+        var d = StartDetector()
+        let t0 = Date()
+        d.noteAutoStop(at: t0)
+        // 45–60 m inside fixes still do not re-arm via update() (Recheck F6 test).
+        XCTAssertFalse(d.update(routeID: id, route: route, position: at(meters: 10), now: t0.addingTimeInterval(200),
+                                accuracy: 45))
+        XCTAssertFalse(d.allowsAutoStart(routeID: id, at: t0.addingTimeInterval(200)))
+        d.noteRegionEntry(routeID: id)
+        XCTAssertFalse(d.allowsAutoStart(routeID: id, at: t0.addingTimeInterval(100)), "still cooling down")
+        XCTAssertTrue(d.allowsAutoStart(routeID: id, at: t0.addingTimeInterval(StartDetector.cooldownSeconds + 1)))
+    }
+
+    func testRegionExitAfterCooldownStartsWithoutRearm() {
+        var d = StartDetector()
+        let t0 = Date()
+        d.noteAutoStop(at: t0)
+        XCTAssertFalse(d.allowsRegionExitStart(routeID: id, at: t0.addingTimeInterval(10)))
+        XCTAssertFalse(d.allowsAutoStart(routeID: id, at: t0.addingTimeInterval(StartDetector.cooldownSeconds + 1)),
+                       "GPS backup still needs a re-arm")
+        XCTAssertTrue(d.allowsRegionExitStart(routeID: id, at: t0.addingTimeInterval(StartDetector.cooldownSeconds + 1)))
+    }
+
+    func testConfirmedOutsideGatesTheHalfMileStart() {
+        let d = StartDetector()
+        XCTAssertFalse(d.isConfirmedOutside(route: route, position: at(meters: 200), accuracy: 5),
+                       "still inside r+25")
+        XCTAssertFalse(d.isConfirmedOutside(route: route, position: at(meters: 274), accuracy: 5))
+        XCTAssertTrue(d.isConfirmedOutside(route: route, position: at(meters: 276), accuracy: 5))
+        XCTAssertFalse(d.isConfirmedOutside(route: route, position: at(meters: 400), accuracy: 31),
+                       "a poor fix neither confirms nor vetoes")
+        XCTAssertTrue(d.isConfirmedOutside(route: route, position: at(meters: 400), accuracy: 30))
+    }
 }
 
 final class ReportPolicyTests: XCTestCase {

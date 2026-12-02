@@ -32,6 +32,9 @@ struct DriveView: View {
     @State private var followPaused = false
     /// True after a programmatic camera write; the next `onMapCameraChange` must not count as a pan.
     @State private var programmaticCamera = false
+    /// When `programmaticCamera` was set. If `.onEnd` never arrives (a no-op write), a 1.5 s
+    /// watchdog or the next location tick clears the flags so a later pan can pause follow (C4).
+    @State private var programmaticWrittenAt: Date?
     /// Ignore "far from the vehicle" until the first programmatic camera has been applied, so the
     /// default wide camera does not pause follow at session start.
     @State private var followArmed = false
@@ -351,6 +354,7 @@ struct DriveView: View {
                 recordLiveCamera(from: context)
                 let wasProgrammatic = programmaticCamera
                 programmaticCamera = false
+                programmaticWrittenAt = nil
                 if wasProgrammatic {
                     followArmed = true
                     // Wait until the heading-0 camera has settled before handing off to
@@ -438,6 +442,8 @@ struct DriveView: View {
             if active { updateLiveCamera() }
         }
         .onChange(of: coordinator.lastLocation?.timestamp) {
+            // A no-op programmatic write may never get `.onEnd`; clear stale flags first (C4).
+            clearStaleProgrammaticCameraIfNeeded()
             // The no-compass heading-up camera is moved by hand. North-up and compass Follow
             // use `userLocation`, and are only re-applied if the vehicle has left the camera
             // (auto-start used to leave the camera at the start point) or a heading-0 reset
@@ -453,6 +459,12 @@ struct DriveView: View {
             ) {
                 updateLiveCamera()
             }
+        }
+        .task(id: programmaticWrittenAt) {
+            guard programmaticWrittenAt != nil else { return }
+            let ns = UInt64(LiveMapCamera.programmaticWatchdogSeconds * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: ns)
+            clearStaleProgrammaticCameraIfNeeded()
         }
         .onChange(of: coordinator.ghostVoiceOver?.sequence) {
             if let text = coordinator.ghostVoiceOver?.text {
@@ -1055,7 +1067,29 @@ struct DriveView: View {
     /// pause follow, and mid-drag frames are not frozen.
     private func applyDriveCamera(_ position: MapCameraPosition) {
         programmaticCamera = true
+        programmaticWrittenAt = Date()
         driveCamera = position
+    }
+
+    /// C4: if `.onEnd` never arrives after a programmatic write, drop the stale flags so
+    /// the next pan can pause follow and the next fix does not fight the user.
+    private func clearStaleProgrammaticCameraIfNeeded() {
+        switch LiveMapCamera.programmaticWatchdogAction(
+            writtenAt: programmaticWrittenAt,
+            pendingNorthUpFollow: pendingNorthUpFollow,
+            now: Date()
+        ) {
+        case .none:
+            return
+        case .clear(let applyPending):
+            programmaticCamera = false
+            programmaticWrittenAt = nil
+            followArmed = true
+            if applyPending {
+                pendingNorthUpFollow = false
+                updateLiveCamera()
+            }
+        }
     }
 
     private func recordLiveCamera(from context: MapCameraUpdateContext) {
