@@ -30,8 +30,18 @@ enum MapOrientation: Equatable, CaseIterable {
     /// Visible letter above the direction arrow on the live-map orientation button (hidden from VoiceOver).
     var badge: String { isHeadingUp ? "F" : "N" }
 
-    /// Short mode name, matching the badge: "Follow" or "North up".
+    /// Short mode name, matching the badge, VoiceOver value, and Settings picker: "Follow" or "North up".
     var modeName: String { isHeadingUp ? "Follow" : "North up" }
+
+    /// Control name for VoiceOver. The mode itself is the value, so one read is
+    /// "Map orientation, Follow, button" rather than mixing "heading up" and "Follow".
+    static let accessibilityLabel = "Map orientation"
+
+    var accessibilityLabel: String { Self.accessibilityLabel }
+
+    func accessibilityLabel(followPaused _: Bool) -> String {
+        Self.accessibilityLabel
+    }
 
     /// VoiceOver / UI-test value of the current mode (not the action a tap will take).
     var accessibilityValue: String { accessibilityValue(followPaused: false) }
@@ -40,30 +50,24 @@ enum MapOrientation: Equatable, CaseIterable {
         followPaused ? "\(modeName), paused" : modeName
     }
 
-    /// Names the current mode and what a tap does (VoiceOver reads the whole label).
-    /// Uses "Follow" / "North up" to match the badge and value, not "heading up".
-    var accessibilityLabel: String { accessibilityLabel(followPaused: false) }
-
-    func accessibilityLabel(followPaused: Bool) -> String {
-        if followPaused {
-            return "Map \(accessibilityValue(followPaused: true)). Resume following"
-        }
-        switch self {
-        case .northUp: return "Map North up. Switch to Follow"
-        case .headingUp: return "Map Follow. Switch to North up"
-        }
-    }
-
     var accessibilityHint: String { accessibilityHint(followPaused: false) }
 
     func accessibilityHint(followPaused: Bool) -> String {
-        if followPaused {
-            return "Recenters on you and keeps the current North up or Follow mode"
-        }
+        if followPaused { return "Recenters the map on you" }
         switch self {
-        case .northUp: return "Turns the map so the direction you are going points up"
-        case .headingUp: return "Keeps north at the top of the map"
+        case .northUp: return "Switches to Follow, so the map turns with you"
+        case .headingUp: return "Switches to North up"
         }
+    }
+
+    /// Posted once when a user pan pauses follow.
+    static let followPausedAnnouncement = "Map stopped following you"
+
+    /// Outline symbol while follow is paused (the filled Follow arrow otherwise), so the
+    /// button shows a visible paused cue without using red.
+    func systemImage(followPaused: Bool) -> String {
+        guard followPaused else { return systemImage }
+        return self == .northUp ? "location.north" : "location.north.line"
     }
 
     /// What a tap on the orientation button should do. After a pan, the first tap only

@@ -23,25 +23,41 @@ final class MapOrientationTests: XCTestCase {
     }
 
     func testLabelsNameTheModeAndTheAction() {
-        XCTAssertEqual(MapOrientation.northUp.accessibilityLabel, "Map North up. Switch to Follow")
-        XCTAssertEqual(MapOrientation.headingUp.accessibilityLabel, "Map Follow. Switch to North up")
+        XCTAssertEqual(MapOrientation.accessibilityLabel, "Map orientation")
+        XCTAssertEqual(MapOrientation.northUp.accessibilityLabel, "Map orientation")
+        XCTAssertEqual(MapOrientation.headingUp.accessibilityLabel, "Map orientation")
+        XCTAssertEqual(MapOrientation.northUp.accessibilityLabel(followPaused: true), "Map orientation")
         XCTAssertEqual(MapOrientation.northUp.accessibilityValue, "North up")
         XCTAssertEqual(MapOrientation.headingUp.accessibilityValue, "Follow")
+        XCTAssertEqual(MapOrientation.northUp.modeName, "North up")
+        XCTAssertEqual(MapOrientation.headingUp.modeName, "Follow")
+        XCTAssertEqual(MapOrientation.northUp.accessibilityHint, "Switches to Follow, so the map turns with you")
+        XCTAssertEqual(MapOrientation.headingUp.accessibilityHint, "Switches to North up")
         for mode in MapOrientation.allCases {
-            XCTAssertFalse(mode.accessibilityHint.isEmpty)
-            XCTAssertFalse(mode.accessibilityLabel.contains("heading up"),
-                           "VoiceOver must say Follow, not heading up: \(mode.accessibilityLabel)")
+            for paused in [false, true] {
+                let spoken = [
+                    mode.accessibilityLabel(followPaused: paused),
+                    mode.accessibilityValue(followPaused: paused),
+                    mode.accessibilityHint(followPaused: paused),
+                    mode.modeName,
+                ].joined(separator: " ")
+                XCTAssertFalse(spoken.lowercased().contains("heading up"),
+                               "VoiceOver and Settings must say Follow, not heading up: \(spoken)")
+            }
         }
     }
 
     func testPausedValueAndLabelKeepTheCurrentMode() {
         XCTAssertEqual(MapOrientation.headingUp.accessibilityValue(followPaused: true), "Follow, paused")
         XCTAssertEqual(MapOrientation.northUp.accessibilityValue(followPaused: true), "North up, paused")
-        XCTAssertEqual(MapOrientation.headingUp.accessibilityLabel(followPaused: true),
-                       "Map Follow, paused. Resume following")
-        XCTAssertEqual(MapOrientation.northUp.accessibilityLabel(followPaused: true),
-                       "Map North up, paused. Resume following")
-        XCTAssertFalse(MapOrientation.headingUp.accessibilityHint(followPaused: true).isEmpty)
+        XCTAssertEqual(MapOrientation.headingUp.accessibilityHint(followPaused: true), "Recenters the map on you")
+        XCTAssertEqual(MapOrientation.northUp.accessibilityHint(followPaused: true), "Recenters the map on you")
+        XCTAssertEqual(MapOrientation.followPausedAnnouncement, "Map stopped following you")
+        // Paused cue: outline (not the filled Follow arrow) and the same N/F badge letter.
+        XCTAssertEqual(MapOrientation.headingUp.systemImage(followPaused: false), "location.north.line.fill")
+        XCTAssertEqual(MapOrientation.headingUp.systemImage(followPaused: true), "location.north.line")
+        XCTAssertEqual(MapOrientation.northUp.systemImage(followPaused: true), "location.north")
+        XCTAssertEqual(MapOrientation.northUp.systemImage(followPaused: false), "location.north")
     }
 
     func testNorthUpFollowsTheUserWithoutResettingTheCamera() {

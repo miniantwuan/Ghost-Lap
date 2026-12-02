@@ -36,8 +36,8 @@ struct SettingsView: View {
                     .ghostFormRow()
 
                     Picker("Map orientation", selection: $mapHeadingUp) {
-                        Text("North up").tag(false)
-                        Text("Heading up").tag(true)
+                        Text(MapOrientation.northUp.modeName).tag(false)
+                        Text(MapOrientation.headingUp.modeName).tag(true)
                     }
                     .ghostFormRow()
 

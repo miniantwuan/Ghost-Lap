@@ -360,6 +360,9 @@ struct DriveView: View {
                     // Freeze to a still camera so MapKit's userLocation follow does not pull
                     // the map back. Goes through applyDriveCamera, the only writer.
                     applyPausedFollow(from: context)
+                    if !followPaused {
+                        AccessibilityNotification.Announcement(MapOrientation.followPausedAnnouncement).post()
+                    }
                     followPaused = true
                 }
             }
@@ -942,26 +945,31 @@ struct DriveView: View {
             pendingNorthUpFollow = false
             updateLiveCamera()
         } label: {
+            // Paused: outlined arrow and secondary (dimmed) color, never red, so a pan
+            // is visible without changing the N/F letter.
+            let tint = followPaused
+                ? Theme.textSecondary
+                : (mapOrientation.isHeadingUp ? Theme.accent : Theme.textPrimary)
             VStack(spacing: 0) {
                 Text(mapOrientation.badge)
                     .font(.system(size: 10, weight: .heavy))
-                    .foregroundStyle(mapOrientation.isHeadingUp ? Theme.accent : Theme.textPrimary)
+                    .foregroundStyle(tint)
                     .accessibilityHidden(true)
-                Image(systemName: mapOrientation.systemImage)
+                Image(systemName: mapOrientation.systemImage(followPaused: followPaused))
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(mapOrientation.isHeadingUp ? Theme.accent : Theme.textPrimary)
+                    .foregroundStyle(tint)
                     .accessibilityHidden(true)
             }
             .mapRoundButtonChrome()
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(AccessibilityID.mapOrientation)
-        .accessibilityLabel(mapOrientation.accessibilityLabel(followPaused: followPaused))
+        .accessibilityLabel(MapOrientation.accessibilityLabel)
         .accessibilityValue(mapOrientation.accessibilityValue(followPaused: followPaused))
         .accessibilityHint(mapOrientation.accessibilityHint(followPaused: followPaused))
         .accessibilityShowsLargeContentViewer {
             Label(mapOrientation.accessibilityValue(followPaused: followPaused),
-                  systemImage: mapOrientation.systemImage)
+                  systemImage: mapOrientation.systemImage(followPaused: followPaused))
         }
     }
 
