@@ -36,6 +36,10 @@ enum ArrivalTail {
     /// A point is moving when its Doppler speed is at least `stopSpeed`. With no speed
     /// (older tracks, synthetic points) the speed is implied from distance / dt, and a
     /// zero-dt jump larger than `jitterMeters` also counts as moving.
+    /// When the fix has no Doppler and its accuracy is at least the jump distance,
+    /// the implied motion is ignored: a no-Doppler GPS jump must not reset stillSince
+    /// and delay auto-stop. Points with no accuracy keep the implied-speed rule so
+    /// older tracks and tests stay unchanged.
     static func isMoving(_ point: BreadcrumbPoint, previous: BreadcrumbPoint?) -> Bool {
         if let speed = point.speed {
             return speed >= stopSpeed
@@ -43,6 +47,9 @@ enum ArrivalTail {
         guard let previous else { return false }
         let dt = point.t - previous.t
         let meters = point.geo.distance(to: previous.geo)
+        if let acc = point.acc, acc.isFinite, acc >= 0, acc >= meters {
+            return false
+        }
         if dt > 0 { return meters / dt >= stopSpeed }
         return meters > jitterMeters
     }
@@ -125,6 +132,9 @@ enum ArrivalTail {
         case .finish(let offset, _):
             return offset
         case .wait:
+            // Prefer stillSince (when the car actually stopped) over the last stored
+            // braking breadcrumb, so a cap-ended run does not save a few seconds early.
+            if let stillSince { return stillSince }
             var lastMoving: TimeInterval?
             for i in points.indices {
                 let prev = i > 0 ? points[i - 1] : nil

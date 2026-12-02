@@ -216,4 +216,53 @@ final class ArrivalTailTests: XCTestCase {
                                        at: Date(timeIntervalSince1970: 70), minSpacing: 20))
         XCTAssertEqual(state.stillSince ?? -1, 30, accuracy: 0.01, "later still fixes keep the first stillSince")
     }
+
+    func testInaccurateJumpDoesNotResetStillSince() {
+        let dest = GeoPoint(latitude: 41.45, longitude: -82.20)
+        func pt(_ t: Double, _ east: Double, speed: Double?, acc: Double? = nil) -> BreadcrumbPoint {
+            let p = dest.offset(east: east, north: 0)
+            return BreadcrumbPoint(lat: p.latitude, lon: p.longitude, t: t, speed: speed, acc: acc)
+        }
+        let quiet = pt(30, -16, speed: nil)
+        // 25 m jump in 1 s, no accuracy: implied speed still counts (unchanged TE case).
+        let bare = pt(31, 9, speed: nil)
+        XCTAssertTrue(ArrivalTail.isMoving(bare, previous: quiet))
+        XCTAssertNil(ArrivalTail.updatedStillSince(previous: 30, point: bare, prior: quiet))
+        // Same jump, accuracy 50 m (>= jump): implied motion is ignored.
+        let noisy = pt(31, 9, speed: nil, acc: 50)
+        XCTAssertFalse(ArrivalTail.isMoving(noisy, previous: quiet))
+        XCTAssertEqual(ArrivalTail.updatedStillSince(previous: 30, point: noisy, prior: quiet) ?? -1,
+                       30, accuracy: 0.01)
+        // Tight accuracy (5 m) on a 25 m jump is a real move.
+        let tight = pt(31, 9, speed: nil, acc: 5)
+        XCTAssertTrue(ArrivalTail.isMoving(tight, previous: quiet))
+        XCTAssertNil(ArrivalTail.updatedStillSince(previous: 30, point: tight, prior: quiet))
+    }
+
+    func testWaitArrivalOffsetUsesStillSince() {
+        let pts = [
+            point(t: 0, east: -200, speed: 12),
+            point(t: 26, east: -20, speed: 4),
+        ]
+        let live = point(t: 40, east: -10, speed: 0)
+        XCTAssertEqual(ArrivalTail.decision(points: pts, nowOffset: 40, live: live, stillSince: 30), .wait)
+        XCTAssertEqual(ArrivalTail.arrivalOffset(points: pts, nowOffset: 40, live: live, stillSince: 30),
+                       30, accuracy: 0.01, "cap-ended arrival is when the car stopped, not t=26")
+        XCTAssertEqual(ArrivalTail.arrivalOffset(points: pts, nowOffset: 40, live: live),
+                       26, accuracy: 0.01, "without stillSince, arrival stays the last moving breadcrumb")
+    }
+
+    func testAppendFixIgnoresAPoorAccuracyNoDopplerJump() {
+        var state = ActiveDriveState(routeID: UUID(), routeName: "R",
+                                     startedAt: Date(timeIntervalSince1970: 0), autoStarted: true)
+        let start = GeoPoint(latitude: 41.45, longitude: -82.20)
+        _ = state.appendFix(latitude: start.latitude, longitude: start.longitude, rawSpeed: 0,
+                            at: Date(timeIntervalSince1970: 30), minSpacing: 20, accuracy: 5)
+        XCTAssertEqual(state.stillSince ?? -1, 30, accuracy: 0.01)
+        let jumped = start.offset(east: 25, north: 0)
+        _ = state.appendFix(latitude: jumped.latitude, longitude: jumped.longitude, rawSpeed: -1,
+                            at: Date(timeIntervalSince1970: 31), minSpacing: 20, accuracy: 50)
+        XCTAssertEqual(state.stillSince ?? -1, 30, accuracy: 0.01,
+                       "a no-Doppler jump smaller than the fix accuracy must not reset stillSince")
+    }
 }

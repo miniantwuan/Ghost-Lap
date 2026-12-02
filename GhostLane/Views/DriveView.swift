@@ -32,9 +32,10 @@ struct DriveView: View {
     @State private var followPaused = false
     /// True after a programmatic camera write; the next `onMapCameraChange` must not count as a pan.
     @State private var programmaticCamera = false
-    /// When `programmaticCamera` was set. If `.onEnd` never arrives (a no-op write), a 1.5 s
-    /// watchdog or the next location tick clears the flags so a later pan can pause follow (C4).
-    @State private var programmaticWrittenAt: Date?
+    /// Last programmatic camera event (the write, or a later `.continuous` frame of that
+    /// animation). Stored off the SwiftUI @State graph so animation frames do not refresh
+    /// the view. The watchdog fires 1.5 s after this last event if `.onEnd` never arrives (C4).
+    @State private var programmaticWriteClock = ProgrammaticCameraWriteClock()
     /// Ignore "far from the vehicle" until the first programmatic camera has been applied, so the
     /// default wide camera does not pause follow at session start.
     @State private var followArmed = false
@@ -340,6 +341,12 @@ struct DriveView: View {
                 // sheet) invalidating. Do not pause or clear the programmatic flag here: an
                 // animated recenter sends many continuous callbacks (C1), and a mid-drag write
                 // would fight the finger (C2).
+                // C4: bump the watchdog clock without writing @State on every frame, so a
+                // camera animation longer than 1.5 s is not cleared early. The deadline is
+                // 1.5 s after the last programmatic callback (or the original write).
+                if LiveMapCamera.shouldBumpProgrammaticWatchdog(programmatic: programmaticCamera) {
+                    programmaticWriteClock.lastEvent = Date()
+                }
                 let distance = context.camera.distance
                 if LiveMapCamera.shouldRecordDistance(previous: lastCameraDistance, new: distance) {
                     lastCameraDistance = distance
@@ -354,7 +361,7 @@ struct DriveView: View {
                 recordLiveCamera(from: context)
                 let wasProgrammatic = programmaticCamera
                 programmaticCamera = false
-                programmaticWrittenAt = nil
+                programmaticWriteClock.lastEvent = nil
                 if wasProgrammatic {
                     followArmed = true
                     // Wait until the heading-0 camera has settled before handing off to
@@ -460,11 +467,15 @@ struct DriveView: View {
                 updateLiveCamera()
             }
         }
-        .task(id: programmaticWrittenAt) {
-            guard programmaticWrittenAt != nil else { return }
-            let ns = UInt64(LiveMapCamera.programmaticWatchdogSeconds * 1_000_000_000)
-            try? await Task.sleep(nanoseconds: ns)
-            clearStaleProgrammaticCameraIfNeeded()
+        .task(id: programmaticCamera) {
+            // Poll so a long programmatic animation can keep bumping lastEvent without
+            // restarting this task (and without a @State write on every frame).
+            guard programmaticCamera else { return }
+            while !Task.isCancelled, programmaticCamera {
+                let ns = UInt64(0.2 * 1_000_000_000)
+                try? await Task.sleep(nanoseconds: ns)
+                clearStaleProgrammaticCameraIfNeeded()
+            }
         }
         .onChange(of: coordinator.ghostVoiceOver?.sequence) {
             if let text = coordinator.ghostVoiceOver?.text {
@@ -1067,15 +1078,17 @@ struct DriveView: View {
     /// pause follow, and mid-drag frames are not frozen.
     private func applyDriveCamera(_ position: MapCameraPosition) {
         programmaticCamera = true
-        programmaticWrittenAt = Date()
+        programmaticWriteClock.lastEvent = Date()
         driveCamera = position
     }
 
     /// C4: if `.onEnd` never arrives after a programmatic write, drop the stale flags so
-    /// the next pan can pause follow and the next fix does not fight the user.
+    /// the next pan can pause follow and the next fix does not fight the user. The clock
+    /// is the last write or programmatic `.continuous` callback, so a slow animation is
+    /// not cleared 1.5 s after it began.
     private func clearStaleProgrammaticCameraIfNeeded() {
         switch LiveMapCamera.programmaticWatchdogAction(
-            writtenAt: programmaticWrittenAt,
+            writtenAt: programmaticWriteClock.lastEvent,
             pendingNorthUpFollow: pendingNorthUpFollow,
             now: Date()
         ) {
@@ -1083,7 +1096,7 @@ struct DriveView: View {
             return
         case .clear(let applyPending):
             programmaticCamera = false
-            programmaticWrittenAt = nil
+            programmaticWriteClock.lastEvent = nil
             followArmed = true
             if applyPending {
                 pendingNorthUpFollow = false

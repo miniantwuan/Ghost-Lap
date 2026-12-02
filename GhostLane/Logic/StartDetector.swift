@@ -21,6 +21,10 @@ struct StartDetector {
     static let maxDecisionAccuracy: Double = 30
     /// Seconds after an auto-stop before a new auto-start may fire.
     static let cooldownSeconds: TimeInterval = 180
+    /// After a start-region exit with no recent ≤30 m fix, wait this long for a confirming
+    /// good-accuracy fix beyond r+25 (the path backfill still starts at first motion).
+    /// If none arrives, start anyway so a garage start is not blocked (F6).
+    static let regionExitConfirmTimeout: TimeInterval = 20
 
     private var inside: [UUID: Bool] = [:]
     private var cooldownUntil: Date?
@@ -76,17 +80,44 @@ struct StartDetector {
     /// the route never got a ≤30 m inside fix (a garage start cannot re-arm from GPS
     /// alone, F6). The GPS backup still requires `allowsAutoStart`. Duplicate sessions
     /// are refused by `startDrive` (`active != nil`).
+    ///
+    /// Start-region `didEnter` is not enabled in production (`notifyOnEntry` stays false)
+    /// so arriving home at a reverse-route start does not re-arm and open a GPS-backup
+    /// start after the cooldown (F4 / F7). Garage recovery is this region-exit path.
+    /// `noteRegionEntry` remains for tests and is not wired to a geofence.
     func allowsRegionExitStart(routeID: UUID, at now: Date = Date()) -> Bool {
         if let until = cooldownUntil, now < until { return false }
         return true
     }
 
-    /// iOS reported entry into this route's start geofence. Marks the route as inside and
-    /// re-arms it without an accuracy gate, so a garage that never produces a ≤30 m fix
-    /// can still auto-start after the next exit (F6).
+    /// Kept for tests and a possible future start-region entry hook. Production does not
+    /// set `notifyOnEntry` on start geofences (F7): an entry must never start or end a
+    /// drive, and re-arming on arrival home would weaken F4.
     mutating func noteRegionEntry(routeID: UUID) {
         inside[routeID] = true
         if needsRearm { rearmed.insert(routeID) }
+    }
+
+    /// How to treat a deferred region-exit start once a new fix (or the timeout) arrives.
+    enum RegionExitConfirmDecision: Equatable {
+        /// Start now: a good-accuracy fix is already beyond r+25, or the timeout elapsed
+        /// with only poor or missing GPS (garage fallback).
+        case start
+        /// A good-accuracy fix is still inside r+25: drop the pending start.
+        case cancel
+        /// Keep waiting for a good outside fix or the timeout.
+        case wait
+    }
+
+    /// - Parameter position: current fix, if any. `nil` / non-decision accuracy waits until
+    ///   `timeoutAt`, then starts (garage). A good inside fix cancels.
+    func confirmDeferredRegionExit(route: RouteGeometry, now: Date, timeoutAt: Date,
+                                   position: GeoPoint?, accuracy: Double?) -> RegionExitConfirmDecision {
+        if let position, let accuracy, Self.isDecisionAccuracy(accuracy) {
+            return isConfirmedOutside(route: route, position: position, accuracy: accuracy) ? .start : .cancel
+        }
+        if now >= timeoutAt { return .start }
+        return .wait
     }
 
     /// A recent, good-accuracy fix (≤30 m) confirms a region-exit start only when it is

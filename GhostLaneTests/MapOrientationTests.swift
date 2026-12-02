@@ -286,4 +286,18 @@ final class MapOrientationTests: XCTestCase {
                        .clear(applyPendingNorthUpFollow: true))
         XCTAssertEqual(LiveMapCamera.programmaticWatchdogSeconds, 1.5, accuracy: 0.001)
     }
+
+    func testWatchdogDeadlineUsesTheLastProgrammaticEvent() {
+        XCTAssertTrue(LiveMapCamera.shouldBumpProgrammaticWatchdog(programmatic: true))
+        XCTAssertFalse(LiveMapCamera.shouldBumpProgrammaticWatchdog(programmatic: false))
+        let write = Date(timeIntervalSince1970: 9_000)
+        let lastFrame = write.addingTimeInterval(2.0)
+        // 1.5 s after the original write, but only 0.5 s after the last animation frame: still running.
+        XCTAssertFalse(LiveMapCamera.programmaticWriteExpired(writtenAt: lastFrame,
+                                                              now: write.addingTimeInterval(2.5)))
+        XCTAssertEqual(LiveMapCamera.programmaticWatchdogAction(writtenAt: lastFrame, pendingNorthUpFollow: false,
+                                                                now: write.addingTimeInterval(2.5)), .none)
+        XCTAssertTrue(LiveMapCamera.programmaticWriteExpired(writtenAt: lastFrame,
+                                                             now: lastFrame.addingTimeInterval(1.5)))
+    }
 }

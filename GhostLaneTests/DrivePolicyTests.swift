@@ -350,6 +350,28 @@ final class StartDetectorTests: XCTestCase {
                        "a poor fix neither confirms nor vetoes")
         XCTAssertTrue(d.isConfirmedOutside(route: route, position: at(meters: 400), accuracy: 30))
     }
+
+    func testDeferredRegionExitWaitsThenStartsOrCancels() {
+        let d = StartDetector()
+        let t0 = Date(timeIntervalSince1970: 4_000_000)
+        let timeout = t0.addingTimeInterval(StartDetector.regionExitConfirmTimeout)
+        XCTAssertEqual(StartDetector.regionExitConfirmTimeout, 20, accuracy: 0.001)
+
+        // Poor GPS before the timeout: wait (do not start a half-mile-early drive).
+        XCTAssertEqual(d.confirmDeferredRegionExit(route: route, now: t0.addingTimeInterval(5), timeoutAt: timeout,
+                                                   position: at(meters: 400), accuracy: 50), .wait)
+        // No fix yet: wait, then start at timeout (garage fallback).
+        XCTAssertEqual(d.confirmDeferredRegionExit(route: route, now: t0.addingTimeInterval(10), timeoutAt: timeout,
+                                                   position: nil, accuracy: nil), .wait)
+        XCTAssertEqual(d.confirmDeferredRegionExit(route: route, now: timeout, timeoutAt: timeout,
+                                                   position: at(meters: 10), accuracy: 50), .start)
+        // A good fix beyond r+25 starts immediately.
+        XCTAssertEqual(d.confirmDeferredRegionExit(route: route, now: t0.addingTimeInterval(1), timeoutAt: timeout,
+                                                   position: at(meters: 300), accuracy: 10), .start)
+        // A good fix still inside r+25 cancels (late noisy exit while parked).
+        XCTAssertEqual(d.confirmDeferredRegionExit(route: route, now: t0.addingTimeInterval(1), timeoutAt: timeout,
+                                                   position: at(meters: 200), accuracy: 10), .cancel)
+    }
 }
 
 final class ReportPolicyTests: XCTestCase {

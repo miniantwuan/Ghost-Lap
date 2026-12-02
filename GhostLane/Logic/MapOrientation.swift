@@ -219,8 +219,14 @@ enum LiveMapCamera: Equatable {
     }
 
     /// If MapKit never delivers `.onEnd` after a programmatic write (a no-op of an
-    /// identical camera), clear the programmatic flags after this many seconds (C4).
+    /// identical camera), clear the programmatic flags after this many seconds since
+    /// the last programmatic write or `.continuous` callback of that animation (C4).
     static let programmaticWatchdogSeconds: TimeInterval = 1.5
+
+    /// Whether a `.continuous` camera callback should bump the watchdog clock.
+    /// True only during a programmatic write, so follow jitter and user pans do not
+    /// extend the flag.
+    static func shouldBumpProgrammaticWatchdog(programmatic: Bool) -> Bool { programmatic }
 
     /// True when a programmatic write has been outstanding longer than the watchdog.
     static func programmaticWriteExpired(writtenAt: Date?, now: Date) -> Bool {
@@ -273,4 +279,11 @@ enum LiveMapCamera: Equatable {
                              courseAccuracy: courseAccuracy, speed: speed, previousHeading: previousHeading,
                              onFoot: onFoot, currentDistance: currentDistance))
     }
+}
+
+/// Holds the last programmatic camera event off the SwiftUI @State graph so a long
+/// animation can bump the 1.5 s watchdog on every `.continuous` frame without
+/// refreshing the view.
+final class ProgrammaticCameraWriteClock {
+    var lastEvent: Date?
 }

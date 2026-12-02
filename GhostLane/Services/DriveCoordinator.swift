@@ -142,6 +142,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     @ObservationIgnored private var lastFixDate: Date?
     @ObservationIgnored private var guardTask: Task<Void, Never>?
     @ObservationIgnored private var startDetector = StartDetector()
+    /// A start-region exit after the cooldown that is waiting for a ≤30 m confirming
+    /// fix beyond r+25, or for `StartDetector.regionExitConfirmTimeout`.
+    @ObservationIgnored private var pendingRegionExit: (routeID: UUID, timeoutAt: Date)?
     /// Recent accurate fixes while the app is open and idle, used to backfill an auto-start path.
     @ObservationIgnored private var startFixBuffer = AutoStartBackfill.Buffer()
     @ObservationIgnored private var armedRoutes: [(id: UUID, geometry: RouteGeometry)] = []
@@ -298,6 +301,10 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     func setPresence(_ presence: AppPresence, now: Date = Date()) {
         let foreground = presence != .background
         isForeground = foreground
+        if !foreground {
+            // Auto-start only while the app is open: drop a deferred region-exit start.
+            pendingRegionExit = nil
+        }
         if foreground {
             authorization = manager.authorizationStatus
             // First: a drive that already arrived while the phone was locked is finished, not paused or cancelled.
@@ -583,6 +590,11 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
 
             let start = CLCircularRegion(center: route.start.coordinate, radius: radius,
                                          identifier: Self.startPrefix + route.id.uuidString)
+            // F7: keep notifyOnEntry off. A start-region entry would only re-arm,
+            // but arriving home at a reverse-route start would re-arm and, after the
+            // cooldown, a good-accuracy GPS jump could start a new drive (F4).
+            // Garage recovery is region-exit-after-cooldown (and a deferred confirming
+            // fix). Destination entry (`end.notifyOnEntry`) is unchanged.
             start.notifyOnEntry = false
             start.notifyOnExit = true
             manager.startMonitoring(for: start)
@@ -633,6 +645,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             return
         }
         statusMessage = nil
+        pendingRegionExit = nil
         let recent = lastLocation.flatMap { loc -> GeoPoint? in
             abs(loc.timestamp.timeIntervalSince(date)) < 30 ? GeoPoint(loc.coordinate) : nil
         }
@@ -1601,6 +1614,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
                                                                      radius: route.geometry.radius)
                 startDrive(route: route, auto: true, at: leftStart?.time ?? Date(), startPoint: leftStart?.point)
             }
+            resolvePendingRegionExit(now: now, position: here, accuracy: latest.horizontalAccuracy)
         }
         updateIdleTimer()
 
@@ -1923,10 +1937,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
               let route = fetchRoute(id: id),
               startDetector.allowsRegionExitStart(routeID: id) else { return }
         // Half-mile start: if a recent, good-accuracy (≤30 m) fix is on hand, require it
-        // to be beyond r+25 before trusting the region exit. Auto-start only runs while
-        // the app is open, so a confirming fix usually arrives and the path backfill still
-        // starts at first motion. A poor or missing fix does not veto — otherwise a garage
-        // start after cooldown would stay blocked (F6).
+        // to be beyond r+25 before trusting the region exit. A poor or stale lastLocation
+        // no longer starts immediately: wait for the first good outside fix (path backfill
+        // keeps the start of motion), or for the garage timeout.
         if let loc = lastLocation,
            StartDetector.isDecisionAccuracy(loc.horizontalAccuracy),
            abs(loc.timestamp.timeIntervalSinceNow) < 30 {
@@ -1935,17 +1948,56 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
                                                  accuracy: loc.horizontalAccuracy) {
                 return
             }
+            startDrive(route: route, auto: true, fromRegionExit: true)
+            return
         }
-        startDrive(route: route, auto: true, fromRegionExit: true)
+        let timeoutAt = Date().addingTimeInterval(StartDetector.regionExitConfirmTimeout)
+        pendingRegionExit = (routeID: id, timeoutAt: timeoutAt)
+        schedulePendingRegionExitTimeout(timeoutAt)
+    }
+
+    /// Applies a deferred region-exit start: start on a good outside fix or at timeout,
+    /// cancel if a good fix is still inside r+25.
+    private func resolvePendingRegionExit(now: Date, position: GeoPoint?, accuracy: Double?) {
+        guard active == nil, isForeground,
+              let pending = pendingRegionExit,
+              startDetector.allowsRegionExitStart(routeID: pending.routeID, at: now),
+              let route = fetchRoute(id: pending.routeID) else {
+            if pendingRegionExit != nil, (active != nil || !isForeground) {
+                pendingRegionExit = nil
+            }
+            return
+        }
+        switch startDetector.confirmDeferredRegionExit(route: route.geometry, now: now,
+                                                       timeoutAt: pending.timeoutAt,
+                                                       position: position, accuracy: accuracy) {
+        case .wait:
+            return
+        case .cancel:
+            pendingRegionExit = nil
+        case .start:
+            startDrive(route: route, auto: true, fromRegionExit: true)
+        }
+    }
+
+    private func schedulePendingRegionExitTimeout(_ timeoutAt: Date) {
+        Task { @MainActor [weak self] in
+            let delay = max(0, timeoutAt.timeIntervalSinceNow)
+            let ns = UInt64(delay * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: ns)
+            guard let self, let pending = self.pendingRegionExit, pending.timeoutAt == timeoutAt else { return }
+            let loc = self.lastLocation
+            let recent = loc.flatMap { abs($0.timestamp.timeIntervalSinceNow) < 30 ? $0 : nil }
+            self.resolvePendingRegionExit(
+                now: Date(),
+                position: recent.map { GeoPoint($0.coordinate) },
+                accuracy: recent?.horizontalAccuracy)
+        }
     }
 
     private func handleEnter(regionID: String) {
-        if regionID.hasPrefix(Self.startPrefix),
-           let id = UUID(uuidString: String(regionID.dropFirst(Self.startPrefix.count))) {
-            // Re-arm this start circle without an accuracy gate (F6).
-            startDetector.noteRegionEntry(routeID: id)
-            return
-        }
+        // Start-region entry is not enabled (F7): this handler is only the destination
+        // geofence, which may finish a settled run. It must not start a drive.
         guard regionID.hasPrefix(Self.endPrefix),
               let state = active,
               let id = UUID(uuidString: String(regionID.dropFirst(Self.endPrefix.count))),

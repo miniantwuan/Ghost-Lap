@@ -146,7 +146,8 @@ struct ActiveDriveState: Codable, Equatable {
         if smoothed.count != points.count { smoothed = points }
         let smooth = smoothedPoint ?? geo
         let speedForStill = BreadcrumbPoint.validSpeed(rawSpeed)
-        let incoming = BreadcrumbPoint(lat: latitude, lon: longitude, t: t, speed: speedForStill)
+        let acc = accuracy.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        let incoming = BreadcrumbPoint(lat: latitude, lon: longitude, t: t, speed: speedForStill, acc: acc)
         stillSince = ArrivalTail.updatedStillSince(previous: stillSince, point: incoming,
                                                    prior: tail ?? points.last)
         tail = incoming
@@ -159,8 +160,7 @@ struct ActiveDriveState: Codable, Equatable {
                 if let lastSmooth = smoothed.last { smoothedDistanceMeters += lastSmooth.geo.distance(to: smooth) }
             }
         }
-        let speed = BreadcrumbPoint.validSpeed(rawSpeed)
-        let acc = accuracy.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        let speed = speedForStill
         points.append(BreadcrumbPoint(lat: latitude, lon: longitude, t: t, speed: speed, acc: acc))
         smoothed.append(BreadcrumbPoint(lat: smooth.latitude, lon: smooth.longitude, t: t, speed: speed, acc: acc))
         return true
