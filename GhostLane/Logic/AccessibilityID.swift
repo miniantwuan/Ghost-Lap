@@ -10,6 +10,8 @@ enum AccessibilityID {
     static let dropMarkerButton = "dropMarkerButton"
     /// The live Drive map (full bleed down to the top of the tab band, behind Drop a marker and Stop).
     static let liveMap = "liveMap"
+    /// North Up / Follow toggle on the live Drive map (badge N or F; value "North up" / "Follow").
+    static let mapOrientation = "mapOrientation"
     /// The live Elapsed / Distance / Ghost (or waiting) card below the navigation bar.
     static let driveHUD = "driveHUD"
     /// The Drive / Walk/Run / Track picker shown while the center tab is held.
@@ -40,7 +42,7 @@ enum AccessibilityID {
     static func tutorialCard(_ index: Int) -> String { "tutorialCard.\(index)" }
 
     static var all: [String] {
-        [tabBar, driveStopButton, dropMarkerButton, liveMap, driveHUD, modeHoldOverlay, driveStartButton, historyDriveRow,
+        [tabBar, driveStopButton, dropMarkerButton, liveMap, mapOrientation, driveHUD, modeHoldOverlay, driveStartButton, historyDriveRow,
          driveDetailSegments, adBanner, settingsButton, settingsScreen, settingsTutorialButton, tutorial, tutorialSkip, tutorialNext]
             + RootTab.allCases.map(tab) + RootTab.allCases.map(tabRoot) + Tutorial.cards.map { tutorialCard($0.id) }
     }

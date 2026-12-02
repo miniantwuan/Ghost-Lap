@@ -154,4 +154,51 @@ final class MapOrientationTests: XCTestCase {
         XCTAssertNil(LiveMapCamera.validCourse(course: 90, courseAccuracy: 5, speed: nil))
         XCTAssertNil(LiveMapCamera.validCourse(course: nil, courseAccuracy: 5, speed: 10))
     }
+
+    func testBadgeAndValueNameFollowAndNorthUp() {
+        XCTAssertEqual(MapOrientation.northUp.badge, "N")
+        XCTAssertEqual(MapOrientation.headingUp.badge, "F")
+        XCTAssertEqual(MapOrientation.northUp.accessibilityValue, "North up")
+        XCTAssertEqual(MapOrientation.headingUp.accessibilityValue, "Follow")
+        XCTAssertNotEqual(MapOrientation.northUp.badge, MapOrientation.headingUp.badge)
+    }
+
+    func testSwitchingToNorthUpResetsHeadingToZero() {
+        // Leftover Follow rotation must not stick: the north-up fallback is always heading 0.
+        let reset = LiveMapCamera.fallbackCamera(orientation: .northUp, location: here, heading: 275,
+                                                 onFoot: false, currentDistance: 1_200)
+        XCTAssertEqual(reset, .north(center: here, distance: 1_200))
+        if case .north = reset {} else { XCTFail("north-up fallback must be a heading-0 north camera") }
+        XCTAssertEqual(LiveMapCamera.choose(.northUp, headingAvailable: true, location: here, course: 275,
+                                            courseAccuracy: 5, speed: 20),
+                       .followUser(followsHeading: false))
+    }
+
+    func testManualPanPausesFollowUntilRecenterOrSessionStart() {
+        let panned = here.offset(east: 200, north: 0)
+        XCTAssertFalse(LiveMapCamera.shouldPauseFollow(programmatic: true, cameraCenter: panned, vehicle: here),
+                       "a camera we just wrote must not pause follow")
+        XCTAssertTrue(LiveMapCamera.shouldPauseFollow(programmatic: false, cameraCenter: panned, vehicle: here),
+                      "a user pan well away from the vehicle pauses follow")
+        XCTAssertFalse(LiveMapCamera.shouldPauseFollow(programmatic: false,
+                                                       cameraCenter: here.offset(east: 10, north: 0),
+                                                       vehicle: here),
+                       "follow jitter under the slack does not pause")
+        XCTAssertFalse(LiveMapCamera.vehicleOffCamera(center: here, vehicle: here))
+        XCTAssertTrue(LiveMapCamera.vehicleOffCamera(center: here, vehicle: panned))
+        // While paused, location ticks do not move the camera (the car may leave a panned view).
+        XCTAssertFalse(LiveMapCamera.shouldUpdateCamera(followPaused: true, reappliesOnFix: true,
+                                                        vehicleOffCamera: true))
+        // Auto-start / orientation button clear the pause, then a vehicle that has driven off
+        // the start-point camera is followed even in north-up (which does not re-apply every fix).
+        XCTAssertTrue(LiveMapCamera.shouldUpdateCamera(followPaused: false, reappliesOnFix: false,
+                                                       vehicleOffCamera: true),
+                      "auto-start must recenter when the vehicle has left the camera")
+        XCTAssertFalse(LiveMapCamera.shouldUpdateCamera(followPaused: false, reappliesOnFix: false,
+                                                        vehicleOffCamera: false),
+                       "north-up / compass follow is not rewritten on every fix")
+        XCTAssertTrue(LiveMapCamera.shouldUpdateCamera(followPaused: false, reappliesOnFix: false,
+                                                       vehicleOffCamera: false, forceHeadingReset: true),
+                      "switching to North Up still forces a heading-0 reset")
+    }
 }

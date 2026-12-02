@@ -313,8 +313,11 @@ struct DrivePolicy {
 
     // MARK: Arrival
 
-    /// True when the car is inside the destination circle AND finishing now would save the drive
-    /// (long enough, far enough, not a false pass). There is no fixed 3-minute rule: a short route finishes as soon as it is
+    /// True when the car is within the destination *save* tolerance (`endTolerance`, not only
+    /// the tighter geofence radius) AND finishing now would save the drive (long enough, far
+    /// enough, not a false pass). Using only `route.radius` after 0c1ca14 meant a car that
+    /// parked just past the 250 m circle never started the 45 s settle, so auto-stop never
+    /// fired. There is no fixed 3-minute rule: a short route finishes as soon as it is
     /// really done, and an early pass-by of a long route does not.
     /// - Parameter elapsed: seconds from the drive's start to `current`'s fix.
     func hasArrived(elapsed: TimeInterval,
@@ -322,7 +325,7 @@ struct DrivePolicy {
                     current: GeoPoint?,
                     route: RouteGeometry,
                     typicalDuration: TimeInterval?) -> Bool {
-        guard let current, route.end.distance(to: current) <= route.radius else { return false }
+        guard let current, route.end.distance(to: current) <= endTolerance(route: route) else { return false }
         var pts = points
         if pts.last.map({ $0.geo.distance(to: current) > 1 || $0.t < elapsed }) ?? true {
             pts.append(BreadcrumbPoint(lat: current.latitude, lon: current.longitude, t: elapsed))

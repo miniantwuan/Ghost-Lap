@@ -76,6 +76,32 @@ final class ArrivalTailTests: XCTestCase {
         XCTAssertEqual(ArrivalTail.trimmed(pts, endIndex: endIndex).count, 2)
     }
 
+    func testParkedWithLargeGPSJitterStillSettles() {
+        // 0c1ca14's still-cluster used only 15 m around the last point, so wander > 15 m
+        // while parked reset the settle clock and auto-stop never fired.
+        var pts = approachAndPark()
+        pts.append(point(t: 36, east: 40, north: 25, speed: 0.2))
+        pts.append(point(t: 48, east: 60, north: 5, speed: 0.3))
+        XCTAssertEqual(ArrivalTail.decision(points: pts, nowOffset: 48), .wait)
+        let later = 24 + ArrivalTail.settleSeconds
+        let decision = ArrivalTail.decision(points: pts, nowOffset: later)
+        guard case .finish(let arrival, let endIndex) = decision else {
+            return XCTFail("expected to finish after \(ArrivalTail.settleSeconds)s at low speed despite >15 m jitter, got \(decision)")
+        }
+        XCTAssertEqual(arrival, 24, accuracy: 0.01, "end at the first park, not a later jitter fix")
+        XCTAssertEqual(pts[endIndex].t, 24, accuracy: 0.01)
+    }
+
+    func testStillCrawlingDoesNotSettleOnPositionAlone() {
+        // Doppler says we are still moving: keep waiting even if the last points sit close together.
+        let pts = [
+            point(t: 0, east: -80, speed: 12),
+            point(t: 10, east: 20, speed: 8),
+            point(t: 20, east: 25, speed: 8),
+        ]
+        XCTAssertEqual(ArrivalTail.decision(points: pts, nowOffset: 20 + ArrivalTail.settleSeconds), .wait)
+    }
+
     func testTrimDropsPointsAfterTheStop() {
         let pts = approachAndPark()
         let stop = pts.firstIndex(where: { $0.t == 24 }) ?? 0

@@ -41,6 +41,12 @@ enum MapOrientation: Equatable, CaseIterable {
         case .headingUp: return "Keeps north at the top of the map"
         }
     }
+
+    /// Letter shown above the direction arrow on the live-map orientation button.
+    var badge: String { isHeadingUp ? "F" : "N" }
+
+    /// VoiceOver / UI-test value of the current mode (not the action a tap will take).
+    var accessibilityValue: String { isHeadingUp ? "Follow" : "North up" }
 }
 
 /// What the live map camera should do. The view maps it to `MapCameraPosition`.
@@ -135,6 +141,41 @@ enum LiveMapCamera: Equatable {
             return .course(center: location, heading: heading ?? 0, distance: distance)
         }
         return .north(center: location, distance: distance)
+    }
+
+    /// A user pan this far from the vehicle (m) pauses follow until the orientation button is
+    /// tapped or a new session starts. Larger than GPS / `userLocation` follow jitter so a
+    /// tracking camera does not pause itself.
+    static let followPauseMeters: Double = 80
+
+    /// True when the vehicle is no longer well inside the visible area (the camera stayed at
+    /// the start, or the user has driven out of a still camera).
+    static func vehicleOffCamera(center: GeoPoint?, vehicle: GeoPoint?,
+                                 slack: Double = followPauseMeters) -> Bool {
+        guard let center, let vehicle,
+              center.latitude.isFinite, center.longitude.isFinite,
+              vehicle.latitude.isFinite, vehicle.longitude.isFinite else { return false }
+        return center.distance(to: vehicle) > slack
+    }
+
+    /// A user pan, not a programmatic camera write or follow jitter, pauses vehicle tracking.
+    /// Policy: pan and zoom are allowed; rotation is not (the F/N button owns heading). A pan
+    /// that moves the camera center more than `followPauseMeters` from the vehicle pauses
+    /// follow until the orientation button is tapped or a session starts (auto or manual).
+    static func shouldPauseFollow(programmatic: Bool, cameraCenter: GeoPoint?, vehicle: GeoPoint?) -> Bool {
+        guard !programmatic else { return false }
+        return vehicleOffCamera(center: cameraCenter, vehicle: vehicle)
+    }
+
+    /// Whether the live map should write a new camera for this location tick.
+    /// Auto-start and the orientation button clear `followPaused` first, then recenter.
+    /// North-up / compass follow are not rewritten on every fix unless the vehicle has
+    /// left the camera (or a heading-0 reset is pending after switching to North Up).
+    static func shouldUpdateCamera(followPaused: Bool, reappliesOnFix: Bool,
+                                   vehicleOffCamera: Bool, forceHeadingReset: Bool = false) -> Bool {
+        if forceHeadingReset { return true }
+        if followPaused { return false }
+        return reappliesOnFix || vehicleOffCamera
     }
 
     /// Recenter on the user (a pan, the tab returning, a toggle). The orientation comes back unchanged: a

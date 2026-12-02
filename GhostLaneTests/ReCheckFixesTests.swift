@@ -143,6 +143,21 @@ final class ReCheckFixesTests: XCTestCase {
         XCTAssertTrue(policy.hasArrived(elapsed: 1_100, points: pts, current: b, route: route, typicalDuration: nil))
     }
 
+    func testHasArrivedUsesTheSaveToleranceNotOnlyTheGeofence() {
+        // After 0c1ca14, hasArrived (then the tight 250 m geofence) had to be true before the
+        // 45 s settle. Parking just outside the circle but inside the save tolerance must
+        // still count, or an auto-drive never stops.
+        let pts = line(from: a, to: b, count: 30, over: 1_100)
+        let justOutside = north(300, of: b)
+        XCTAssertGreaterThan(b.distance(to: justOutside), route.radius)
+        XCTAssertLessThanOrEqual(b.distance(to: justOutside), policy.endTolerance(route: route))
+        XCTAssertTrue(policy.hasArrived(elapsed: 1_100, points: pts, current: justOutside,
+                                        route: route, typicalDuration: 1_200))
+        let tooFar = north(500, of: b)
+        XCTAssertFalse(policy.hasArrived(elapsed: 1_100, points: pts, current: tooFar,
+                                         route: route, typicalDuration: 1_200))
+    }
+
     // MARK: H2 / T4: loop routes
 
     func testLoopRouteStationaryDriveIsRejected() {

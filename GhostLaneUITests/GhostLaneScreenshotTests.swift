@@ -7,6 +7,7 @@ enum UIID {
     static let driveStopButton = "driveStopButton"
     static let dropMarkerButton = "dropMarkerButton"
     static let liveMap = "liveMap"
+    static let mapOrientation = "mapOrientation"
     static let driveHUD = "driveHUD"
     static let modeHoldOverlay = "modeHoldOverlay"
     static let driveStartButton = "driveStartButton"
@@ -430,6 +431,22 @@ final class GhostLaneScreenshotTests: XCTestCase {
         XCTAssertTrue(toggle.waitForExistence(timeout: 5), "Settings has the Speak each lap switch")
         XCTAssertEqual(toggle.value as? String, "0", "Speak each lap is off by default (value \(String(describing: toggle.value)))")
         snap("16-speak-laps-off")
+    }
+
+    /// The live-map orientation button shows N / "North up" by default and flips to F / "Follow"
+    /// immediately on tap, then back. Identifier and value stay in sync with AccessibilityID.
+    func test17OrientationBadgeFlipsBetweenNorthUpAndFollow() throws {
+        let app = launch()
+        tap(app, UIID.tabDrive)
+        let button = element(app, UIID.mapOrientation)
+        XCTAssertTrue(button.waitForExistence(timeout: 10), "the orientation button is on Drive")
+        XCTAssertTrue(waitHittable(button), "the orientation button is hittable")
+        XCTAssertEqual(button.value as? String, "North up", "demo launch defaults to North Up")
+        button.tap()
+        XCTAssertEqual(button.value as? String, "Follow", "the badge flips to Follow on tap")
+        button.tap()
+        XCTAssertEqual(button.value as? String, "North up", "a second tap returns to North Up")
+        snap("17-orientation-north-up")
     }
 
     // MARK: Helpers
