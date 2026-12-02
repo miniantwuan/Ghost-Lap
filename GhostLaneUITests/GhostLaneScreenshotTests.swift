@@ -436,8 +436,12 @@ final class GhostLaneScreenshotTests: XCTestCase {
     /// The live-map orientation button shows N / "North up" by default and flips to F / "Follow"
     /// immediately on tap, then back. Identifier and value stay in sync with AccessibilityID.
     func test17OrientationBadgeFlipsBetweenNorthUpAndFollow() throws {
-        let app = launch()
+        // The orientation button lives on the live map, which exists only during a session.
+        // Start a Free drive the same way test02 does, then check the badge.
+        let app = launch(["-uitest-free-drive"])
         tap(app, UIID.tabDrive)
+        let stop = element(app, UIID.driveStopButton)
+        XCTAssertTrue(stop.waitForExistence(timeout: 15), "Stop shows during the free drive")
         let button = element(app, UIID.mapOrientation)
         XCTAssertTrue(button.waitForExistence(timeout: 10), "the orientation button is on Drive")
         XCTAssertTrue(waitHittable(button), "the orientation button is hittable")
