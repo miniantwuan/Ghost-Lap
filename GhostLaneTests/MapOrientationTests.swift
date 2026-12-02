@@ -23,11 +23,25 @@ final class MapOrientationTests: XCTestCase {
     }
 
     func testLabelsNameTheModeAndTheAction() {
+        XCTAssertEqual(MapOrientation.northUp.accessibilityLabel, "Map North up. Switch to Follow")
+        XCTAssertEqual(MapOrientation.headingUp.accessibilityLabel, "Map Follow. Switch to North up")
+        XCTAssertEqual(MapOrientation.northUp.accessibilityValue, "North up")
+        XCTAssertEqual(MapOrientation.headingUp.accessibilityValue, "Follow")
         for mode in MapOrientation.allCases {
-            let label = mode.accessibilityLabel
-            XCTAssertTrue(label.contains(mode.isHeadingUp ? "heading up. Switch to north up" : "north up. Switch to heading up"), label)
             XCTAssertFalse(mode.accessibilityHint.isEmpty)
+            XCTAssertFalse(mode.accessibilityLabel.contains("heading up"),
+                           "VoiceOver must say Follow, not heading up: \(mode.accessibilityLabel)")
         }
+    }
+
+    func testPausedValueAndLabelKeepTheCurrentMode() {
+        XCTAssertEqual(MapOrientation.headingUp.accessibilityValue(followPaused: true), "Follow, paused")
+        XCTAssertEqual(MapOrientation.northUp.accessibilityValue(followPaused: true), "North up, paused")
+        XCTAssertEqual(MapOrientation.headingUp.accessibilityLabel(followPaused: true),
+                       "Map Follow, paused. Resume following")
+        XCTAssertEqual(MapOrientation.northUp.accessibilityLabel(followPaused: true),
+                       "Map North up, paused. Resume following")
+        XCTAssertFalse(MapOrientation.headingUp.accessibilityHint(followPaused: true).isEmpty)
     }
 
     func testNorthUpFollowsTheUserWithoutResettingTheCamera() {
@@ -200,5 +214,38 @@ final class MapOrientationTests: XCTestCase {
         XCTAssertTrue(LiveMapCamera.shouldUpdateCamera(followPaused: false, reappliesOnFix: false,
                                                        vehicleOffCamera: false, forceHeadingReset: true),
                       "switching to North Up still forces a heading-0 reset")
+    }
+
+    func testFirstTapWhilePausedResumesTheCurrentMode() {
+        let resumeFollow = MapOrientation.buttonAction(current: .headingUp, followPaused: true)
+        XCTAssertEqual(resumeFollow, .resume(.headingUp))
+        XCTAssertEqual(resumeFollow.orientation, .headingUp)
+        XCTAssertFalse(resumeFollow.didToggle, "a pan must not flip Follow to North Up on the first tap")
+        XCTAssertFalse(resumeFollow.resetHeadingToNorth)
+
+        let resumeNorth = MapOrientation.buttonAction(current: .northUp, followPaused: true)
+        XCTAssertEqual(resumeNorth, .resume(.northUp))
+        XCTAssertFalse(resumeNorth.didToggle)
+        XCTAssertTrue(resumeNorth.resetHeadingToNorth, "resuming North Up still locks heading at 0")
+
+        let toggleToFollow = MapOrientation.buttonAction(current: .northUp, followPaused: false)
+        XCTAssertEqual(toggleToFollow, .toggle(to: .headingUp))
+        XCTAssertTrue(toggleToFollow.didToggle)
+        XCTAssertFalse(toggleToFollow.resetHeadingToNorth)
+
+        let toggleToNorth = MapOrientation.buttonAction(current: .headingUp, followPaused: false)
+        XCTAssertEqual(toggleToNorth, .toggle(to: .northUp))
+        XCTAssertTrue(toggleToNorth.didToggle)
+        XCTAssertTrue(toggleToNorth.resetHeadingToNorth)
+    }
+
+    func testPausedFollowCameraIsAFixedViewNotUserLocationFollow() {
+        let frozen = LiveMapCamera.pausedFollowCamera(center: here, heading: 275, distance: 1_200)
+        XCTAssertEqual(frozen, .course(center: here, heading: 275, distance: 1_200))
+        if case .followUser = frozen {
+            XCTFail("a paused pan must not leave MapKit in userLocation follow")
+        }
+        let bad = LiveMapCamera.pausedFollowCamera(center: here, heading: .nan, distance: 0)
+        XCTAssertEqual(bad, .course(center: here, heading: 0, distance: LiveMapCamera.distance(onFoot: false)))
     }
 }

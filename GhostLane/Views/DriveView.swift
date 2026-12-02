@@ -357,6 +357,9 @@ struct DriveView: View {
                 guard followArmed, coordinator.active != nil else { return }
                 let vehicle = coordinator.lastLocation.map { GeoPoint($0.coordinate) }
                 if LiveMapCamera.shouldPauseFollow(programmatic: false, cameraCenter: center, vehicle: vehicle) {
+                    // Freeze to a still camera so MapKit's userLocation follow does not pull
+                    // the map back. Goes through applyDriveCamera, the only writer.
+                    applyPausedFollow(from: context)
                     followPaused = true
                 }
             }
@@ -926,16 +929,16 @@ struct DriveView: View {
     /// North-up / Follow toggle for the live map (persisted). Both keep the map centered on you
     /// unless a user pan has paused follow. 44 pt target and the same circle and stroke as the
     /// More button and the stats card. The badge is N in North Up and F in Follow; it updates
-    /// immediately on switch. A tap also resumes follow and, when switching to North Up, resets
-    /// the heading to 0 so leftover Follow rotation is not kept.
+    /// immediately on switch. After a pan, the first tap only resumes the current mode; a later
+    /// tap switches. Switching to (or resuming) North Up resets the heading to 0.
     private var orientationButton: some View {
         Button {
-            let next = mapOrientation.toggled
-            mapHeadingUp = next.isHeadingUp
+            let action = MapOrientation.buttonAction(current: mapOrientation, followPaused: followPaused)
+            mapHeadingUp = action.orientation.isHeadingUp
             lastCourseHeading = nil
             followPaused = false
             followArmed = false
-            northUpNeedsHeadingReset = (next == .northUp)
+            northUpNeedsHeadingReset = action.resetHeadingToNorth
             pendingNorthUpFollow = false
             updateLiveCamera()
         } label: {
@@ -943,17 +946,23 @@ struct DriveView: View {
                 Text(mapOrientation.badge)
                     .font(.system(size: 10, weight: .heavy))
                     .foregroundStyle(mapOrientation.isHeadingUp ? Theme.accent : Theme.textPrimary)
+                    .accessibilityHidden(true)
                 Image(systemName: mapOrientation.systemImage)
-                    .font(.footnote.weight(.semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(mapOrientation.isHeadingUp ? Theme.accent : Theme.textPrimary)
+                    .accessibilityHidden(true)
             }
             .mapRoundButtonChrome()
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(AccessibilityID.mapOrientation)
-        .accessibilityLabel(mapOrientation.accessibilityLabel)
-        .accessibilityValue(mapOrientation.accessibilityValue)
-        .accessibilityHint(mapOrientation.accessibilityHint)
+        .accessibilityLabel(mapOrientation.accessibilityLabel(followPaused: followPaused))
+        .accessibilityValue(mapOrientation.accessibilityValue(followPaused: followPaused))
+        .accessibilityHint(mapOrientation.accessibilityHint(followPaused: followPaused))
+        .accessibilityShowsLargeContentViewer {
+            Label(mapOrientation.accessibilityValue(followPaused: followPaused),
+                  systemImage: mapOrientation.systemImage)
+        }
     }
 
     /// Points the live map camera per `LiveMapCamera.choose`. North-up and compass heading-up follow the user
@@ -1028,6 +1037,28 @@ struct DriveView: View {
     private func applyDriveCamera(_ position: MapCameraPosition) {
         programmaticCamera = true
         driveCamera = position
+    }
+
+    /// Replace a following `userLocation` camera with a still `.camera` at the current view
+    /// so MapKit stops tracking. Always goes through `applyDriveCamera`.
+    private func applyPausedFollow(from context: MapCameraUpdateContext) {
+        let cam = context.camera
+        let center = GeoPoint(latitude: cam.centerCoordinate.latitude,
+                              longitude: cam.centerCoordinate.longitude)
+        guard center.latitude.isFinite, center.longitude.isFinite,
+              cam.distance.isFinite, cam.distance > 0 else { return }
+        lastCameraCenter = center
+        if LiveMapCamera.shouldRecordDistance(previous: lastCameraDistance, new: cam.distance) {
+            lastCameraDistance = cam.distance
+        }
+        let frozen = LiveMapCamera.pausedFollowCamera(center: center, heading: cam.heading, distance: cam.distance)
+        if case .course(let c, let heading, let distance) = frozen {
+            applyDriveCamera(.camera(MapCamera(
+                centerCoordinate: CLLocationCoordinate2D(latitude: c.latitude, longitude: c.longitude),
+                distance: distance,
+                heading: heading,
+                pitch: cam.pitch.isFinite ? cam.pitch : 0)))
+        }
     }
 
     private var discardMenu: some View {

@@ -27,26 +27,71 @@ enum MapOrientation: Equatable, CaseIterable {
     /// filled north arrow with a line when the map turns with you.
     var systemImage: String { self == .northUp ? "location.north" : "location.north.line.fill" }
 
+    /// Visible letter above the direction arrow on the live-map orientation button (hidden from VoiceOver).
+    var badge: String { isHeadingUp ? "F" : "N" }
+
+    /// Short mode name, matching the badge: "Follow" or "North up".
+    var modeName: String { isHeadingUp ? "Follow" : "North up" }
+
+    /// VoiceOver / UI-test value of the current mode (not the action a tap will take).
+    var accessibilityValue: String { accessibilityValue(followPaused: false) }
+
+    func accessibilityValue(followPaused: Bool) -> String {
+        followPaused ? "\(modeName), paused" : modeName
+    }
+
     /// Names the current mode and what a tap does (VoiceOver reads the whole label).
-    var accessibilityLabel: String {
+    /// Uses "Follow" / "North up" to match the badge and value, not "heading up".
+    var accessibilityLabel: String { accessibilityLabel(followPaused: false) }
+
+    func accessibilityLabel(followPaused: Bool) -> String {
+        if followPaused {
+            return "Map \(accessibilityValue(followPaused: true)). Resume following"
+        }
         switch self {
-        case .northUp: return "Map north up. Switch to heading up"
-        case .headingUp: return "Map heading up. Switch to north up"
+        case .northUp: return "Map North up. Switch to Follow"
+        case .headingUp: return "Map Follow. Switch to North up"
         }
     }
 
-    var accessibilityHint: String {
+    var accessibilityHint: String { accessibilityHint(followPaused: false) }
+
+    func accessibilityHint(followPaused: Bool) -> String {
+        if followPaused {
+            return "Recenters on you and keeps the current North up or Follow mode"
+        }
         switch self {
         case .northUp: return "Turns the map so the direction you are going points up"
         case .headingUp: return "Keeps north at the top of the map"
         }
     }
 
-    /// Letter shown above the direction arrow on the live-map orientation button.
-    var badge: String { isHeadingUp ? "F" : "N" }
+    /// What a tap on the orientation button should do. After a pan, the first tap only
+    /// resumes the current mode (Apple Maps); a later tap switches North Up / Follow.
+    enum ButtonAction: Equatable {
+        /// Follow is paused: resume this mode, do not switch N/F.
+        case resume(MapOrientation)
+        /// Already following: switch to this mode.
+        case toggle(to: MapOrientation)
 
-    /// VoiceOver / UI-test value of the current mode (not the action a tap will take).
-    var accessibilityValue: String { isHeadingUp ? "Follow" : "North up" }
+        var orientation: MapOrientation {
+            switch self {
+            case .resume(let mode), .toggle(to: let mode): return mode
+            }
+        }
+
+        var didToggle: Bool {
+            if case .toggle = self { return true }
+            return false
+        }
+
+        /// Switching to, or resuming, North Up must write heading 0 so leftover rotation is cleared.
+        var resetHeadingToNorth: Bool { orientation == .northUp }
+    }
+
+    static func buttonAction(current: MapOrientation, followPaused: Bool) -> ButtonAction {
+        followPaused ? .resume(current) : .toggle(to: current.toggled)
+    }
 }
 
 /// What the live map camera should do. The view maps it to `MapCameraPosition`.
@@ -176,6 +221,15 @@ enum LiveMapCamera: Equatable {
         if forceHeadingReset { return true }
         if followPaused { return false }
         return reappliesOnFix || vehicleOffCamera
+    }
+
+    /// A still camera at the current view, used when a pan pauses follow so MapKit's
+    /// `userLocation` follow does not pull the map back. The live view maps this to
+    /// `.camera` through the same writer as every other camera update.
+    static func pausedFollowCamera(center: GeoPoint, heading: Double, distance: Double) -> LiveMapCamera {
+        let heading = heading.isFinite ? heading : 0
+        let distance = distance.isFinite && distance > 0 ? distance : Self.distance(onFoot: false)
+        return .course(center: center, heading: heading, distance: distance)
     }
 
     /// Recenter on the user (a pan, the tab returning, a toggle). The orientation comes back unchanged: a
