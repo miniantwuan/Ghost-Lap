@@ -300,4 +300,88 @@ final class MapOrientationTests: XCTestCase {
         XCTAssertTrue(LiveMapCamera.programmaticWriteExpired(writtenAt: lastFrame,
                                                              now: lastFrame.addingTimeInterval(1.5)))
     }
+
+    // MARK: Watchdog state machine (store run 6b1079c2: the view must never poll or self-retrigger)
+
+    /// Runs the view's sleep loop against a fake clock and returns how many checks it made.
+    private func checksUntilIdle(_ dog: inout ProgrammaticCameraWatchdog, start: Date,
+                                 framesAt frameOffsets: [TimeInterval] = []) -> Int {
+        var now = start
+        var checks = 0
+        var frames = frameOffsets.sorted()
+        while let delay = dog.nextCheckDelay(now: now) {
+            now = now.addingTimeInterval(delay)
+            while let f = frames.first, start.addingTimeInterval(f) <= now {
+                dog.noteFrame(at: start.addingTimeInterval(f))
+                frames.removeFirst()
+            }
+            checks += 1
+            if dog.isExpired(now: now) { dog.clear() }
+            if checks > 100 { return checks }
+        }
+        return checks
+    }
+
+    func testWatchdogIsIdleUntilAWriteAndIgnoresStrayFrames() {
+        var dog = ProgrammaticCameraWatchdog()
+        let t0 = Date(timeIntervalSince1970: 20_000)
+        XCTAssertFalse(dog.isActive)
+        XCTAssertNil(dog.nextCheckDelay(now: t0))
+        dog.noteFrame(at: t0)
+        XCTAssertFalse(dog.isActive, "a frame with no write must not open a window")
+        XCTAssertNil(dog.nextCheckDelay(now: t0.addingTimeInterval(1)))
+        XCTAssertEqual(dog.action(pendingNorthUpFollow: true, now: t0), .none)
+    }
+
+    func testWatchdogWithNoNewCallbackChecksOnceAndStops() {
+        var dog = ProgrammaticCameraWatchdog()
+        let t0 = Date(timeIntervalSince1970: 21_000)
+        dog.noteWrite(at: t0)
+        XCTAssertEqual(dog.nextCheckDelay(now: t0)!, 1.5, accuracy: 0.001)
+        XCTAssertEqual(checksUntilIdle(&dog, start: t0), 1, "one sleep, one check, then nothing is scheduled")
+        XCTAssertFalse(dog.isActive)
+        XCTAssertNil(dog.nextCheckDelay(now: t0.addingTimeInterval(60)))
+    }
+
+    func testWatchdogFramesExtendTheDeadlineButOnlyUpToTheHardLimit() {
+        var dog = ProgrammaticCameraWatchdog()
+        let t0 = Date(timeIntervalSince1970: 22_000)
+        dog.noteWrite(at: t0)
+        // A 2 s animation reporting every 0.5 s is not cleared at 1.5 s, and ends at the hard limit.
+        for i in 1...4 { dog.noteFrame(at: t0.addingTimeInterval(Double(i) * 0.5)) }
+        XCTAssertFalse(dog.isExpired(now: t0.addingTimeInterval(2.9)))
+        XCTAssertTrue(dog.isExpired(now: t0.addingTimeInterval(3.0)))
+        // Endless follow jitter (a frame every 0.1 s for a minute) still expires at the hard limit.
+        var jitter = ProgrammaticCameraWatchdog()
+        jitter.noteWrite(at: t0)
+        let frames = stride(from: 0.1, through: 60.0, by: 0.1).map { $0 }
+        let checks = checksUntilIdle(&jitter, start: t0, framesAt: frames)
+        XCTAssertFalse(jitter.isActive)
+        XCTAssertLessThanOrEqual(checks, 6, "bounded by the hard limit, not by the frame stream (\(checks))")
+        XCTAssertEqual(ProgrammaticCameraWatchdog.hardLimitSeconds, 3, accuracy: 0.001)
+    }
+
+    func testWatchdogNeverSchedulesAZeroDelaySpin() {
+        var dog = ProgrammaticCameraWatchdog()
+        let t0 = Date(timeIntervalSince1970: 23_000)
+        dog.noteWrite(at: t0)
+        // Long past the deadline and still active (the check has not run yet): a minimum sleep, not 0.
+        let late = dog.nextCheckDelay(now: t0.addingTimeInterval(30))!
+        XCTAssertGreaterThanOrEqual(late, ProgrammaticCameraWatchdog.minimumSleepSeconds)
+        XCTAssertEqual(dog.action(pendingNorthUpFollow: true, now: t0.addingTimeInterval(30)),
+                       .clear(applyPendingNorthUpFollow: true))
+    }
+
+    func testWatchdogClearAndEndStopTheTimer() {
+        var dog = ProgrammaticCameraWatchdog()
+        let t0 = Date(timeIntervalSince1970: 24_000)
+        dog.noteWrite(at: t0)
+        dog.clear()
+        XCTAssertNil(dog.nextCheckDelay(now: t0))
+        XCTAssertFalse(dog.isExpired(now: t0.addingTimeInterval(100)))
+        // A new write after a clear opens a fresh window.
+        dog.noteWrite(at: t0.addingTimeInterval(50))
+        XCTAssertFalse(dog.isExpired(now: t0.addingTimeInterval(51)))
+        XCTAssertTrue(dog.isExpired(now: t0.addingTimeInterval(51.5)))
+    }
 }

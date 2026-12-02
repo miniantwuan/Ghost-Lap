@@ -36,6 +36,9 @@ struct DriveView: View {
     /// animation). Stored off the SwiftUI @State graph so animation frames do not refresh
     /// the view. The watchdog fires 1.5 s after this last event if `.onEnd` never arrives (C4).
     @State private var programmaticWriteClock = ProgrammaticCameraWriteClock()
+    /// Counts programmatic writes. Keys the single-shot watchdog task so each write starts one
+    /// sleep loop that ends by itself (see `ProgrammaticCameraWatchdog`); nothing polls.
+    @State private var programmaticWriteSerial = 0
     /// Ignore "far from the vehicle" until the first programmatic camera has been applied, so the
     /// default wide camera does not pause follow at session start.
     @State private var followArmed = false
@@ -345,7 +348,7 @@ struct DriveView: View {
                 // camera animation longer than 1.5 s is not cleared early. The deadline is
                 // 1.5 s after the last programmatic callback (or the original write).
                 if LiveMapCamera.shouldBumpProgrammaticWatchdog(programmatic: programmaticCamera) {
-                    programmaticWriteClock.lastEvent = Date()
+                    programmaticWriteClock.watchdog.noteFrame(at: Date())
                 }
                 let distance = context.camera.distance
                 if LiveMapCamera.shouldRecordDistance(previous: lastCameraDistance, new: distance) {
@@ -361,7 +364,7 @@ struct DriveView: View {
                 recordLiveCamera(from: context)
                 let wasProgrammatic = programmaticCamera
                 programmaticCamera = false
-                programmaticWriteClock.lastEvent = nil
+                programmaticWriteClock.watchdog.clear()
                 if wasProgrammatic {
                     followArmed = true
                     // Wait until the heading-0 camera has settled before handing off to
@@ -426,6 +429,9 @@ struct DriveView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 4)
+                // `.contain` keeps this a container: without it the identifier below is applied to
+                // every child and replaces the orientation button's own identifier (test17).
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier(AccessibilityID.driveHUD)
                 Spacer(minLength: 0)
             }
@@ -467,13 +473,15 @@ struct DriveView: View {
                 updateLiveCamera()
             }
         }
-        .task(id: programmaticCamera) {
-            // Poll so a long programmatic animation can keep bumping lastEvent without
-            // restarting this task (and without a @State write on every frame).
-            guard programmaticCamera else { return }
-            while !Task.isCancelled, programmaticCamera {
-                let ns = UInt64(0.2 * 1_000_000_000)
-                try? await Task.sleep(nanoseconds: ns)
+        .task(id: programmaticWriteSerial) {
+            // One sleep loop per programmatic write. It sleeps to the watchdog's deadline,
+            // checks, and sleeps again only while a bumped deadline is still pending. It ends
+            // as soon as the watchdog is inactive, and is bounded by the hard limit, so it
+            // never polls or reschedules without a new write or frame.
+            while !Task.isCancelled,
+                  let delay = programmaticWriteClock.watchdog.nextCheckDelay(now: Date()) {
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                if Task.isCancelled { return }
                 clearStaleProgrammaticCameraIfNeeded()
             }
         }
@@ -1078,7 +1086,8 @@ struct DriveView: View {
     /// pause follow, and mid-drag frames are not frozen.
     private func applyDriveCamera(_ position: MapCameraPosition) {
         programmaticCamera = true
-        programmaticWriteClock.lastEvent = Date()
+        programmaticWriteClock.watchdog.noteWrite(at: Date())
+        programmaticWriteSerial &+= 1
         driveCamera = position
     }
 
@@ -1087,16 +1096,14 @@ struct DriveView: View {
     /// is the last write or programmatic `.continuous` callback, so a slow animation is
     /// not cleared 1.5 s after it began.
     private func clearStaleProgrammaticCameraIfNeeded() {
-        switch LiveMapCamera.programmaticWatchdogAction(
-            writtenAt: programmaticWriteClock.lastEvent,
-            pendingNorthUpFollow: pendingNorthUpFollow,
-            now: Date()
+        switch programmaticWriteClock.watchdog.action(
+            pendingNorthUpFollow: pendingNorthUpFollow, now: Date()
         ) {
         case .none:
             return
         case .clear(let applyPending):
             programmaticCamera = false
-            programmaticWriteClock.lastEvent = nil
+            programmaticWriteClock.watchdog.clear()
             followArmed = true
             if applyPending {
                 pendingNorthUpFollow = false

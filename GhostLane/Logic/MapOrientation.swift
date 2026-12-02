@@ -281,9 +281,65 @@ enum LiveMapCamera: Equatable {
     }
 }
 
-/// Holds the last programmatic camera event off the SwiftUI @State graph so a long
-/// animation can bump the 1.5 s watchdog on every `.continuous` frame without
-/// refreshing the view.
+/// Watchdog for a programmatic camera write whose `.onEnd` never arrives (C4).
+///
+/// A pure state machine so the view never polls. A write opens a window; programmatic
+/// `.continuous` frames extend it (a slow animation is not cleared early) but only up to
+/// `hardLimitSeconds` after the write, so continuous follow jitter cannot keep the flag
+/// alive forever. `nextCheckDelay` is nil whenever nothing is outstanding, so the view's
+/// single-shot sleep loop ends and nothing is rescheduled without a new write or frame.
+struct ProgrammaticCameraWatchdog: Equatable {
+    /// No programmatic flag may outlive its write by more than this, whatever the frames do.
+    static let hardLimitSeconds: TimeInterval = 3
+    /// Never sleep for less than this, so a due deadline cannot become a busy loop.
+    static let minimumSleepSeconds: TimeInterval = 0.05
+
+    private(set) var firstWrite: Date?
+    private(set) var lastEvent: Date?
+
+    var isActive: Bool { firstWrite != nil }
+
+    /// A new programmatic write (re)opens the window.
+    mutating func noteWrite(at now: Date) {
+        firstWrite = now
+        lastEvent = now
+    }
+
+    /// A programmatic `.continuous` frame. Ignored when nothing is outstanding.
+    mutating func noteFrame(at now: Date) {
+        guard isActive, let last = lastEvent, now > last else { return }
+        lastEvent = now
+    }
+
+    mutating func clear() {
+        firstWrite = nil
+        lastEvent = nil
+    }
+
+    private var deadline: Date? {
+        guard let firstWrite, let lastEvent else { return nil }
+        return min(lastEvent.addingTimeInterval(LiveMapCamera.programmaticWatchdogSeconds),
+                   firstWrite.addingTimeInterval(Self.hardLimitSeconds))
+    }
+
+    func isExpired(now: Date) -> Bool {
+        guard let deadline else { return false }
+        return now >= deadline
+    }
+
+    /// Seconds to sleep before the next check, or nil when no write is outstanding.
+    func nextCheckDelay(now: Date) -> TimeInterval? {
+        guard let deadline else { return nil }
+        return max(Self.minimumSleepSeconds, deadline.timeIntervalSince(now))
+    }
+
+    func action(pendingNorthUpFollow: Bool, now: Date) -> LiveMapCamera.ProgrammaticWatchdogAction {
+        isExpired(now: now) ? .clear(applyPendingNorthUpFollow: pendingNorthUpFollow) : .none
+    }
+}
+
+/// Holds the watchdog off the SwiftUI @State graph so each `.continuous` frame can bump it
+/// without refreshing the view.
 final class ProgrammaticCameraWriteClock {
-    var lastEvent: Date?
+    var watchdog = ProgrammaticCameraWatchdog()
 }
