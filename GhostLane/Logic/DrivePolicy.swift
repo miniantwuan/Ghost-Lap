@@ -109,6 +109,10 @@ struct DrivePolicy {
     /// The last GPS point must be within radius * this factor (but at least `minimumEndToleranceMeters`) of the destination.
     var endToleranceFactor: Double = 1.5
     var minimumEndToleranceMeters: Double = 150
+    /// Auto-stop arrival zone (m): never larger than the geofence, and capped so a 45 s
+    /// stop 375–900 m out (1.5× radius / `endTolerance`) cannot end the run early (F3).
+    /// `endTolerance` stays the save-match radius.
+    var maxArrivalRadius: Double = 150
     /// Average speed above this is not a car (m/s, about 157 mph).
     var maxPlausibleSpeed: Double = 70
 
@@ -224,6 +228,11 @@ struct DrivePolicy {
         max(route.radius * endToleranceFactor, minimumEndToleranceMeters)
     }
 
+    /// Tight auto-stop circle around the destination: `min(geofence radius, maxArrivalRadius)`.
+    func arrivalRadius(route: RouteGeometry) -> Double {
+        min(route.radius, maxArrivalRadius)
+    }
+
     // MARK: Running guard
 
     /// Called while a drive is in progress (on every GPS fix and on a timer).
@@ -313,19 +322,22 @@ struct DrivePolicy {
 
     // MARK: Arrival
 
-    /// True when the car is within the destination *save* tolerance (`endTolerance`, not only
-    /// the tighter geofence radius) AND finishing now would save the drive (long enough, far
-    /// enough, not a false pass). Using only `route.radius` after 0c1ca14 meant a car that
-    /// parked just past the 250 m circle never started the 45 s settle, so auto-stop never
-    /// fired. There is no fixed 3-minute rule: a short route finishes as soon as it is
-    /// really done, and an early pass-by of a long route does not.
+    /// True when the car is inside the tight auto-stop arrival zone AND finishing now would
+    /// save the drive (long enough, far enough, not a false pass). The arrival zone is
+    /// `arrivalRadius` (min of the geofence and 150 m), not `endTolerance`. Fixes worse than
+    /// `StartDetector.maxDecisionAccuracy` (30 m) are ignored. There is no fixed 3-minute
+    /// rule: a short route finishes as soon as it is really done, and an early pass-by of a
+    /// long route does not.
     /// - Parameter elapsed: seconds from the drive's start to `current`'s fix.
+    /// - Parameter accuracy: CoreLocation horizontal accuracy of `current` (meters). Nil skips the accuracy gate (unit tests).
     func hasArrived(elapsed: TimeInterval,
                     points: [BreadcrumbPoint],
                     current: GeoPoint?,
                     route: RouteGeometry,
-                    typicalDuration: TimeInterval?) -> Bool {
-        guard let current, route.end.distance(to: current) <= endTolerance(route: route) else { return false }
+                    typicalDuration: TimeInterval?,
+                    accuracy: Double? = nil) -> Bool {
+        if let accuracy, !StartDetector.isDecisionAccuracy(accuracy) { return false }
+        guard let current, route.end.distance(to: current) <= arrivalRadius(route: route) else { return false }
         var pts = points
         if pts.last.map({ $0.geo.distance(to: current) > 1 || $0.t < elapsed }) ?? true {
             pts.append(BreadcrumbPoint(lat: current.latitude, lon: current.longitude, t: elapsed))

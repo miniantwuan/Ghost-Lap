@@ -143,19 +143,32 @@ final class ReCheckFixesTests: XCTestCase {
         XCTAssertTrue(policy.hasArrived(elapsed: 1_100, points: pts, current: b, route: route, typicalDuration: nil))
     }
 
-    func testHasArrivedUsesTheSaveToleranceNotOnlyTheGeofence() {
-        // After 0c1ca14, hasArrived (then the tight 250 m geofence) had to be true before the
-        // 45 s settle. Parking just outside the circle but inside the save tolerance must
-        // still count, or an auto-drive never stops.
+    func testHasArrivedUsesATightZoneNotTheSaveTolerance() {
+        // F3: a 45 s stop anywhere inside 1.5× radius (375 m at r=250, 900 m at r=600)
+        // must not end the run. Auto-stop uses min(radius, 150 m); endTolerance stays the
+        // save-match radius.
         let pts = line(from: a, to: b, count: 30, over: 1_100)
-        let justOutside = north(300, of: b)
-        XCTAssertGreaterThan(b.distance(to: justOutside), route.radius)
-        XCTAssertLessThanOrEqual(b.distance(to: justOutside), policy.endTolerance(route: route))
-        XCTAssertTrue(policy.hasArrived(elapsed: 1_100, points: pts, current: justOutside,
+        XCTAssertEqual(policy.arrivalRadius(route: route), 150, accuracy: 0.001)
+        XCTAssertEqual(policy.endTolerance(route: route), 375, accuracy: 0.001)
+        XCTAssertTrue(policy.hasArrived(elapsed: 1_100, points: pts, current: b,
                                         route: route, typicalDuration: 1_200))
-        let tooFar = north(500, of: b)
-        XCTAssertFalse(policy.hasArrived(elapsed: 1_100, points: pts, current: tooFar,
+        XCTAssertTrue(policy.hasArrived(elapsed: 1_100, points: pts, current: north(100, of: b),
+                                        route: route, typicalDuration: 1_200))
+        let inSaveButNotArrival = north(200, of: b)
+        XCTAssertLessThanOrEqual(b.distance(to: inSaveButNotArrival), policy.endTolerance(route: route))
+        XCTAssertGreaterThan(b.distance(to: inSaveButNotArrival), policy.arrivalRadius(route: route))
+        XCTAssertFalse(policy.hasArrived(elapsed: 1_100, points: pts, current: inSaveButNotArrival,
                                          route: route, typicalDuration: 1_200))
+        let wide = RouteGeometry(start: a, end: b, radius: 600)
+        XCTAssertEqual(policy.arrivalRadius(route: wide), 150, accuracy: 0.001)
+        XCTAssertEqual(policy.endTolerance(route: wide), 900, accuracy: 0.001)
+        XCTAssertFalse(policy.hasArrived(elapsed: 1_100, points: pts, current: north(300, of: b),
+                                         route: wide, typicalDuration: 1_200))
+        XCTAssertFalse(policy.hasArrived(elapsed: 1_100, points: pts, current: b, route: route,
+                                         typicalDuration: 1_200, accuracy: 80),
+                       "fixes worse than 30 m do not decide auto-stop")
+        XCTAssertTrue(policy.hasArrived(elapsed: 1_100, points: pts, current: b, route: route,
+                                        typicalDuration: 1_200, accuracy: 25))
     }
 
     // MARK: H2 / T4: loop routes

@@ -287,6 +287,35 @@ final class StartDetectorTests: XCTestCase {
         XCTAssertTrue(d.isArmed(routes: [route], position: at(meters: 2000)))
         XCTAssertFalse(d.isArmed(routes: [route], position: at(meters: 5000)))
     }
+
+    func testPoorAccuracyFixDoesNotStartADrive() {
+        var d = StartDetector()
+        let now = Date()
+        XCTAssertFalse(d.update(routeID: id, route: route, position: at(meters: 10), now: now, accuracy: 20))
+        XCTAssertFalse(d.update(routeID: id, route: route, position: at(meters: 300), now: now, accuracy: 90),
+                       "a 90 m fix must not fire auto-start (F3 / F4)")
+        XCTAssertTrue(d.update(routeID: id, route: route, position: at(meters: 300), now: now, accuracy: 25))
+    }
+
+    func testAutoStopRequiresRearmAndCooldownBeforeTheNextStart() {
+        var d = StartDetector()
+        let t0 = Date()
+        XCTAssertFalse(d.update(routeID: id, route: route, position: at(meters: 10), now: t0, accuracy: 20))
+        XCTAssertTrue(d.update(routeID: id, route: route, position: at(meters: 300), now: t0, accuracy: 20))
+        d.noteAutoStop(at: t0)
+        XCTAssertFalse(d.allowsAutoStart(routeID: id, at: t0))
+        // Still parked at a reverse-route start: a 90 m jump must not start a new drive.
+        XCTAssertFalse(d.update(routeID: id, route: route, position: at(meters: 200), now: t0, accuracy: 20),
+                       "inside after auto-stop re-arms, does not start")
+        XCTAssertFalse(d.update(routeID: id, route: route, position: at(meters: 300), now: t0.addingTimeInterval(10),
+                                accuracy: 20),
+                       "cooldown has not elapsed")
+        let later = t0.addingTimeInterval(StartDetector.cooldownSeconds + 1)
+        XCTAssertTrue(d.allowsAutoStart(routeID: id, at: later), "re-armed and cooled down")
+        // After the failed mid-cooldown exit, inside was cleared: must see inside again, then leave.
+        XCTAssertFalse(d.update(routeID: id, route: route, position: at(meters: 200), now: later, accuracy: 20))
+        XCTAssertTrue(d.update(routeID: id, route: route, position: at(meters: 300), now: later, accuracy: 20))
+    }
 }
 
 final class ReportPolicyTests: XCTestCase {

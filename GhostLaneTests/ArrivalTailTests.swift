@@ -93,13 +93,42 @@ final class ArrivalTailTests: XCTestCase {
     }
 
     func testStillCrawlingDoesNotSettleOnPositionAlone() {
-        // Doppler says we are still moving: keep waiting even if the last points sit close together.
+        // A live fix that is still moving keeps the session running, even 45 s after the last
+        // stored breadcrumb (drive spacing can be quiet while the car is creeping).
         let pts = [
             point(t: 0, east: -80, speed: 12),
             point(t: 10, east: 20, speed: 8),
             point(t: 20, east: 25, speed: 8),
         ]
-        XCTAssertEqual(ArrivalTail.decision(points: pts, nowOffset: 20 + ArrivalTail.settleSeconds), .wait)
+        let live = point(t: 20 + ArrivalTail.settleSeconds, east: 30, speed: 8)
+        XCTAssertEqual(ArrivalTail.decision(points: pts, nowOffset: 20 + ArrivalTail.settleSeconds, live: live), .wait)
+    }
+
+    func testQuietPeriodAfterLastMovingBreadcrumbSettlesOnTheGuardTick() {
+        // F1 / sparse fixes: a run-guard tick with no new breadcrumbs still settles 45 s
+        // after the last moving stored point (a parked car often stores nothing more).
+        let pts = [
+            point(t: 0, east: -80, speed: 12),
+            point(t: 20, east: -20, speed: 3),
+        ]
+        XCTAssertEqual(ArrivalTail.decision(points: pts, nowOffset: 20 + 20), .wait)
+        let later = 20 + ArrivalTail.settleSeconds
+        guard case .finish(let arrival, let endIndex) = ArrivalTail.decision(points: pts, nowOffset: later) else {
+            return XCTFail("expected settle on wall-clock after the last moving breadcrumb")
+        }
+        XCTAssertEqual(arrival, 20, accuracy: 0.01)
+        XCTAssertEqual(endIndex, 1)
+    }
+
+    func testOverdueCapArrivalUsesTheLastMovingFixNotNow() {
+        // F2: even when the cap fires before settle completes, saved duration starts at the stop.
+        let pts = [
+            point(t: 0, east: -200, speed: 12),
+            point(t: 40, east: 0, speed: 4),
+        ]
+        let now: TimeInterval = 60  // 20 s parked, not yet 45
+        XCTAssertEqual(ArrivalTail.decision(points: pts, nowOffset: now), .wait)
+        XCTAssertEqual(ArrivalTail.arrivalOffset(points: pts, nowOffset: now), 40, accuracy: 0.01)
     }
 
     func testTrimDropsPointsAfterTheStop() {

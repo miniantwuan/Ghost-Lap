@@ -211,8 +211,10 @@ enum LiveMapCamera: Equatable {
     /// Policy: pan and zoom are allowed; rotation is not (the F/N button owns heading). A pan
     /// that moves the camera center more than `followPauseMeters` from the vehicle pauses
     /// follow until the orientation button is tapped or a session starts (auto or manual).
-    static func shouldPauseFollow(programmatic: Bool, cameraCenter: GeoPoint?, vehicle: GeoPoint?) -> Bool {
-        guard !programmatic else { return false }
+    /// Only a gesture `.onEnd` may pause: mid-drag frames and animated recenters must not (C1/C2).
+    static func shouldPauseFollow(programmatic: Bool, cameraCenter: GeoPoint?, vehicle: GeoPoint?,
+                                  isGestureEnd: Bool = true) -> Bool {
+        guard isGestureEnd, !programmatic else { return false }
         return vehicleOffCamera(center: cameraCenter, vehicle: vehicle)
     }
 

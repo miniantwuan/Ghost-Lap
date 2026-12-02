@@ -210,6 +210,12 @@ final class MapOrientationTests: XCTestCase {
                        "a camera we just wrote must not pause follow")
         XCTAssertTrue(LiveMapCamera.shouldPauseFollow(programmatic: false, cameraCenter: panned, vehicle: here),
                       "a user pan well away from the vehicle pauses follow")
+        XCTAssertFalse(LiveMapCamera.shouldPauseFollow(programmatic: false, cameraCenter: panned, vehicle: here,
+                                                       isGestureEnd: false),
+                       "mid-drag and animated frames must not pause follow (C1 / C2)")
+        XCTAssertFalse(LiveMapCamera.shouldPauseFollow(programmatic: true, cameraCenter: panned, vehicle: here,
+                                                       isGestureEnd: true),
+                       "an onEnd after a programmatic write must not pause")
         XCTAssertFalse(LiveMapCamera.shouldPauseFollow(programmatic: false,
                                                        cameraCenter: here.offset(east: 10, north: 0),
                                                        vehicle: here),

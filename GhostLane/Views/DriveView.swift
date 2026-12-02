@@ -332,9 +332,11 @@ struct DriveView: View {
             // Pan and zoom are on so the driver can look around; rotation is off (the F/N button
             // owns heading). A user pan pauses follow until that button is tapped.
             .onMapCameraChange(frequency: .continuous) { context in
-                // Only record a meaningful zoom change. A following userLocation camera jitters
-                // every frame; writing @State each time keeps the view (and any presented sheet)
-                // invalidating.
+                // Only record a meaningful zoom/center change. A following userLocation camera
+                // jitters every frame; writing @State each time keeps the view (and any presented
+                // sheet) invalidating. Do not pause or clear the programmatic flag here: an
+                // animated recenter sends many continuous callbacks (C1), and a mid-drag write
+                // would fight the finger (C2).
                 let distance = context.camera.distance
                 if LiveMapCamera.shouldRecordDistance(previous: lastCameraDistance, new: distance) {
                     lastCameraDistance = distance
@@ -344,10 +346,15 @@ struct DriveView: View {
                 if LiveMapCamera.shouldRecordCenter(previous: lastCameraCenter, new: center) {
                     lastCameraCenter = center
                 }
+            }
+            .onMapCameraChange(frequency: .onEnd) { context in
+                recordLiveCamera(from: context)
                 let wasProgrammatic = programmaticCamera
                 programmaticCamera = false
                 if wasProgrammatic {
                     followArmed = true
+                    // Wait until the heading-0 camera has settled before handing off to
+                    // userLocation follow (C3).
                     if pendingNorthUpFollow {
                         pendingNorthUpFollow = false
                         updateLiveCamera()
@@ -355,10 +362,13 @@ struct DriveView: View {
                     return
                 }
                 guard followArmed, coordinator.active != nil else { return }
+                let center = GeoPoint(latitude: context.camera.centerCoordinate.latitude,
+                                      longitude: context.camera.centerCoordinate.longitude)
                 let vehicle = coordinator.lastLocation.map { GeoPoint($0.coordinate) }
-                if LiveMapCamera.shouldPauseFollow(programmatic: false, cameraCenter: center, vehicle: vehicle) {
-                    // Freeze to a still camera so MapKit's userLocation follow does not pull
-                    // the map back. Goes through applyDriveCamera, the only writer.
+                if LiveMapCamera.shouldPauseFollow(programmatic: false, cameraCenter: center,
+                                                   vehicle: vehicle, isGestureEnd: true) {
+                    // Freeze only when the gesture ends, so MapKit's userLocation follow does
+                    // not pull the map back. Goes through applyDriveCamera, the only writer.
                     applyPausedFollow(from: context)
                     if !followPaused {
                         AccessibilityNotification.Announcement(MapOrientation.followPausedAnnouncement).post()
@@ -1041,10 +1051,23 @@ struct DriveView: View {
         }
     }
 
-    /// Mark the next camera callback as programmatic so follow itself does not pause follow.
+    /// Mark camera writes as programmatic until `.onEnd` so an animated recenter does not
+    /// pause follow, and mid-drag frames are not frozen.
     private func applyDriveCamera(_ position: MapCameraPosition) {
         programmaticCamera = true
         driveCamera = position
+    }
+
+    private func recordLiveCamera(from context: MapCameraUpdateContext) {
+        let distance = context.camera.distance
+        if LiveMapCamera.shouldRecordDistance(previous: lastCameraDistance, new: distance) {
+            lastCameraDistance = distance
+        }
+        let center = GeoPoint(latitude: context.camera.centerCoordinate.latitude,
+                              longitude: context.camera.centerCoordinate.longitude)
+        if LiveMapCamera.shouldRecordCenter(previous: lastCameraCenter, new: center) {
+            lastCameraCenter = center
+        }
     }
 
     /// Replace a following `userLocation` camera with a still `.camera` at the current view

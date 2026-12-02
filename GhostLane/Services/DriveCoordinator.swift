@@ -609,6 +609,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     func startDrive(route: SavedRoute, auto: Bool, at date: Date = Date(), startPoint: GeoPoint? = nil,
                     mode: ActivityMode? = nil) {
         guard active == nil else { return }
+        // Auto-start only after the post-stop cooldown and a good inside re-arm (F4).
+        if auto, !startDetector.allowsAutoStart(routeID: route.id, at: date) { return }
         var runMode = mode.map { $0.isSelectable ? $0 : .drive } ?? selectedMode
         // A track is always timed in track mode; track mode needs a track (an auto-start on a commute is a drive).
         if route.isTrack {
@@ -1083,6 +1085,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
 
     /// Clears everything about the drive in progress (shared by save and cancel).
     private func endActiveDriveState() {
+        // Any session end (auto or manual) starts the auto-start cooldown and re-arm, so a
+        // noisy fix at a reverse-route start cannot immediately begin a new drive (F4).
+        startDetector.noteAutoStop(at: Date())
         guardTask?.cancel()
         guardTask = nil
         backgroundedAt = nil
@@ -1144,15 +1149,17 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         case .cancel(let why): cancelDrive(reason: why)
         case .finishAtDestination:
             // Overdue but at the destination: save now, even if the stop has not fully settled.
-            let arrival = lastFixDate ?? now
-            if case .finish(let arrivalOffset, let endIndex) = ArrivalTail.decision(
-                points: state.points, nowOffset: max(0, arrival.timeIntervalSince(state.startedAt))
+            // Arrival is when the car went still / the last moving fix, not the latest parked
+            // lastFixDate, so the saved duration does not include the parked tail (F2).
+            let nowOffset = max(0, now.timeIntervalSince(state.startedAt))
+            let arrivalOffset = ArrivalTail.arrivalOffset(points: state.points, nowOffset: nowOffset,
+                                                          live: state.tail)
+            if case .finish(_, let endIndex) = ArrivalTail.decision(
+                points: state.points, nowOffset: nowOffset, live: state.tail
             ) {
                 trimActiveTrack(to: endIndex)
-                finishDrive(arrival: state.startedAt.addingTimeInterval(arrivalOffset))
-            } else {
-                finishDrive(arrival: arrival)
             }
+            finishDrive(arrival: state.startedAt.addingTimeInterval(arrivalOffset))
         }
     }
 
@@ -1574,7 +1581,10 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             let here = GeoPoint(latest.coordinate)
             var startedRoute: UUID?
             for r in armedRoutes {
-                if startDetector.update(routeID: r.id, route: r.geometry, position: here), startedRoute == nil {
+                // Ignore fixes worse than 30 m when deciding start (F3 half-mile / F4).
+                if startDetector.update(routeID: r.id, route: r.geometry, position: here,
+                                        now: now, accuracy: latest.horizontalAccuracy),
+                   startedRoute == nil {
                     startedRoute = r.id
                 }
             }
@@ -1874,14 +1884,16 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     private func finishIfSettled(state: ActiveDriveState, route: SavedRoute,
                                  typical: TimeInterval?, now: Date) -> Bool {
         let here = lastLocation.map { GeoPoint($0.coordinate) }
+        let accuracy = lastLocation.map { $0.horizontalAccuracy }
         let fixTime = lastFixDate ?? now
         let elapsed = max(0, fixTime.timeIntervalSince(state.startedAt))
         guard policy.hasArrived(elapsed: elapsed, points: state.points, current: here,
-                                route: route.geometry, typicalDuration: typical) else {
+                                route: route.geometry, typicalDuration: typical,
+                                accuracy: accuracy) else {
             return false
         }
         let nowOffset = max(elapsed, now.timeIntervalSince(state.startedAt))
-        switch ArrivalTail.decision(points: state.points, nowOffset: nowOffset) {
+        switch ArrivalTail.decision(points: state.points, nowOffset: nowOffset, live: state.tail) {
         case .wait:
             return false
         case .finish(let arrivalOffset, let endIndex):
@@ -1901,7 +1913,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         // Auto-start only while the app is open: nothing starts tracking from the background.
         guard regionID.hasPrefix(Self.startPrefix), active == nil, isForeground,
               let id = UUID(uuidString: String(regionID.dropFirst(Self.startPrefix.count))),
-              let route = fetchRoute(id: id) else { return }
+              let route = fetchRoute(id: id),
+              startDetector.allowsAutoStart(routeID: id) else { return }
         startDrive(route: route, auto: true)
     }
 
