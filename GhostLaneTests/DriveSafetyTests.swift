@@ -158,15 +158,22 @@ final class DriveSafetyTests: XCTestCase {
         XCTAssertEqual(GhostDeltaStyle.state(-0.5), .ahead)
     }
 
-    func testStopWhileMovingOnlyASaveIsInstant() {
+    /// Dec 2026 (Anthony): Stop works at any speed, after a quick "End drive?" confirm while moving.
+    /// Replaces the old "only a save is instant while moving" rule (the .blockedMoving case is gone).
+    /// The Save anyway / Discard dialog still never opens while moving (R4-L5): a confirmed stop
+    /// that would ask is saved anyway instead.
+    func testStopWorksAtAnySpeedAfterAConfirm() {
         let offer = StopDecision.offerSaveAnyway(.didNotReachDestination)
-        XCTAssertEqual(DriveSafety.stopAction(offer, moving: true), .blockedMoving)
+        XCTAssertEqual(DriveSafety.stopAction(offer, moving: true), .saveAnywayNow)
         XCTAssertEqual(DriveSafety.stopAction(offer, moving: false), .showOffer)
         XCTAssertEqual(DriveSafety.stopAction(.save, moving: true), .finishNow)
-        XCTAssertEqual(DriveSafety.stopAction(.discard(.noTrack), moving: true), .blockedMoving)   // R4-L5
-        XCTAssertEqual(DriveSafety.stopAction(.discard(.impossiblyFast), moving: true), .blockedMoving)
-        XCTAssertEqual(DriveSafety.stopAction(.discard(.tooShort), moving: true), .blockedMoving)
+        XCTAssertEqual(DriveSafety.stopAction(.discard(.noTrack), moving: true), .finishNow)
+        XCTAssertEqual(DriveSafety.stopAction(.discard(.impossiblyFast), moving: true), .finishNow)
+        XCTAssertEqual(DriveSafety.stopAction(.discard(.tooShort), moving: true), .finishNow)
         XCTAssertEqual(DriveSafety.stopAction(.discard(.tooShort), moving: false), .finishNow)
+        XCTAssertTrue(DriveSafety.stopNeedsConfirm(moving: true, confirmed: false))
+        XCTAssertFalse(DriveSafety.stopNeedsConfirm(moving: true, confirmed: true))
+        XCTAssertFalse(DriveSafety.stopNeedsConfirm(moving: false, confirmed: false))
         XCTAssertTrue(DriveSafety.pullOverToStopMessage(for: .drive).hasPrefix("Pull over"))
         XCTAssertTrue(DriveSafety.pullOverToStopMessage(for: .walk).hasPrefix("Stop when it's safe"))
     }

@@ -107,6 +107,14 @@ struct DriveView: View {
             // HUD sit in the content area below the bar (the bar is not hidden, and there is no custom title row),
             // so the live stats card and the idle cards cannot cover the gear or the title.
             .settingsGearToolbar()
+            .confirmationDialog(SessionNoun.endThis(sessionMode),
+                                isPresented: Binding(get: { coordinator.stopConfirmPending && coordinator.active != nil },
+                                                     set: { if !$0 { coordinator.stopConfirmPending = false } }),
+                                titleVisibility: .visible) {
+                // Stop while moving: a quick confirm so a bump cannot end the run. No destructive (red) role.
+                Button(SessionNoun.end(sessionMode)) { coordinator.requestStop(confirmed: true) }
+                Button(SessionNoun.keepGoing(sessionMode), role: .cancel) { coordinator.stopConfirmPending = false }
+            }
             .sheet(isPresented: $showingNewRoute) {
                 RouteEditorView(route: nil)
             }

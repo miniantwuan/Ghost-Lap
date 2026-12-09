@@ -4,7 +4,8 @@ import Foundation
 /// position goes from inside a route's start circle to outside it. Pure logic so it can be unit tested.
 ///
 /// It only reacts to a real inside-to-outside move seen while the app is open. Opening the app already
-/// outside the circle never starts a drive.
+/// outside the circle never starts a drive, and opening it inside never does either: `observe` needs
+/// two consecutive good (≤30 m), fresh fixes beyond r+75 m after an exit edge.
 ///
 /// After an auto-stop, `noteAutoStop` starts a cooldown and requires a good-accuracy re-arm
 /// (a fix inside the start circle) before another auto-start can fire, so one 90 m GPS jump
@@ -21,16 +22,33 @@ struct StartDetector {
     static let maxDecisionAccuracy: Double = 30
     /// Seconds after an auto-stop before a new auto-start may fire.
     static let cooldownSeconds: TimeInterval = 180
-    /// After a start-region exit with no recent ≤30 m fix, wait this long for a confirming
-    /// good-accuracy fix beyond r+25 (the path backfill still starts at first motion).
-    /// If none arrives, start anyway so a garage start is not blocked (F6).
-    static let regionExitConfirmTimeout: TimeInterval = 20
+    /// A start needs real movement out of the circle: confirming fixes must be at least this far
+    /// beyond the start radius (r+75 m), so opening the app at home leaves time to switch routes.
+    static let startConfirmMeters: Double = 75
+    /// Consecutive good, fresh fixes beyond r+75 that confirm a start (GPS backup and region exit).
+    static let requiredConfirmingFixes = 2
+    /// A fix older than this (seconds, against the wall clock) never decides a start, so a cached
+    /// CoreLocation fix delivered at launch cannot look like a move out of the circle.
+    static let maxStartFixAge: TimeInterval = 5
+    /// After a start-region exit, how long the detector waits for confirming fixes. When it runs out,
+    /// the exit is dropped. It NEVER starts on timeout: a launch-time or noisy exit at home with weak
+    /// GPS caused the TestFlight false start (the old 20 s "start anyway" garage fallback).
+    static let regionExitConfirmWindow: TimeInterval = 300
 
     private var inside: [UUID: Bool] = [:]
     private var cooldownUntil: Date?
     /// After `noteAutoStop`, each route must see a good inside fix before its next exit can start a drive.
     private var needsRearm = false
     private var rearmed: Set<UUID> = []
+    /// Consecutive confirming fixes beyond r+75 per route, after an exit edge (GPS or region).
+    private var confirmations: [UUID: Int] = [:]
+    /// Routes whose start circle the GPS backup saw left (beyond r+25 after a good inside fix);
+    /// they wait for confirming fixes beyond r+75.
+    private var leftByGPS: Set<UUID> = []
+    /// Start-region exits waiting for confirming fixes, with when each one lapses.
+    private var regionExits: [UUID: Date] = [:]
+    /// Fixes timestamped before this (the app opening or tracking restarting) never decide a start.
+    private var notBefore: Date?
 
     init() {}
 
@@ -67,6 +85,81 @@ struct StartDetector {
         return false
     }
 
+    /// The app was opened (cold launch or back from the background): only fixes from now on may
+    /// decide a start, and "inside" must be seen again with a fresh good fix. Inside state, exit edges
+    /// and region exits from before are dropped, so a phone that was last seen at home and is opened
+    /// elsewhere (or a cached fix at launch) cannot look like a move out of the circle. The cooldown
+    /// and re-arm after a session are kept.
+    mutating func noteLaunch(at now: Date) {
+        notBefore = now
+        inside = [:]
+        confirmations = [:]
+        leftByGPS = []
+        regionExits = [:]
+    }
+
+    /// Good accuracy (≤30 m), timestamped after `noteLaunch`, and at most `maxStartFixAge` old.
+    func isFreshDecisionFix(accuracy: Double, timestamp: Date, now: Date) -> Bool {
+        guard Self.isDecisionAccuracy(accuracy) else { return false }
+        if let notBefore, timestamp < notBefore { return false }
+        let age = now.timeIntervalSince(timestamp)
+        return age <= Self.maxStartFixAge && age >= -Self.maxStartFixAge
+    }
+
+    /// Production auto-start (GPS backup and region exit). Feed every fix while the app is open.
+    /// Returns true once, when this route should start now.
+    ///
+    /// A start needs, in order: an exit edge (a good inside fix then a good fix beyond r+25, or an
+    /// iOS start-region exit), then `requiredConfirmingFixes` consecutive good, fresh fixes beyond
+    /// r+75. Opening the app inside the circle can never start a drive: poor, cached or launch-time
+    /// fixes are ignored, and a fix back inside r+75 resets the count.
+    mutating func observe(routeID: UUID, route: RouteGeometry, position: GeoPoint,
+                          accuracy: Double, timestamp: Date, now: Date) -> Bool {
+        guard isFreshDecisionFix(accuracy: accuracy, timestamp: timestamp, now: now) else { return false }
+        if let lapse = regionExits[routeID], now >= lapse {
+            regionExits[routeID] = nil
+        }
+        if update(routeID: routeID, route: route, position: position, now: now, accuracy: accuracy) {
+            leftByGPS.insert(routeID)
+        }
+        let d = route.start.distance(to: position)
+        let pending = leftByGPS.contains(routeID) || regionExits[routeID] != nil
+        guard pending, d > route.radius + Self.startConfirmMeters else {
+            confirmations[routeID] = 0
+            if d <= route.radius { leftByGPS.remove(routeID) }
+            return false
+        }
+        let viaGPS = leftByGPS.contains(routeID)
+        let allowed = viaGPS || allowsRegionExitStart(routeID: routeID, at: now)
+        guard allowed else {
+            confirmations[routeID] = 0
+            return false
+        }
+        let count = (confirmations[routeID] ?? 0) + 1
+        confirmations[routeID] = count
+        guard count >= Self.requiredConfirmingFixes else { return false }
+        confirmations[routeID] = 0
+        leftByGPS.remove(routeID)
+        regionExits[routeID] = nil
+        inside[routeID] = false
+        return true
+    }
+
+    /// An iOS start-region exit (app open). It never starts a drive by itself: it only opens a
+    /// `regionExitConfirmWindow` in which `observe` may start on confirming fixes beyond r+75
+    /// (the garage case: GPS was too weak inside, the first good fixes are already well outside).
+    mutating func noteRegionExit(routeID: UUID, at now: Date) {
+        guard allowsRegionExitStart(routeID: routeID, at: now) else { return }
+        regionExits[routeID] = now.addingTimeInterval(Self.regionExitConfirmWindow)
+        confirmations[routeID] = 0
+    }
+
+    /// True while a region exit is waiting for confirming fixes.
+    func hasPendingRegionExit(routeID: UUID, at now: Date) -> Bool {
+        guard let lapse = regionExits[routeID] else { return false }
+        return now < lapse
+    }
+
     /// True when a GPS-backup auto-start is allowed for this route (cooldown elapsed and,
     /// after a session end, a re-arm for this route). Region exit after the cooldown may
     /// start without re-arm; see `allowsRegionExitStart`.
@@ -98,28 +191,6 @@ struct StartDetector {
         if needsRearm { rearmed.insert(routeID) }
     }
 
-    /// How to treat a deferred region-exit start once a new fix (or the timeout) arrives.
-    enum RegionExitConfirmDecision: Equatable {
-        /// Start now: a good-accuracy fix is already beyond r+25, or the timeout elapsed
-        /// with only poor or missing GPS (garage fallback).
-        case start
-        /// A good-accuracy fix is still inside r+25: drop the pending start.
-        case cancel
-        /// Keep waiting for a good outside fix or the timeout.
-        case wait
-    }
-
-    /// - Parameter position: current fix, if any. `nil` / non-decision accuracy waits until
-    ///   `timeoutAt`, then starts (garage). A good inside fix cancels.
-    func confirmDeferredRegionExit(route: RouteGeometry, now: Date, timeoutAt: Date,
-                                   position: GeoPoint?, accuracy: Double?) -> RegionExitConfirmDecision {
-        if let position, let accuracy, Self.isDecisionAccuracy(accuracy) {
-            return isConfirmedOutside(route: route, position: position, accuracy: accuracy) ? .start : .cancel
-        }
-        if now >= timeoutAt { return .start }
-        return .wait
-    }
-
     /// A recent, good-accuracy fix (≤30 m) confirms a region-exit start only when it is
     /// beyond r+25 m. Used to ignore a noisy geofence exit while the driver is still
     /// inside the start circle (half-mile starts). Fixes worse than 30 m do not confirm
@@ -136,11 +207,19 @@ struct StartDetector {
         needsRearm = true
         rearmed = []
         inside = [:]
+        confirmations = [:]
+        leftByGPS = []
+        regionExits = [:]
     }
 
     /// A drive for this route began some other way (manual Start, geofence exit). Mark the start circle as already left,
     /// so the first fix at the destination afterwards cannot look like "just left the start".
-    mutating func markStarted(routeID: UUID) { inside[routeID] = false }
+    mutating func markStarted(routeID: UUID) {
+        inside[routeID] = false
+        confirmations[routeID] = 0
+        leftByGPS.remove(routeID)
+        regionExits[routeID] = nil
+    }
 
     /// Forget what we knew (call when routes change or tracking restarts).
     mutating func reset() {
@@ -148,6 +227,9 @@ struct StartDetector {
         cooldownUntil = nil
         needsRearm = false
         rearmed = []
+        confirmations = [:]
+        leftByGPS = []
+        regionExits = [:]
     }
 
     /// True if some route start is near enough that a drive could begin soon (or there is no fix yet).

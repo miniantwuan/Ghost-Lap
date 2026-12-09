@@ -1,8 +1,13 @@
 import Foundation
 
-/// Where an auto-stopped session should end: at the last real stop, not at the destination
-/// geofence entry (~250 m earlier). Pure Foundation so Linux tests can drive it.
+/// Where an auto-stopped session should end. Pure Foundation so Linux tests can drive it.
 ///
+/// Auto-stop (Dec 2026): the run ends at the first good (≤30 m) fix inside the arrival area
+/// (`DrivePolicy.arrivalRadius`, min of the geofence and 150 m), at that fix's time
+/// (`crossingFinish`). The 45 s settle below is no longer the trigger; `decision` and
+/// `arrivalOffset` remain only for the overdue-cap backstop in `runGuard`.
+///
+/// Earlier rule (kept for the backstop):
 /// After `DrivePolicy.hasArrived` is true (the car is in the tight arrival zone and the
 /// run would save), keep recording until the car has been stationary for `settleSeconds`.
 /// Trailing GPS jitter around the parked position is dropped; the End flag sits on the
@@ -144,6 +149,15 @@ enum ArrivalTail {
             if let live, !isMoving(live, previous: points.last) { return live.t }
             return points.last?.t ?? nowOffset
         }
+    }
+
+    /// Auto-stop at the arrival crossing: finish at `crossingOffset` (the good fix inside the arrival
+    /// area), keeping stored breadcrumbs up to that time. Waits only when the crossing time is not
+    /// finite or negative.
+    static func crossingFinish(points: [BreadcrumbPoint], crossingOffset: TimeInterval) -> Decision {
+        guard crossingOffset.isFinite, crossingOffset >= 0 else { return .wait }
+        let endIndex = points.lastIndex { $0.t <= crossingOffset } ?? (points.count - 1)
+        return .finish(arrivalOffset: crossingOffset, endIndex: endIndex)
     }
 
     /// The recorded path up to and including the stop, with trailing jitter removed.

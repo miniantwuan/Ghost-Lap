@@ -48,6 +48,11 @@ enum SessionNoun {
 
     static func discardEllipsis(_ mode: ActivityMode) -> String { "Discard \(singular(mode))..." }
 
+    /// Title of the quick confirm when Stop is tapped while moving.
+    static func endThis(_ mode: ActivityMode) -> String { "End \(singular(mode))?" }
+
+    static func end(_ mode: ActivityMode) -> String { "End \(singular(mode))" }
+
     static func keepGoing(_ mode: ActivityMode) -> String {
         switch mode {
         case .drive: return "Keep driving"

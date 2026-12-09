@@ -351,26 +351,28 @@ final class StartDetectorTests: XCTestCase {
         XCTAssertTrue(d.isConfirmedOutside(route: route, position: at(meters: 400), accuracy: 30))
     }
 
-    func testDeferredRegionExitWaitsThenStartsOrCancels() {
-        let d = StartDetector()
+    /// Replaces the old 20 s "start anyway" garage fallback (TestFlight false start at home): a region
+    /// exit with no good fix never starts; only two fresh ≤30 m fixes beyond r+75 do.
+    func testRegionExitNeverStartsOnTimeoutOnlyOnConfirmingFixes() {
+        var d = StartDetector()
         let t0 = Date(timeIntervalSince1970: 4_000_000)
-        let timeout = t0.addingTimeInterval(StartDetector.regionExitConfirmTimeout)
-        XCTAssertEqual(StartDetector.regionExitConfirmTimeout, 20, accuracy: 0.001)
-
-        // Poor GPS before the timeout: wait (do not start a half-mile-early drive).
-        XCTAssertEqual(d.confirmDeferredRegionExit(route: route, now: t0.addingTimeInterval(5), timeoutAt: timeout,
-                                                   position: at(meters: 400), accuracy: 50), .wait)
-        // No fix yet: wait, then start at timeout (garage fallback).
-        XCTAssertEqual(d.confirmDeferredRegionExit(route: route, now: t0.addingTimeInterval(10), timeoutAt: timeout,
-                                                   position: nil, accuracy: nil), .wait)
-        XCTAssertEqual(d.confirmDeferredRegionExit(route: route, now: timeout, timeoutAt: timeout,
-                                                   position: at(meters: 10), accuracy: 50), .start)
-        // A good fix beyond r+25 starts immediately.
-        XCTAssertEqual(d.confirmDeferredRegionExit(route: route, now: t0.addingTimeInterval(1), timeoutAt: timeout,
-                                                   position: at(meters: 300), accuracy: 10), .start)
-        // A good fix still inside r+25 cancels (late noisy exit while parked).
-        XCTAssertEqual(d.confirmDeferredRegionExit(route: route, now: t0.addingTimeInterval(1), timeoutAt: timeout,
-                                                   position: at(meters: 200), accuracy: 10), .cancel)
+        d.noteLaunch(at: t0)
+        d.noteRegionExit(routeID: id, at: t0)
+        // Poor GPS, then nothing, for longer than the old 20 s timeout: no start.
+        XCTAssertFalse(d.observe(routeID: id, route: route, position: at(meters: 400), accuracy: 50,
+                                 timestamp: t0.addingTimeInterval(5), now: t0.addingTimeInterval(5)))
+        XCTAssertFalse(d.observe(routeID: id, route: route, position: at(meters: 10), accuracy: 65,
+                                 timestamp: t0.addingTimeInterval(25), now: t0.addingTimeInterval(25)))
+        // Good fixes beyond r+25 but not r+75 do not start.
+        XCTAssertFalse(d.observe(routeID: id, route: route, position: at(meters: 300), accuracy: 10,
+                                 timestamp: t0.addingTimeInterval(30), now: t0.addingTimeInterval(30)))
+        XCTAssertFalse(d.observe(routeID: id, route: route, position: at(meters: 320), accuracy: 10,
+                                 timestamp: t0.addingTimeInterval(31), now: t0.addingTimeInterval(31)))
+        // Two consecutive good fixes beyond r+75 (garage: first good fixes already well outside).
+        XCTAssertFalse(d.observe(routeID: id, route: route, position: at(meters: 340), accuracy: 10,
+                                 timestamp: t0.addingTimeInterval(33), now: t0.addingTimeInterval(33)))
+        XCTAssertTrue(d.observe(routeID: id, route: route, position: at(meters: 360), accuracy: 10,
+                                timestamp: t0.addingTimeInterval(34), now: t0.addingTimeInterval(34)))
     }
 }
 

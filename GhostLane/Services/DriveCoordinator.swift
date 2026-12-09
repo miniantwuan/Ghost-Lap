@@ -90,6 +90,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     private(set) var reportNotice: ReportNotice?
     /// Set after a manual Stop that did not reach the destination.
     private(set) var stopOffer: StopOffer?
+    /// Stop was tapped while moving: the Drive tab asks "End drive?" (End / Keep driving).
+    var stopConfirmPending = false
     /// A saved run waiting for "Save as new route" (or Discard / Keep). Re-offered on launch for a free drive that
     /// was never filed (a run with no route).
     private(set) var pendingNewRoute: NewRouteOffer?
@@ -142,9 +144,6 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     @ObservationIgnored private var lastFixDate: Date?
     @ObservationIgnored private var guardTask: Task<Void, Never>?
     @ObservationIgnored private var startDetector = StartDetector()
-    /// A start-region exit after the cooldown that is waiting for a ≤30 m confirming
-    /// fix beyond r+25, or for `StartDetector.regionExitConfirmTimeout`.
-    @ObservationIgnored private var pendingRegionExit: (routeID: UUID, timeoutAt: Date)?
     /// Recent accurate fixes while the app is open and idle, used to backfill an auto-start path.
     @ObservationIgnored private var startFixBuffer = AutoStartBackfill.Buffer()
     @ObservationIgnored private var armedRoutes: [(id: UUID, geometry: RouteGeometry)] = []
@@ -300,10 +299,12 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     /// never the ghost). More than 5 min with no fixes: the drive ends and nothing is saved.
     func setPresence(_ presence: AppPresence, now: Date = Date()) {
         let foreground = presence != .background
+        let wasForeground = isForeground
         isForeground = foreground
-        if !foreground {
-            // Auto-start only while the app is open: drop a deferred region-exit start.
-            pendingRegionExit = nil
+        if foreground, !wasForeground {
+            // Opening the app (cold launch or back from the background) never starts a drive by
+            // itself: cached fixes, the last inside state and any region exit from before are dropped.
+            startDetector.noteLaunch(at: now)
         }
         if foreground {
             authorization = manager.authorizationStatus
@@ -645,7 +646,6 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             return
         }
         statusMessage = nil
-        pendingRegionExit = nil
         let recent = lastLocation.flatMap { loc -> GeoPoint? in
             abs(loc.timestamp.timeIntervalSince(date)) < 30 ? GeoPoint(loc.coordinate) : nil
         }
@@ -939,7 +939,13 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
 
     /// The Stop button. A drive that looks real is saved; one stopped away from the destination asks first
     /// (`stopOffer`: Save anyway / Discard / Keep driving); one that cannot be saved is discarded with the reason.
-    func requestStop() {
+    func requestStop(confirmed: Bool = false) {
+        // Stop works at any speed. Moving: ask "End drive?" first (the Drive tab shows it).
+        if active != nil, DriveSafety.stopNeedsConfirm(moving: isMovingNow, confirmed: confirmed) {
+            stopConfirmPending = true
+            return
+        }
+        stopConfirmPending = false
         if active?.waitingForStart == true {
             // Not a timed run yet: Stop discards immediately, even if the car is moving toward A.
             _ = cancelDrive(byUser: false)
@@ -983,9 +989,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
                 }
                 stopOffer = offer
             }
-        case .blockedMoving:
-            // The "Save anyway?" dialog has a Discard button, so it waits until the car has stopped.
-            reportNotice = ReportNotice(kind: .refused, message: DriveSafety.pullOverToStopMessage(for: state.mode))
+        case .saveAnywayNow:
+            // Confirmed while moving: keep the run (History, not a ghost) instead of a dialog with Discard.
+            finishDrive(arrival: now, forceSave: true)
         }
     }
 
@@ -1111,6 +1117,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         guardTask = nil
         backgroundedAt = nil
         stopOffer = nil
+        stopConfirmPending = false
         pendingFinish = nil
         pendingFinishFix = nil
         active = nil
@@ -1600,21 +1607,25 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             let here = GeoPoint(latest.coordinate)
             var startedRoute: UUID?
             for r in armedRoutes {
-                // Ignore fixes worse than 30 m when deciding start (F3 half-mile / F4).
-                if startDetector.update(routeID: r.id, route: r.geometry, position: here,
-                                        now: now, accuracy: latest.horizontalAccuracy),
+                // A start needs an exit edge, then two consecutive fresh, ≤30 m fixes beyond r+75
+                // (`StartDetector.observe`). Poor, cached and launch-time fixes never decide.
+                if startDetector.observe(routeID: r.id, route: r.geometry, position: here,
+                                         accuracy: latest.horizontalAccuracy, timestamp: latest.timestamp,
+                                         now: now),
                    startedRoute == nil {
                     startedRoute = r.id
                 }
             }
             if active == nil, let id = startedRoute, let route = fetchRoute(id: id) {
                 // Sub-second start: the moment the path left the start circle, between two accepted fixes.
+                // The confirming fixes are past r+75, so this is usually from the backfill buffer.
                 let leftStart = CrossingInterpolator.firstCircleExit(along: crossingFixes,
                                                                      center: route.geometry.start,
                                                                      radius: route.geometry.radius)
-                startDrive(route: route, auto: true, at: leftStart?.time ?? Date(), startPoint: leftStart?.point)
+                let allowRegion = !startDetector.allowsAutoStart(routeID: id, at: now)
+                startDrive(route: route, auto: true, at: leftStart?.time ?? Date(), startPoint: leftStart?.point,
+                           fromRegionExit: allowRegion)
             }
-            resolvePendingRegionExit(now: now, position: here, accuracy: latest.horizontalAccuracy)
         }
         updateIdleTimer()
 
@@ -1898,30 +1909,28 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         active = state
     }
 
-    /// When the car is in the destination circle and a save would succeed, wait until it has
-    /// actually stopped, then end the run there (not at the geofence entry).
+    /// Auto-stop: the first good (≤30 m) fix inside the destination's arrival area (min of the
+    /// geofence and 150 m) ends the run, if saving it would pass the validity rules. The saved
+    /// arrival is that fix's time (`ArrivalTail.crossingFinish`). There is no settle wait; the
+    /// overdue cap in `runGuard` is the backstop. `finishDrive` ends the session once (it returns
+    /// early when no session is active), so a later fix or the destination geofence cannot save
+    /// a second run.
     @discardableResult
     private func finishIfSettled(state: ActiveDriveState, route: SavedRoute,
                                  typical: TimeInterval?, now: Date) -> Bool {
-        let here = lastLocation.map { GeoPoint($0.coordinate) }
-        let accuracy = lastLocation.map { $0.horizontalAccuracy }
-        let fixTime = lastFixDate ?? now
-        let elapsed = max(0, fixTime.timeIntervalSince(state.startedAt))
+        guard active != nil, let fix = lastLocation else { return false }
+        let here = GeoPoint(fix.coordinate)
+        let elapsed = max(0, fix.timestamp.timeIntervalSince(state.startedAt))
         guard policy.hasArrived(elapsed: elapsed, points: state.points, current: here,
                                 route: route.geometry, typicalDuration: typical,
-                                accuracy: accuracy) else {
+                                accuracy: fix.horizontalAccuracy) else {
             return false
         }
-        let nowOffset = max(elapsed, now.timeIntervalSince(state.startedAt))
-        switch ArrivalTail.decision(points: state.points, nowOffset: nowOffset, live: state.tail,
-                                    stillSince: state.stillSince) {
-        case .wait:
-            return false
-        case .finish(let arrivalOffset, let endIndex):
-            trimActiveTrack(to: endIndex)
-            finishDrive(arrival: state.startedAt.addingTimeInterval(arrivalOffset))
-            return true
-        }
+        guard case .finish(let arrivalOffset, let endIndex) = ArrivalTail.crossingFinish(
+            points: state.points, crossingOffset: elapsed) else { return false }
+        trimActiveTrack(to: endIndex)
+        finishDrive(arrival: state.startedAt.addingTimeInterval(arrivalOffset), arrivalFix: fix)
+        return true
     }
 
     private static func fixSample(_ loc: CLLocation) -> FixSample {
@@ -1932,67 +1941,13 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
 
     private func handleExit(regionID: String) {
         // Auto-start only while the app is open: nothing starts tracking from the background.
+        // A region exit never starts a drive by itself (iOS can report one right after the app
+        // opens at home, or from a weak indoor fix). It opens a window in which `observe` starts
+        // the drive on two fresh, ≤30 m fixes beyond r+75 (garage: GPS was weak inside).
         guard regionID.hasPrefix(Self.startPrefix), active == nil, isForeground,
               let id = UUID(uuidString: String(regionID.dropFirst(Self.startPrefix.count))),
-              let route = fetchRoute(id: id),
-              startDetector.allowsRegionExitStart(routeID: id) else { return }
-        // Half-mile start: if a recent, good-accuracy (≤30 m) fix is on hand, require it
-        // to be beyond r+25 before trusting the region exit. A poor or stale lastLocation
-        // no longer starts immediately: wait for the first good outside fix (path backfill
-        // keeps the start of motion), or for the garage timeout.
-        if let loc = lastLocation,
-           StartDetector.isDecisionAccuracy(loc.horizontalAccuracy),
-           abs(loc.timestamp.timeIntervalSinceNow) < 30 {
-            let here = GeoPoint(loc.coordinate)
-            if !startDetector.isConfirmedOutside(route: route.geometry, position: here,
-                                                 accuracy: loc.horizontalAccuracy) {
-                return
-            }
-            startDrive(route: route, auto: true, fromRegionExit: true)
-            return
-        }
-        let timeoutAt = Date().addingTimeInterval(StartDetector.regionExitConfirmTimeout)
-        pendingRegionExit = (routeID: id, timeoutAt: timeoutAt)
-        schedulePendingRegionExitTimeout(timeoutAt)
-    }
-
-    /// Applies a deferred region-exit start: start on a good outside fix or at timeout,
-    /// cancel if a good fix is still inside r+25.
-    private func resolvePendingRegionExit(now: Date, position: GeoPoint?, accuracy: Double?) {
-        guard active == nil, isForeground,
-              let pending = pendingRegionExit,
-              startDetector.allowsRegionExitStart(routeID: pending.routeID, at: now),
-              let route = fetchRoute(id: pending.routeID) else {
-            if pendingRegionExit != nil, (active != nil || !isForeground) {
-                pendingRegionExit = nil
-            }
-            return
-        }
-        switch startDetector.confirmDeferredRegionExit(route: route.geometry, now: now,
-                                                       timeoutAt: pending.timeoutAt,
-                                                       position: position, accuracy: accuracy) {
-        case .wait:
-            return
-        case .cancel:
-            pendingRegionExit = nil
-        case .start:
-            startDrive(route: route, auto: true, fromRegionExit: true)
-        }
-    }
-
-    private func schedulePendingRegionExitTimeout(_ timeoutAt: Date) {
-        Task { @MainActor [weak self] in
-            let delay = max(0, timeoutAt.timeIntervalSinceNow)
-            let ns = UInt64(delay * 1_000_000_000)
-            try? await Task.sleep(nanoseconds: ns)
-            guard let self, let pending = self.pendingRegionExit, pending.timeoutAt == timeoutAt else { return }
-            let loc = self.lastLocation
-            let recent = loc.flatMap { abs($0.timestamp.timeIntervalSinceNow) < 30 ? $0 : nil }
-            self.resolvePendingRegionExit(
-                now: Date(),
-                position: recent.map { GeoPoint($0.coordinate) },
-                accuracy: recent?.horizontalAccuracy)
-        }
+              fetchRoute(id: id) != nil else { return }
+        startDetector.noteRegionExit(routeID: id, at: Date())
     }
 
     private func handleEnter(regionID: String) {
@@ -2011,7 +1966,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         if isWalkLapSession(state) { return }
         if policy.completion(duration: duration, points: points, route: route.geometry,
                              typicalDuration: typicalDuration(of: route)) == .complete {
-            // Inside the end circle is not the stop: wait until the car has settled, same as GPS arrival.
+            // Same rule as GPS arrival: a good fix inside the arrival area ends the run now.
             _ = finishIfSettled(state: state, route: route, typical: typicalDuration(of: route), now: now)
         }
     }

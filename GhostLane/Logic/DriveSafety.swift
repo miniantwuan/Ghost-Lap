@@ -33,24 +33,28 @@ enum DriveSafety {
         case finishNow
         /// Ask "Save anyway?".
         case showOffer
-        /// Moving: do not open the dialog (its Discard would bypass the moving lock). Say the mode-aware stop-when-safe message.
-        case blockedMoving
+        /// Moving and already confirmed ("End drive?"): save it now as "Save anyway (not a ghost)".
+        /// The Save anyway / Discard dialog is not opened while moving (no Discard from a glance, R4-L5).
+        case saveAnywayNow
     }
 
     static func pullOverToStopMessage(for mode: ActivityMode) -> String { SessionNoun.pullOverToStop(mode) }
 
-    /// A Stop that saves the run, or can only discard it, stays instant even while moving. Only the "Save anyway?" question
-    /// waits until the car has stopped.
-    /// Only a Stop that SAVES the run stays instant while moving. Every other outcome (the "Save anyway?" question or a
-    /// discard, including "impossibly fast" and "too short") waits until the car has stopped, because a discard throws
-    /// the run away and must never happen from a glance at the screen while driving (R4-L5).
+    /// Stop works at any speed. While moving, the Drive tab asks a quick "End drive?" first
+    /// (`stopNeedsConfirm`), then: a run that saves is saved; one that would only get the
+    /// "Save anyway?" question is saved anyway (kept in History, never a ghost), because that
+    /// dialog's Discard must not be tapped while moving; one that cannot be saved ends with its
+    /// reason, like a stop when parked. Parked, nothing changes.
     static func stopAction(_ decision: StopDecision, moving: Bool) -> StopAction {
         switch decision {
         case .save: return .finishNow
-        case .discard: return moving ? .blockedMoving : .finishNow
-        case .offerSaveAnyway: return moving ? .blockedMoving : .showOffer
+        case .discard: return .finishNow
+        case .offerSaveAnyway: return moving ? .saveAnywayNow : .showOffer
         }
     }
+
+    /// A Stop tap while moving asks "End drive?" (End / Keep driving) so a bump cannot end the run.
+    static func stopNeedsConfirm(moving: Bool, confirmed: Bool) -> Bool { moving && !confirmed }
 
     /// Shown when the driver tries to discard a drive while the car is moving (coordinator and UI share it).
     static func pullOverToDiscardMessage(for mode: ActivityMode) -> String { SessionNoun.pullOverToDiscard(mode) }

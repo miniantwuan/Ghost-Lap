@@ -1,0 +1,211 @@
+import XCTest
+@testable import GhostLane
+
+/// Dec 2026 TestFlight report: opening the app at home (inside a start circle) started a drive.
+/// Also: Stop at any speed, and auto-stop at the arrival crossing.
+final class AutoStartStopRulesTests: XCTestCase {
+    private let id = UUID()
+    private let home = GeoPoint(latitude: 39.0, longitude: -105.0)
+    private var route: RouteGeometry { RouteGeometry(start: home, end: home.offset(east: 0, north: 8_000), radius: 250) }
+    private let t0 = Date(timeIntervalSince1970: 5_000_000)
+
+    private func at(_ meters: Double) -> GeoPoint { home.offset(east: meters, north: 0) }
+
+    /// Feeds one fix `s` seconds after t0, timestamped then (fresh) unless `age` says otherwise.
+    private func feed(_ d: inout StartDetector, _ meters: Double, acc: Double = 8, s: Double,
+                      age: Double = 0) -> Bool {
+        let now = t0.addingTimeInterval(s)
+        return d.observe(routeID: id, route: route, position: at(meters), accuracy: acc,
+                         timestamp: now.addingTimeInterval(-age), now: now)
+    }
+
+    // MARK: 1. Opening the app inside the start circle never starts
+
+    func testOpeningInsideWithGoodFixesNeverStarts() {
+        var d = StartDetector()
+        d.noteLaunch(at: t0)
+        for i in 0..<120 { XCTAssertFalse(feed(&d, Double(i % 5) * 20, s: Double(i))) }
+    }
+
+    func testPoorFirstFixAtLaunchIsNotAMoveOut() {
+        var d = StartDetector()
+        d.noteLaunch(at: t0)
+        // Wi-Fi/cell fixes far "outside" with poor accuracy, then good inside fixes.
+        XCTAssertFalse(feed(&d, 600, acc: 65, s: 0))
+        XCTAssertFalse(feed(&d, 700, acc: 100, s: 1))
+        XCTAssertFalse(feed(&d, 10, s: 2))
+        XCTAssertFalse(feed(&d, 600, acc: 65, s: 3))
+        XCTAssertFalse(feed(&d, 650, acc: 31, s: 4))
+    }
+
+    func testCachedFixesFromBeforeLaunchNeverDecide() {
+        var d = StartDetector()
+        d.noteLaunch(at: t0)
+        // A cached inside fix from before launch, then cached outside ones: none count.
+        XCTAssertFalse(feed(&d, 10, s: 0, age: 600))
+        XCTAssertFalse(feed(&d, 500, s: 1, age: 300))
+        XCTAssertFalse(feed(&d, 520, s: 2, age: 300))
+        // Stale against the wall clock even if after launch.
+        XCTAssertFalse(feed(&d, 540, s: 30, age: StartDetector.maxStartFixAge + 1))
+        XCTAssertFalse(feed(&d, 560, s: 31, age: StartDetector.maxStartFixAge + 1))
+    }
+
+    func testInsideStateFromBeforeTheAppWasOpenedIsDropped() {
+        var d = StartDetector()
+        d.noteLaunch(at: t0)
+        XCTAssertFalse(feed(&d, 10, s: 0))   // seen at home last time
+        // Phone closed, driven elsewhere, app opened outside: no start.
+        d.noteLaunch(at: t0.addingTimeInterval(3_600))
+        XCTAssertFalse(feed(&d, 2_000, s: 3_601))
+        XCTAssertFalse(feed(&d, 2_020, s: 3_602))
+        XCTAssertFalse(feed(&d, 2_040, s: 3_603))
+    }
+
+    func testRegionExitAtLaunchWithNoGoodFixNeverStarts() {
+        var d = StartDetector()
+        d.noteLaunch(at: t0)
+        d.noteRegionExit(routeID: id, at: t0.addingTimeInterval(1))   // iOS reports an exit right after opening
+        for s in stride(from: 2.0, through: 400, by: 1) {
+            XCTAssertFalse(feed(&d, 30, acc: 65, s: s), "weak indoor GPS for \(s) s must not start")
+        }
+        XCTAssertFalse(d.hasPendingRegionExit(routeID: id, at: t0.addingTimeInterval(400)), "the window lapses")
+    }
+
+    func testRegionExitAtLaunchWithGoodInsideFixesNeverStarts() {
+        var d = StartDetector()
+        d.noteLaunch(at: t0)
+        d.noteRegionExit(routeID: id, at: t0)
+        for s in 1...200 { XCTAssertFalse(feed(&d, 15, s: Double(s))) }
+    }
+
+    func testOneGPSJumpBeyondThresholdDoesNotStart() {
+        var d = StartDetector()
+        d.noteLaunch(at: t0)
+        XCTAssertFalse(feed(&d, 10, s: 1))
+        XCTAssertFalse(feed(&d, 400, s: 2), "one good-looking jump")
+        XCTAssertFalse(feed(&d, 20, s: 3))
+        XCTAssertFalse(feed(&d, 410, s: 4), "the count restarted")
+        XCTAssertFalse(feed(&d, 15, s: 5))
+    }
+
+    // MARK: Starts on real movement
+
+    func testStartsAfterTwoGoodFixesBeyondRPlus75() {
+        var d = StartDetector()
+        d.noteLaunch(at: t0)
+        XCTAssertFalse(feed(&d, 10, s: 1))
+        XCTAssertFalse(feed(&d, 200, s: 10))
+        XCTAssertFalse(feed(&d, 280, s: 14), "past r+25 is only the exit edge")
+        XCTAssertFalse(feed(&d, 320, s: 16), "r+70: not yet r+75")
+        XCTAssertFalse(feed(&d, 330, s: 17), "first fix beyond r+75")
+        XCTAssertTrue(feed(&d, 350, s: 18), "second consecutive fix beyond r+75")
+        XCTAssertFalse(feed(&d, 380, s: 19), "fires once")
+        XCTAssertEqual(StartDetector.startConfirmMeters, 75, accuracy: 0.001)
+        XCTAssertEqual(StartDetector.requiredConfirmingFixes, 2)
+    }
+
+    func testPoorFixBetweenConfirmingFixesIsIgnoredNotCounted() {
+        var d = StartDetector()
+        d.noteLaunch(at: t0)
+        XCTAssertFalse(feed(&d, 10, s: 1))
+        XCTAssertFalse(feed(&d, 340, s: 10))
+        XCTAssertFalse(feed(&d, 900, acc: 80, s: 11))
+        XCTAssertTrue(feed(&d, 360, s: 12))
+    }
+
+    func testGarageRegionExitStartsWhenFirstGoodFixesAreFarOutside() {
+        var d = StartDetector()
+        d.noteLaunch(at: t0)
+        XCTAssertFalse(feed(&d, 5, acc: 70, s: 1))   // garage: weak GPS inside
+        d.noteRegionExit(routeID: id, at: t0.addingTimeInterval(40))
+        XCTAssertFalse(feed(&d, 500, acc: 12, s: 45))
+        XCTAssertTrue(feed(&d, 540, acc: 12, s: 46))
+    }
+
+    func testCooldownAfterASessionStillBlocksAStart() {
+        var d = StartDetector()
+        d.noteLaunch(at: t0)
+        d.noteAutoStop(at: t0)
+        XCTAssertFalse(feed(&d, 10, s: 1))
+        XCTAssertFalse(feed(&d, 400, s: 2))
+        XCTAssertFalse(feed(&d, 420, s: 3), "inside the 180 s cooldown")
+        d.noteRegionExit(routeID: id, at: t0.addingTimeInterval(10))
+        XCTAssertFalse(feed(&d, 440, s: 11))
+        XCTAssertFalse(feed(&d, 460, s: 12), "a region exit in the cooldown is ignored")
+    }
+
+    // MARK: 2. Stop at any speed
+
+    func testStopIsAvailableAtSpeed() {
+        let decisions: [StopDecision] = [.save, .discard(.tooShort), .offerSaveAnyway(.didNotReachDestination)]
+        for decision in decisions {
+            let action = DriveSafety.stopAction(decision, moving: true)
+            XCTAssertTrue(action == .finishNow || action == .saveAnywayNow,
+                          "a confirmed Stop while moving always ends the run (\(decision) → \(action))")
+        }
+        XCTAssertTrue(DriveSafety.stopNeedsConfirm(moving: true, confirmed: false), "moving asks first")
+        XCTAssertEqual(SessionNoun.endThis(.drive), "End drive?")
+        XCTAssertEqual(SessionNoun.end(.drive), "End drive")
+        XCTAssertEqual(SessionNoun.keepGoing(.drive), "Keep driving")
+        XCTAssertEqual(SessionNoun.endThis(.walk), "End walk?")
+    }
+
+    // MARK: 3. Auto-stop at the arrival crossing
+
+    private let policy = DrivePolicy()
+
+    /// A straight 8 km run at about 20 m/s, one breadcrumb every 20 m.
+    private func path(toMeters meters: Double) -> [BreadcrumbPoint] {
+        stride(from: 0.0, through: meters, by: 20).map { m in
+            let p = home.offset(east: 0, north: m)
+            return BreadcrumbPoint(lat: p.latitude, lon: p.longitude, t: m / 20, speed: 20, acc: 5)
+        }
+    }
+
+    func testArrivalCrossingStopsImmediatelyAtTheCrossingFixTime() {
+        let pts = path(toMeters: 7_880)
+        let crossing = route.end.offset(east: 0, north: -120)   // 120 m before the pin, still at speed
+        let elapsed = 7_880.0 / 20
+        XCTAssertTrue(policy.hasArrived(elapsed: elapsed, points: pts, current: crossing, route: route,
+                                        typicalDuration: 400, accuracy: 10))
+        XCTAssertEqual(ArrivalTail.crossingFinish(points: pts, crossingOffset: elapsed),
+                       .finish(arrivalOffset: elapsed, endIndex: pts.count - 1),
+                       "no 45 s settle: finish at the crossing fix")
+    }
+
+    func testPoorAccuracyCrossingIsIgnored() {
+        let pts = path(toMeters: 7_880)
+        let crossing = route.end.offset(east: 0, north: -120)
+        XCTAssertFalse(policy.hasArrived(elapsed: 394, points: pts, current: crossing, route: route,
+                                         typicalDuration: 400, accuracy: 31))
+        XCTAssertFalse(policy.hasArrived(elapsed: 394, points: pts, current: crossing, route: route,
+                                         typicalDuration: 400, accuracy: 65))
+    }
+
+    func testOutsideTheArrivalAreaDoesNotStop() {
+        let pts = path(toMeters: 7_780)
+        // Inside a 250 m geofence but outside the 150 m arrival area.
+        let near = route.end.offset(east: 0, north: -200)
+        XCTAssertFalse(policy.hasArrived(elapsed: 389, points: pts, current: near, route: route,
+                                         typicalDuration: 400, accuracy: 5))
+    }
+
+    func testCrossingFinishKeepsOnlyBreadcrumbsUpToTheCrossing() {
+        let pts = path(toMeters: 400)   // t = 0...20 s
+        XCTAssertEqual(ArrivalTail.crossingFinish(points: pts, crossingOffset: 10.5),
+                       .finish(arrivalOffset: 10.5, endIndex: 10))
+        XCTAssertEqual(ArrivalTail.crossingFinish(points: pts, crossingOffset: .nan), .wait)
+        XCTAssertEqual(ArrivalTail.crossingFinish(points: pts, crossingOffset: -1), .wait)
+    }
+
+    /// The coordinator's end is idempotent (`finishDrive` returns when no session is active). The pure
+    /// part: once a crossing finished a run, re-evaluating the same or a later fix yields the same
+    /// arrival, so a second trigger (the geofence entry or the guard tick) cannot change the result.
+    func testRepeatedCrossingEvaluationIsStable() {
+        let pts = path(toMeters: 7_880)
+        let first = ArrivalTail.crossingFinish(points: pts, crossingOffset: 394)
+        let trimmed: [BreadcrumbPoint]
+        if case .finish(_, let end) = first { trimmed = ArrivalTail.trimmed(pts, endIndex: end) } else { trimmed = pts }
+        XCTAssertEqual(ArrivalTail.crossingFinish(points: trimmed, crossingOffset: 394), first)
+    }
+}
