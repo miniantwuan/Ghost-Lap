@@ -23,10 +23,12 @@ struct DriveView: View {
     @State private var driveCamera: MapCameraPosition = .userLocation(followsHeading: false, fallback: .automatic)
     /// The live map's current camera distance, so a north/heading toggle keeps the same zoom.
     @State private var lastCameraDistance: Double?
-    /// North-up (default) or heading-up for the live map (`MapOrientation`, persisted).
-    /// Saved choice (the existing bool key). Only the orientation button writes it; recentering never does.
-    @AppStorage(MapOrientation.storageKey) private var mapHeadingUp = false
-    /// The course camera's last heading (no compass), kept while stopped so the map does not spin.
+    /// The Settings default for the live map: North up (false) or Follow (true). Only Settings writes it.
+    @AppStorage(MapOrientation.storageKey) private var defaultHeadingUp = false
+    /// The map button's pick for this session, if any. Cleared when a session starts or ends and when the
+    /// Settings default changes, so every session starts in the Settings mode.
+    @State private var sessionOrientation: MapOrientation?
+    /// The Follow camera's last heading (direction of travel), kept while stopped so the map does not spin.
     @State private var lastCourseHeading: Double?
     /// A user pan pauses vehicle follow until the orientation button is tapped or a new session starts.
     @State private var followPaused = false
@@ -149,21 +151,29 @@ struct DriveView: View {
             .onChange(of: coordinator.active == nil) { _, ended in
                 if ended {
                     refreshMoving()
-                    // Session ended: drop follow-pause and return the map to the idle follow camera.
+                    // Session ended: drop follow-pause and the button's pick, and return the map to the idle
+                    // follow camera in the Settings default (heading 0 if that is North up).
+                    sessionOrientation = nil
                     followPaused = false
                     followArmed = false
-                    northUpNeedsHeadingReset = false
+                    northUpNeedsHeadingReset = !mapOrientation.isHeadingUp
                     pendingNorthUpFollow = false
                     updateLiveCamera()
                 } else {
                     // Manual or auto-start: resume tracking the vehicle in the selected F/N mode.
+                    // Every session starts in the Settings default.
+                    sessionOrientation = nil
                     lastCourseHeading = nil
                     followPaused = false
                     followArmed = false
-                    northUpNeedsHeadingReset = !mapHeadingUp
+                    northUpNeedsHeadingReset = !mapOrientation.isHeadingUp
                     pendingNorthUpFollow = false
                     updateLiveCamera()
                 }
+            }
+            // A new default in Settings applies right away, also mid-session.
+            .onChange(of: defaultHeadingUp) { _, _ in
+                switchMap(to: MapOrientation(headingUp: defaultHeadingUp), sessionChoice: nil)
             }
             // The car started moving: close an open Discard or "Save anyway?" dialog right away. (The coordinator also
             // refuses the discard itself, in case a tap lands before this runs.)
@@ -472,16 +482,19 @@ struct DriveView: View {
         .onChange(of: coordinator.lastLocation?.timestamp) {
             // A no-op programmatic write may never get `.onEnd`; clear stale flags first (C4).
             clearStaleProgrammaticCameraIfNeeded()
-            // The no-compass heading-up camera is moved by hand. North-up and compass Follow
-            // use `userLocation`, and are only re-applied if the vehicle has left the camera
+            // The Follow camera (direction of travel) is moved by hand on every fix. North-up
+            // uses `userLocation`, and is only re-applied if the vehicle has left the camera
             // (auto-start used to leave the camera at the start point) or a heading-0 reset
             // is pending. A user pan sets followPaused and stops these updates until the
-            // orientation button is tapped.
+            // map button is tapped or the next session starts.
             let vehicle = coordinator.lastLocation.map { GeoPoint($0.coordinate) }
             if LiveMapCamera.shouldUpdateCamera(
                 followPaused: followPaused,
                 reappliesOnFix: LiveMapCamera.reappliesOnFix(
-                    mapOrientation, headingAvailable: CLLocationManager.headingAvailable()),
+                    mapOrientation,
+                    hasCourse: lastCourseHeading != nil || coordinator.lastLocation.flatMap {
+                        LiveMapCamera.validCourse(course: $0.course, courseAccuracy: $0.courseAccuracy, speed: $0.speed)
+                    } != nil),
                 vehicleOffCamera: LiveMapCamera.vehicleOffCamera(center: lastCameraCenter, vehicle: vehicle),
                 forceHeadingReset: northUpNeedsHeadingReset
             ) {
@@ -983,35 +996,37 @@ struct DriveView: View {
 
     /// Discard lives in a small menu away from Stop, needs a confirmation, and is disabled while the car is moving.
     /// `moving` is refreshed every 2 s by a timer outside the menu (a `Menu` rebuilt by a TimelineView could close while open).
-    private var mapOrientation: MapOrientation { MapOrientation(headingUp: mapHeadingUp) }
+    private var mapOrientation: MapOrientation {
+        MapOrientation.live(settingsDefault: defaultHeadingUp, sessionChoice: sessionOrientation)
+    }
 
-    /// North-up / Follow toggle for the live map (persisted). Both keep the map centered on you
-    /// unless a user pan has paused follow. 44 pt target and the same circle and stroke as the
-    /// More button and the stats card. The badge is N in North Up and F in Follow; it updates
-    /// immediately on switch. After a pan, the first tap only resumes the current mode; a later
-    /// tap switches. Switching to (or resuming) North Up resets the heading to 0.
+    /// Puts the live map in `mode`, back on the car, from wherever it was (a pan included).
+    private func switchMap(to mode: MapOrientation, sessionChoice: MapOrientation?) {
+        sessionOrientation = sessionChoice
+        lastCourseHeading = nil
+        followPaused = false
+        followArmed = false
+        northUpNeedsHeadingReset = mode == .northUp
+        pendingNorthUpFollow = false
+        updateLiveCamera()
+    }
+
+    /// The map button: a plain toggle between North up (N) and Follow (F), nothing in between. Every tap
+    /// switches mode and puts the map back on the car, even after a pan. It changes this session only; the
+    /// default lives in Settings. 44 pt target and the same circle and stroke as the More button and the
+    /// stats card. Switching to North Up resets the heading to 0.
     private var orientationButton: some View {
         Button {
-            let action = MapOrientation.buttonAction(current: mapOrientation, followPaused: followPaused)
-            mapHeadingUp = action.orientation.isHeadingUp
-            lastCourseHeading = nil
-            followPaused = false
-            followArmed = false
-            northUpNeedsHeadingReset = action.resetHeadingToNorth
-            pendingNorthUpFollow = false
-            updateLiveCamera()
+            let next = mapOrientation.toggled
+            switchMap(to: next, sessionChoice: next)
         } label: {
-            // Paused: outlined arrow and secondary (dimmed) color, never red, so a pan
-            // is visible without changing the N/F letter.
-            let tint = followPaused
-                ? Theme.textSecondary
-                : (mapOrientation.isHeadingUp ? Theme.accent : Theme.textPrimary)
+            let tint = mapOrientation.isHeadingUp ? Theme.accent : Theme.textPrimary
             VStack(spacing: 0) {
                 Text(mapOrientation.badge)
                     .font(.system(size: 10, weight: .heavy))
                     .foregroundStyle(tint)
                     .accessibilityHidden(true)
-                Image(systemName: mapOrientation.systemImage(followPaused: followPaused))
+                Image(systemName: mapOrientation.systemImage)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(tint)
                     .accessibilityHidden(true)
@@ -1021,16 +1036,15 @@ struct DriveView: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier(AccessibilityID.mapOrientation)
         .accessibilityLabel(MapOrientation.accessibilityLabel)
-        .accessibilityValue(mapOrientation.accessibilityValue(followPaused: followPaused))
-        .accessibilityHint(mapOrientation.accessibilityHint(followPaused: followPaused))
+        .accessibilityValue(mapOrientation.accessibilityValue)
+        .accessibilityHint(mapOrientation.accessibilityHint)
         .accessibilityShowsLargeContentViewer {
-            Label(mapOrientation.accessibilityValue(followPaused: followPaused),
-                  systemImage: mapOrientation.systemImage(followPaused: followPaused))
+            Label(mapOrientation.accessibilityValue, systemImage: mapOrientation.systemImage)
         }
     }
 
-    /// Points the live map camera per `LiveMapCamera.choose`. North-up and compass heading-up follow the user
-    /// (`userLocation`) and are not re-set on every fix (that was choppy and jumped the zoom) unless the
+    /// Points the live map camera per `LiveMapCamera.choose`. North-up follows the user (`userLocation`) and
+    /// Follow turns with the direction of travel (a course camera written on each fix). North-up is not re-set on every fix (that was choppy and jumped the zoom) unless the
     /// vehicle has left the visible area. A toggle keeps the current distance and stays centered on the
     /// user; only the rotation changes. The fallback camera for north-up is heading 0 at that distance so
     /// the Apple Maps logo and Legal stay in their default corners. Switching to North Up first writes a
@@ -1040,11 +1054,10 @@ struct DriveView: View {
         guard rootTabIsActive else { return }
         if followPaused { return }
         let loc = coordinator.lastLocation
-        let headingAvailable = CLLocationManager.headingAvailable()
         let onFoot = sessionMode.isOnFoot
         var distance = LiveMapCamera.preservedDistance(current: lastCameraDistance, onFoot: onFoot)
         // Force heading 0 when switching to North Up so MapKit does not keep leftover Follow rotation.
-        if northUpNeedsHeadingReset, !mapHeadingUp, let loc, loc.coordinate.latitude.isFinite {
+        if northUpNeedsHeadingReset, !mapOrientation.isHeadingUp, let loc, loc.coordinate.latitude.isFinite {
             lastCourseHeading = nil
             applyDriveCamera(.camera(MapCamera(centerCoordinate: loc.coordinate,
                                                distance: distance, heading: 0, pitch: 0)))
@@ -1053,7 +1066,6 @@ struct DriveView: View {
             return
         }
         let choice = LiveMapCamera.choose(mapOrientation,
-                                          headingAvailable: headingAvailable,
                                           location: loc.map { GeoPoint($0.coordinate) },
                                           course: loc?.course, courseAccuracy: loc?.courseAccuracy, speed: loc?.speed,
                                           previousHeading: lastCourseHeading,
@@ -1090,10 +1102,17 @@ struct DriveView: View {
                                                                                         longitude: center.longitude),
                                                distance: distance, heading: 0, pitch: 0)))
         case .course(let center, let heading, let distance):
+            // Glide small steps so the map moves with the car instead of jumping once a second.
+            let glide = LiveMapCamera.animatesCourseStep(previousHeading: lastCourseHeading, newHeading: heading)
             lastCourseHeading = heading
-            applyDriveCamera(.camera(MapCamera(centerCoordinate: CLLocationCoordinate2D(latitude: center.latitude,
-                                                                                        longitude: center.longitude),
-                                               distance: distance, heading: heading, pitch: 0)))
+            let camera = MapCamera(centerCoordinate: CLLocationCoordinate2D(latitude: center.latitude,
+                                                                            longitude: center.longitude),
+                                   distance: distance, heading: heading, pitch: 0)
+            if glide {
+                withAnimation(.linear(duration: 0.9)) { applyDriveCamera(.camera(camera)) }
+            } else {
+                applyDriveCamera(.camera(camera))
+            }
         }
     }
 

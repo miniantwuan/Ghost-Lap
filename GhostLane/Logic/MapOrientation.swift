@@ -1,14 +1,17 @@
 import Foundation
 
-/// North-up or heading-up for the live session map (Drive map only). One button toggles the two; both keep the
-/// map centered on the user (`@AppStorage(MapOrientation.storageKey)`, a bool, default north-up).
+/// North-up or heading-up (Follow) for the live session map (Drive map only). The default is the Settings picker
+/// (`@AppStorage(MapOrientation.storageKey)`, a bool, default north-up). The map button is a plain two-way toggle
+/// between North up and Follow for the current session; it does not change the Settings default.
 ///
 /// - `northUp`: the map follows the user with north at the top (`userLocation(followsHeading: false)`).
-/// - `headingUp`: the map turns with the compass heading (or the GPS course without a compass).
+/// - `headingUp` (Follow): the map turns with the direction of travel (the GPS course), like a car navigation
+///   app, and holds its last direction while stopped. The phone's compass is not used: a phone in a car mount
+///   reads the car's metal and the mount, not the road, so compass Follow pointed the map the wrong way.
 ///
 /// Toggling only changes rotation: the current zoom is kept and the map stays centered on the user.
-/// The choice only changes when the user taps the button (`toggled`). Camera moves (a recenter, a new fix, the
-/// tab coming back, a stray pan) never write it: `LiveMapCamera.recenter` hands back the same orientation.
+/// The choice only changes when the user taps the button (`toggled`) or changes Settings. Camera moves (a
+/// recenter, a new fix, the tab coming back, a stray pan) never write it: `LiveMapCamera.recenter` hands back the same orientation.
 /// Pure Foundation so the toggle, its labels and the camera choice are unit tested.
 enum MapOrientation: Equatable, CaseIterable {
     case northUp
@@ -39,74 +42,37 @@ enum MapOrientation: Equatable, CaseIterable {
 
     var accessibilityLabel: String { Self.accessibilityLabel }
 
-    func accessibilityLabel(followPaused _: Bool) -> String {
-        Self.accessibilityLabel
-    }
-
     /// VoiceOver / UI-test value of the current mode (not the action a tap will take).
-    var accessibilityValue: String { accessibilityValue(followPaused: false) }
+    var accessibilityValue: String { modeName }
 
-    func accessibilityValue(followPaused: Bool) -> String {
-        followPaused ? "\(modeName), paused" : modeName
-    }
-
-    var accessibilityHint: String { accessibilityHint(followPaused: false) }
-
-    func accessibilityHint(followPaused: Bool) -> String {
-        if followPaused { return "Recenters the map on you" }
+    var accessibilityHint: String {
         switch self {
         case .northUp: return "Switches to Follow, so the map turns with you"
         case .headingUp: return "Switches to North up"
         }
     }
 
-    /// Posted once when a user pan pauses follow.
+    /// Posted once (VoiceOver only) when a user pan stops the map following. The button itself never shows
+    /// a third state: it is only North up or Follow, and a tap always switches between them and recenters.
     static let followPausedAnnouncement = "Map stopped following you"
 
-    /// Outline symbol while follow is paused (the filled Follow arrow otherwise), so the
-    /// button shows a visible paused cue without using red.
-    func systemImage(followPaused: Bool) -> String {
-        guard followPaused else { return systemImage }
-        return self == .northUp ? "location.north" : "location.north.line"
-    }
-
-    /// What a tap on the orientation button should do. After a pan, the first tap only
-    /// resumes the current mode (Apple Maps); a later tap switches North Up / Follow.
-    enum ButtonAction: Equatable {
-        /// Follow is paused: resume this mode, do not switch N/F.
-        case resume(MapOrientation)
-        /// Already following: switch to this mode.
-        case toggle(to: MapOrientation)
-
-        var orientation: MapOrientation {
-            switch self {
-            case .resume(let mode), .toggle(to: let mode): return mode
-            }
-        }
-
-        var didToggle: Bool {
-            if case .toggle = self { return true }
-            return false
-        }
-
-        /// Switching to, or resuming, North Up must write heading 0 so leftover rotation is cleared.
-        var resetHeadingToNorth: Bool { orientation == .northUp }
-    }
-
-    static func buttonAction(current: MapOrientation, followPaused: Bool) -> ButtonAction {
-        followPaused ? .resume(current) : .toggle(to: current.toggled)
+    /// The mode the live map is in. `settingsDefault` is the Settings picker (`storageKey`); `sessionChoice` is
+    /// what the button picked during this session, if anything. Each session starts from the Settings default.
+    static func live(settingsDefault headingUp: Bool, sessionChoice: MapOrientation?) -> MapOrientation {
+        sessionChoice ?? MapOrientation(headingUp: headingUp)
     }
 }
 
 /// What the live map camera should do. The view maps it to `MapCameraPosition`.
 enum LiveMapCamera: Equatable {
-    /// `.userLocation(followsHeading:fallback:)`: north-up follows the user without turning; heading-up
-    /// turns with the compass. The fallback camera carries the current zoom so a toggle only changes rotation.
+    /// `.userLocation(followsHeading:fallback:)`: north-up follows the user without turning. `choose` never
+    /// asks for `followsHeading: true` (compass follow); Follow uses `.course`. The fallback camera carries the
+    /// current zoom so a toggle only changes rotation.
     case followUser(followsHeading: Bool)
     /// North-up, used only as a fallback camera (heading 0, current zoom) when assigning the follow position.
     /// Not re-applied on every fix: that reset was choppy.
     case north(center: GeoPoint, distance: Double)
-    /// No compass heading: a camera centered on the newest fix and rotated to the GPS course (degrees from north).
+    /// Follow: a camera centered on the newest fix and rotated to the GPS course (degrees from north).
     case course(center: GeoPoint, heading: Double, distance: Double)
 
     /// Below this speed (m/s) the GPS course is noise (a car at a light), so the map keeps its last orientation.
@@ -146,11 +112,10 @@ enum LiveMapCamera: Equatable {
     }
 
     /// - Parameters:
-    ///   - headingAvailable: `CLLocationManager.headingAvailable()` (a compass is present).
     ///   - course/courseAccuracy/speed: from the newest fix (negative = invalid, CoreLocation style).
     ///   - previousHeading: the course camera's last heading, kept while stopped so the map doesn't spin.
     ///   - currentDistance: the live map's current camera distance, kept across a north/heading toggle.
-    static func choose(_ orientation: MapOrientation, headingAvailable: Bool,
+    static func choose(_ orientation: MapOrientation,
                        location: GeoPoint?, course: Double?, courseAccuracy: Double?, speed: Double?,
                        previousHeading: Double? = nil, onFoot: Bool = false,
                        currentDistance: Double? = nil) -> LiveMapCamera {
@@ -160,7 +125,7 @@ enum LiveMapCamera: Equatable {
             // fix: resetting the camera at 1 Hz was choppy and also jumped the zoom.
             return .followUser(followsHeading: false)
         }
-        if headingAvailable { return .followUser(followsHeading: true) }
+        // Follow turns with the direction of travel, never the compass (see MapOrientation).
         guard let location else { return .followUser(followsHeading: false) }
         let valid = validCourse(course: course, courseAccuracy: courseAccuracy, speed: speed)
         guard let heading = valid ?? previousHeading else { return .followUser(followsHeading: false) }
@@ -174,11 +139,26 @@ enum LiveMapCamera: Equatable {
         return course
     }
 
-    /// Whether the camera is set again on every fix. North-up and heading-up with a compass use
-    /// `userLocation` follow, so they must not be re-applied (that reset was choppy and jumped the zoom).
-    /// Heading-up without a compass still drives the course camera by hand.
-    static func reappliesOnFix(_ orientation: MapOrientation, headingAvailable: Bool) -> Bool {
-        orientation.isHeadingUp && !headingAvailable
+    /// Whether the camera is set again on every fix. North-up uses `userLocation` follow, so it must not be
+    /// re-applied (that reset was choppy and jumped the zoom). Follow drives the course camera by hand once
+    /// there is a direction to turn to (`hasCourse`: a heading kept from earlier, or a usable course on this
+    /// fix). Before the car first moves, Follow is a plain `userLocation` follow and is left alone too.
+    static func reappliesOnFix(_ orientation: MapOrientation, hasCourse: Bool) -> Bool {
+        orientation.isHeadingUp && hasCourse
+    }
+
+    /// Largest turn (degrees) between two Follow cameras that is animated. A small step glides over about a
+    /// second so the map moves with the car instead of jumping once per GPS fix; a bigger turn (a U-turn, the
+    /// first heading) is applied at once so the map never swings the long way round.
+    static let maxAnimatedTurnDegrees: Double = 45
+
+    /// True when the next Follow camera should glide from the last one rather than jump.
+    static func animatesCourseStep(previousHeading: Double?, newHeading: Double) -> Bool {
+        guard let previousHeading, previousHeading.isFinite, newHeading.isFinite else { return false }
+        var delta = (newHeading - previousHeading).truncatingRemainder(dividingBy: 360)
+        if delta > 180 { delta -= 360 }
+        if delta < -180 { delta += 360 }
+        return abs(delta) <= maxAnimatedTurnDegrees
     }
 
     /// Fallback / one-shot camera that keeps the current zoom and stays on the user: heading 0 for north-up,
@@ -295,12 +275,12 @@ enum LiveMapCamera: Equatable {
 
     /// Recenter on the user (a pan, the tab returning, a toggle). The orientation comes back unchanged: a
     /// recenter re-applies the saved choice and never switches it. The current zoom is kept.
-    static func recenter(_ orientation: MapOrientation, headingAvailable: Bool,
+    static func recenter(_ orientation: MapOrientation,
                          location: GeoPoint?, course: Double?, courseAccuracy: Double?, speed: Double?,
                          previousHeading: Double? = nil, onFoot: Bool = false,
                          currentDistance: Double? = nil)
         -> (orientation: MapOrientation, camera: LiveMapCamera) {
-        (orientation, choose(orientation, headingAvailable: headingAvailable, location: location, course: course,
+        (orientation, choose(orientation, location: location, course: course,
                              courseAccuracy: courseAccuracy, speed: speed, previousHeading: previousHeading,
                              onFoot: onFoot, currentDistance: currentDistance))
     }
