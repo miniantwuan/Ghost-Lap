@@ -140,7 +140,6 @@ enum UITestDemoData {
     }
 }
 
-
 /// Fictional geometry for the 6.9-inch App Store stills. A public interstate Apple Maps
 /// actually draws, never Ohio, never Anthony's coordinates, and never mixed into the
 /// 6.1-inch visual-gate seed (that one stays at the Cupertino test origin).
@@ -520,13 +519,6 @@ enum UITestAppStoreDemo {
             let p = loopPoint(center: center, radius: radius, index: t, speed: speed, startTheta: startTheta)
             return BreadcrumbPoint(lat: p.point.latitude, lon: p.point.longitude, t: Double(t), speed: speed, acc: 5)
         }
-    }
-
-    static func loopFix(center: GeoPoint, radius: Double, speed: Double, index: Int, now: Date,
-                        startTheta: Double = -.pi / 2) -> LocationFix {
-        let p = loopPoint(center: center, radius: radius, index: index, speed: speed, startTheta: startTheta)
-        return LocationFix(latitude: p.point.latitude, longitude: p.point.longitude, timestamp: now,
-                           horizontalAccuracy: 5, speed: speed, course: p.course)
     }
 
     /// Continue a piecewise mid-session loop: completed laps at `completedSpeed`, current lap at `liveSpeed`.

@@ -116,8 +116,9 @@ struct RoutesView: View {
                                 presenting: pendingDelete) { route in
                 Button("Delete route", role: .destructive) { delete(route) }
                 Button("Cancel", role: .cancel) {}
-            } message: { _ in
-                Text(SessionNoun.deletesSavedOnRoute(mode))
+            } message: { route in
+                // Every mode's runs on this route are deleted with it, so count them all, not just this tab's.
+                Text(SessionNoun.deletesSavedOnRoute(activities: route.drives.map(\.activity)))
             }
             // Settings gear at the top left (same on every tab; the sheet is presented by RootView).
             .settingsGearToolbar()

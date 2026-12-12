@@ -62,19 +62,20 @@ final class MapOverhaulRecheckTests: XCTestCase {
 
     // MARK: F3 accuracy gate and arrival zone
 
-    func testArrivalZoneIsMinOfRadiusAnd150() {
+    func testArrivalZoneIsMinOfRadiusAnd100() {
         func zone(_ r: Double) -> Double {
             policy.arrivalRadius(route: RouteGeometry(start: dest.offset(east: -5_000, north: 0), end: dest, radius: r))
         }
+        XCTAssertEqual(zone(80), 80)
         XCTAssertEqual(zone(100), 100)
-        XCTAssertEqual(zone(250), 150)
-        XCTAssertEqual(zone(600), 150, "0.09 mi, not the 900 m (0.56 mi) of aada5fe")
+        XCTAssertEqual(zone(250), 100)
+        XCTAssertEqual(zone(600), 100, "about 330 ft, not the 900 m (0.56 mi) of aada5fe")
     }
 
     func testHasArrivedAccuracyGateAndZone() {
         let route = RouteGeometry(start: dest.offset(east: -5_000, north: 0), end: dest, radius: 250)
         let pts = (0...40).map { i in pt(Double(i) * 30, -5_000 + Double(i) * 125, speed: 15) }
-        let near = dest.offset(east: 100, north: 0)
+        let near = dest.offset(east: 90, north: 0)
         func arrived(_ p: GeoPoint, _ acc: Double?) -> Bool {
             policy.hasArrived(elapsed: 1_250, points: pts, current: p, route: route, typicalDuration: 1_200, accuracy: acc)
         }
@@ -83,6 +84,7 @@ final class MapOverhaulRecheckTests: XCTestCase {
         XCTAssertFalse(arrived(near, 30.1))
         XCTAssertFalse(arrived(near, -1), "negative accuracy = invalid fix")
         XCTAssertFalse(arrived(near, .nan))
+        XCTAssertFalse(arrived(dest.offset(east: 120, north: 0), 5), "outside the 100 m arrival line")
         XCTAssertFalse(arrived(dest.offset(east: 200, north: 0), 5),
                        "documents the trade-off: parked 200 m from the pin (inside the old 375 m) no longer auto-stops")
     }
@@ -160,7 +162,17 @@ final class MapOverhaulRecheckTests: XCTestCase {
         for i in 0..<50 { _ = d.update(routeID: id, route: route(), position: dest, now: t0.addingTimeInterval(Double(i) * 60), accuracy: 45) }
         XCTAssertFalse(d.allowsAutoStart(routeID: id, at: t0.addingTimeInterval(86_400)), "a day later, still blocked")
         d.reset()
-        XCTAssertTrue(d.allowsAutoStart(routeID: id, at: t0))
+        XCTAssertTrue(d.allowsAutoStart(routeID: id, at: t0.addingTimeInterval(StartDetector.cooldownSeconds + 1)))
+    }
+
+    /// Saving a route right after Stop rebuilds the geofences (reset()); the 3-minute cooldown must survive it.
+    func testResetKeepsThePostStopCooldown() {
+        var d = StartDetector(); let id = UUID()
+        d.noteAutoStop(at: t0)
+        d.reset()
+        XCTAssertFalse(d.allowsAutoStart(routeID: id, at: t0.addingTimeInterval(30)), "a route save must not end the cooldown")
+        XCTAssertFalse(d.allowsRegionExitStart(routeID: id, at: t0.addingTimeInterval(30)))
+        XCTAssertTrue(d.allowsAutoStart(routeID: id, at: t0.addingTimeInterval(StartDetector.cooldownSeconds + 1)))
     }
 
     func testNoCooldownUntilASessionHasEnded() {

@@ -229,10 +229,11 @@ struct StartDetector {
         regionExits[routeID] = nil
     }
 
-    /// Forget what we knew (call when routes change or tracking restarts).
+    /// Forget what we knew (call when routes change or tracking restarts). The post-stop cooldown is kept: saving
+    /// or editing a route right after Stop (which rebuilds the geofences and calls this) must not let the very next
+    /// fix restart a drive. The cooldown is a fixed 3 minutes, so keeping it cannot block a start for long.
     mutating func reset() {
         inside = [:]
-        cooldownUntil = nil
         needsRearm = false
         rearmed = []
         confirmations = [:]

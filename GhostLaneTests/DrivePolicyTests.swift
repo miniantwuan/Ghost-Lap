@@ -411,3 +411,50 @@ final class ReportPolicyTests: XCTestCase {
         XCTAssertLessThan(WarningCue.spokenText.count, 60)
     }
 }
+
+/// Sessions with no destination end on their own after a long time parked, saved up to when they stopped.
+final class SessionIdleTimeoutTests: XCTestCase {
+    private let parked = GeoPoint(latitude: 40.0, longitude: -75.0)
+
+    private func point(_ meters: Double, north of: GeoPoint, t: Double) -> BreadcrumbPoint {
+        let lat = of.latitude + meters / 111_320
+        return BreadcrumbPoint(lat: lat, lon: of.longitude, t: t)
+    }
+
+    func testStillSinceIsTheFirstPointOfTheFinalParkedStretch() {
+        let points = [point(500, north: parked, t: 0), point(200, north: parked, t: 60),
+                      point(10, north: parked, t: 120), point(0, north: parked, t: 180), point(5, north: parked, t: 900)]
+        XCTAssertEqual(SessionIdleTimeout.stillSinceOffset(points: points), 120)
+        XCTAssertNil(SessionIdleTimeout.stillSinceOffset(points: []))
+    }
+
+    func testEndsOnlyAfterThirtyMinutesWithoutMoving() {
+        let points = [point(500, north: parked, t: 0), point(0, north: parked, t: 100)]
+        XCTAssertFalse(SessionIdleTimeout.shouldEnd(points: points, nowOffset: 100 + 29 * 60))
+        XCTAssertTrue(SessionIdleTimeout.shouldEnd(points: points, nowOffset: 100 + 30 * 60))
+    }
+
+    func testMovingAgainRestartsTheClock() {
+        let points = [point(0, north: parked, t: 0), point(0, north: parked, t: 1000), point(400, north: parked, t: 1500)]
+        XCTAssertFalse(SessionIdleTimeout.shouldEnd(points: points, nowOffset: 1500 + 20 * 60))
+    }
+
+    func testOnlySessionsWithoutADestinationKeepWhatTheyRecordedThroughAGap() {
+        XCTAssertTrue(SessionIdleTimeout.savesUpToGap(isFreeDrive: true, isTrack: false, isWalkLap: false))
+        XCTAssertTrue(SessionIdleTimeout.savesUpToGap(isFreeDrive: false, isTrack: true, isWalkLap: false))
+        XCTAssertTrue(SessionIdleTimeout.savesUpToGap(isFreeDrive: false, isTrack: false, isWalkLap: true))
+        XCTAssertFalse(SessionIdleTimeout.savesUpToGap(isFreeDrive: false, isTrack: false, isWalkLap: false))
+    }
+
+    func testAKeptBackupRemembersWhenTheUnsavedSessionArrived() throws {
+        var state = ActiveDriveState(routeID: UUID(), routeName: "Loop", startedAt: Date(timeIntervalSince1970: 1_000),
+                                     autoStarted: false)
+        state.unsavedArrival = Date(timeIntervalSince1970: 2_000)
+        let decoded = try JSONDecoder().decode(ActiveDriveState.self, from: JSONEncoder().encode(state))
+        XCTAssertEqual(decoded.unsavedArrival, Date(timeIntervalSince1970: 2_000))
+
+        let old = #"{"routeID":"\#(UUID().uuidString)","routeName":"Old","startedAt":0,"autoStarted":false}"#
+        XCTAssertNil(try JSONDecoder().decode(ActiveDriveState.self, from: Data(old.utf8)).unsavedArrival)
+    }
+}
+

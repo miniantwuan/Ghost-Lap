@@ -149,10 +149,14 @@ struct RouteEditorView: View {
                     Toggle(SessionNoun.detectStartAndEnd(nounMode), isOn: $autoDetect)
                         .ghostFormRow()
                     Stepper(value: $radius, in: 100...600, step: 50) {
-                        Text("Start/end circle: \(Int(radius)) m")
+                        Text("Start circle: \(Int(radius)) m")
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .ghostFormRow()
+                    // The timed finish is a tighter circle than the start one (`DrivePolicy.arrivalRadius`).
+                    Text("Finish line: \(Int(min(radius, DrivePolicy().maxArrivalRadius))) m from the destination")
+                        .fixedSize(horizontal: false, vertical: true)
+                        .ghostFormRow()
                     Text(SessionNoun.autoDetectFooter(nounMode))
                         .font(.caption)
                         .foregroundStyle(Theme.textSecondary)

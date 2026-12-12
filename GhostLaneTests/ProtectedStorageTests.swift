@@ -1,3 +1,4 @@
+import SwiftData
 import XCTest
 @testable import GhostLane
 
@@ -106,5 +107,98 @@ final class ProtectedStorageTests: XCTestCase {
         XCTAssertEqual(SearchPrivacy.coarsened(GeoPoint(latitude: 89.99, longitude: 179.99)).latitude, 90)
         XCTAssertEqual(SearchPrivacy.coarsened(GeoPoint(latitude: 89.99, longitude: 179.99)).longitude, 180)
         XCTAssertTrue(SearchPrivacy.note.contains("not your exact position"))
+    }
+}
+
+/// Opens real on-disk stores written with an older schema, then reopens them the way the app does
+/// (current schema plus `GhostLaneMigrationPlan`), so a migration mistake fails here and not on a phone.
+final class StoreMigrationTests: XCTestCase {
+    private var root: URL!
+
+    override func setUpWithError() throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("gl-migrate-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    private func openCurrent(at url: URL) throws -> ModelContainer {
+        let schema = Schema(versionedSchema: GhostLaneCurrentSchema.self)
+        let config = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
+        return try ModelContainer(for: schema, migrationPlan: GhostLaneMigrationPlan.self, configurations: config)
+    }
+
+    private let crumbs = [BreadcrumbPoint(lat: 40.0, lon: -75.0, t: 0, speed: nil, acc: nil),
+                          BreadcrumbPoint(lat: 40.01, lon: -75.0, t: 120, speed: nil, acc: nil)]
+
+    func testAVersion1StoreOpensWithTheCurrentSchemaAndKeepsItsRuns() throws {
+        let url = root.appendingPathComponent("v1.store")
+        let departure = Date(timeIntervalSince1970: 1_700_000_000)
+        do {
+            let schema = Schema(versionedSchema: GhostLaneSchemaV1.self)
+            let old = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none))
+            let context = ModelContext(old)
+            let route = GhostLaneSchemaV1.SavedRoute(name: "Home to work",
+                                                     start: GeoPoint(latitude: 40.0, longitude: -75.0),
+                                                     end: GeoPoint(latitude: 40.01, longitude: -75.0))
+            context.insert(route)
+            let drive = GhostLaneSchemaV1.Drive(departure: departure, arrival: departure.addingTimeInterval(120),
+                                                breadcrumbs: crumbs, distanceMeters: 1100,
+                                                wasAutoStarted: true, route: route)
+            context.insert(drive)
+            try context.save()
+        }
+
+        let current = try openCurrent(at: url)
+        let context = ModelContext(current)
+        let routes = try context.fetch(FetchDescriptor<SavedRoute>())
+        let drives = try context.fetch(FetchDescriptor<Drive>())
+        XCTAssertEqual(routes.count, 1)
+        XCTAssertEqual(drives.count, 1)
+        XCTAssertEqual(routes.first?.name, "Home to work")
+        XCTAssertEqual(routes.first?.isTrack, false, "an old route must not become a track")
+        XCTAssertEqual(drives.first?.departure, departure)
+        XCTAssertEqual(drives.first?.duration ?? 0, 120, accuracy: 0.001)
+        XCTAssertEqual(drives.first?.activity, .drive, "an old run must stay a drive")
+        XCTAssertNil(drives.first?.countOverride)
+        XCTAssertNil(drives.first?.lapData)
+        XCTAssertEqual(drives.first?.route?.name, "Home to work")
+    }
+
+    func testAVersion5StoreOpensWithTheCurrentSchemaAndKeepsWalks() throws {
+        let url = root.appendingPathComponent("v5.store")
+        let departure = Date(timeIntervalSince1970: 1_710_000_000)
+        do {
+            let schema = Schema(versionedSchema: GhostLaneSchemaV5.self)
+            let old = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none))
+            let context = ModelContext(old)
+            let route = GhostLaneSchemaV5.SavedRoute(name: "Park loop",
+                                                     start: GeoPoint(latitude: 40.0, longitude: -75.0),
+                                                     end: GeoPoint(latitude: 40.01, longitude: -75.0))
+            context.insert(route)
+            let walk = GhostLaneSchemaV5.Drive(departure: departure, arrival: departure.addingTimeInterval(600),
+                                               breadcrumbs: crumbs, distanceMeters: 1100,
+                                               wasAutoStarted: false, route: route,
+                                               activityRaw: ActivityMode.walk.rawValue)
+            context.insert(walk)
+            try context.save()
+        }
+
+        let current = try openCurrent(at: url)
+        let context = ModelContext(current)
+        let drives = try context.fetch(FetchDescriptor<Drive>())
+        XCTAssertEqual(drives.count, 1)
+        XCTAssertEqual(drives.first?.activity, .walk)
+        XCTAssertNil(drives.first?.lapData)
+        XCTAssertEqual(try context.fetch(FetchDescriptor<SavedRoute>()).first?.isTrack, false)
+    }
+
+    func testTheMigrationPlanListsEveryVersionInOrderAndEndsAtTheCurrentSchema() {
+        let majors = GhostLaneMigrationPlan.schemas.map { $0.versionIdentifier.major }
+        XCTAssertEqual(majors, Array(1...majors.count))
+        XCTAssertEqual(majors.last, GhostLaneCurrentSchema.versionIdentifier.major)
+        XCTAssertEqual(GhostLaneMigrationPlan.stages.count, GhostLaneMigrationPlan.schemas.count - 1)
     }
 }

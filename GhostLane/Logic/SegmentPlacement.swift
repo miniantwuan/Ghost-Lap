@@ -155,10 +155,21 @@ enum SegmentDeduping {
         var start: GeoPoint
         var end: GeoPoint
         var createdAt: Date
+        /// The user gave this segment its own name (not the automatic "Segment N"). Such a segment is never
+        /// removed silently: two named segments at the same spot are both meant.
+        var hasCustomName: Bool = false
     }
 
-    /// IDs of later exact duplicates to remove. Keeps the earliest `createdAt` (then by id).
-    /// Running again on the remaining set returns an empty list.
+    /// True for a name the app picked ("Segment 3"), false for one the user typed.
+    static func isAutomaticName(_ name: String) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("Segment ") else { return false }
+        let number = trimmed.dropFirst("Segment ".count)
+        return !number.isEmpty && number.allSatisfy(\.isNumber)
+    }
+
+    /// IDs of later exact duplicates to remove. Keeps the earliest `createdAt` (then by id), and never removes a
+    /// segment the user named. Running again on the remaining set returns an empty list.
     static func idsToRemove(_ segments: [Record]) -> [UUID] {
         let sorted = segments.sorted { lhs, rhs in
             if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
@@ -171,7 +182,7 @@ enum SegmentDeduping {
                 existing.start.distance(to: segment.start) <= radius
                     && existing.end.distance(to: segment.end) <= radius
             }
-            if isDuplicate {
+            if isDuplicate && !segment.hasCustomName {
                 remove.append(segment.id)
             } else {
                 kept.append(segment)

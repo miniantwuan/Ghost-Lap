@@ -1209,3 +1209,26 @@ struct DriveSummarySheet: View {
         drive = try? modelContext.fetch(descriptor).first
     }
 }
+
+/// History's way into a run's details. The run can be deleted while its details are open in History (deleting its
+/// route from the Routes tab deletes it too), and reading a deleted run's fields can crash. The query empties as soon
+/// as the run is gone, so this shows a plain note instead of the old screen.
+struct HistoryDriveDetail: View {
+    let drive: Drive
+    @Query private var stillSaved: [Drive]
+
+    init(drive: Drive) {
+        self.drive = drive
+        let id = drive.id
+        _stillSaved = Query(filter: #Predicate<Drive> { $0.id == id })
+    }
+
+    var body: some View {
+        if let saved = stillSaved.first, !saved.isDeleted {
+            DriveDetailView(drive: saved)
+        } else {
+            ContentUnavailableView("This was deleted", systemImage: "trash",
+                                   description: Text("It's no longer in History."))
+        }
+    }
+}
