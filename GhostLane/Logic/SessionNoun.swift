@@ -134,8 +134,21 @@ enum SessionNoun {
         "Past \(plural(mode)) stay on this route and keep their times. If you move the start or destination a long way, old runs may no longer match the new commute, but they are not deleted or unmarked."
     }
 
-    static func deletesSavedOnRoute(_ mode: ActivityMode) -> String {
-        "This also deletes the \(plural(mode)) saved on this route."
+    /// The delete-route warning with every saved run counted, across all modes (a route's runs are deleted with it,
+    /// whichever tab they were recorded in). `activities` is each saved run's mode.
+    static func deletesSavedOnRoute(activities: [ActivityMode]) -> String {
+        let counts = ActivityMode.allCases.compactMap { mode -> String? in
+            let n = activities.filter { $0 == mode }.count
+            return n == 0 ? nil : "\(n) \(mode.noun(count: n))"
+        }
+        guard !counts.isEmpty else { return "Nothing is saved on this route yet." }
+        let list: String
+        switch counts.count {
+        case 1: list = counts[0]
+        case 2: list = "\(counts[0]) and \(counts[1])"
+        default: list = counts.dropLast().joined(separator: ", ") + ", and " + counts[counts.count - 1]
+        }
+        return "This also deletes \(list) saved on this route."
     }
 
     static func removedFromEvery(_ mode: ActivityMode, name: String) -> String {
@@ -162,6 +175,26 @@ enum SessionNoun {
 
     static func cancelledTooLong(_ mode: ActivityMode) -> String {
         "\(capitalized(mode)) cancelled: it ran far longer than this route normally takes. Nothing was saved."
+    }
+
+    /// A session with no destination (free, track, lap line) that lost GPS for over 5 minutes: kept up to the gap.
+    static func endedTrackingGapSaved(_ mode: ActivityMode) -> String {
+        "\(capitalized(mode)) ended: Ghost Lap got no GPS for more than 5 minutes, so it was saved up to the last GPS reading."
+    }
+
+    /// A session with no destination that stayed in one place for `SessionIdleTimeout.stillSeconds`.
+    static func endedIdle(_ mode: ActivityMode) -> String {
+        "\(capitalized(mode)) ended after 30 minutes without moving. It was saved up to when you stopped."
+    }
+
+    /// Waiting for the start that went on for `SessionIdleTimeout.stillSeconds` without moving.
+    static func endedIdleWaiting(_ mode: ActivityMode) -> String {
+        "\(capitalized(mode)) ended: you didn't move for 30 minutes while it waited for the start."
+    }
+
+    /// The store refused a finished session. The snapshot is kept so the next launch tries again.
+    static func saveFailed(_ mode: ActivityMode) -> String {
+        "Ghost Lap couldn't save this \(singular(mode)) to your phone's storage. It will try again the next time the app opens."
     }
 
     static func endedTrackingGap(_ mode: ActivityMode) -> String {

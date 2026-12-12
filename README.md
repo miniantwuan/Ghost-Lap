@@ -202,19 +202,25 @@ GhostLane/
 
 ## How auto-detection works (and its limits)
 
-* For every route with *auto-detect* on, the app registers two circular geofences: **exit** from the start
-  circle starts a drive, **entry** to the destination circle ends it. They are delivered only while the app is
-  open. As a backup, the app also watches GPS and starts a drive when you leave the start circle.
-* While a drive is running the app records GPS (best accuracy, screen kept awake) and ends the drive as
-  soon as a fix is inside the destination circle (the geofence event is the fallback).
-* **Switching apps is fine.** During a session you started, location keeps running in the background (When In Use,
-  blue indicator), so switching to Music and back does not exclude the run. Only a hole in the track excludes it:
-  no fixes for over 60 s (or a short silence with an impossible jump), or a long GPS hole. No fixes for over
-  5 minutes (or the app closed that long): the drive is ended and not saved.
+* Auto start only happens while Ghost Lap is open on screen. It never starts a drive from the lock screen or the
+  background (When In Use location only).
+* For every route with *auto-detect* on, leaving the start circle (the "Start circle" in the route editor) starts a
+  drive. After any drive ends there is a 3-minute pause before another auto start, and saving or editing a route
+  does not cut that pause short.
+* A running drive keeps recording while the phone is locked or another app is open (blue location indicator), and
+  it still stops and saves itself at the destination.
+* The finish line is a circle of 100 m around the destination (smaller if the route's circle is smaller). The
+  arrival time is the moment the track crosses that circle, worked out between two GPS fixes, so there is no wait
+  after you arrive. Runs saved before this change were timed at a 150 m circle, about 50 m earlier.
 * A drive is saved only if it reached the destination, covered most of the route and took a believable time.
   A false start (back at the start, never got far, or far longer than normal) is cancelled and not saved.
-* The auto-detected departure time is when the app sees you leave the start circle, a little after you actually
-  leave. Use a small radius (100 to 250 m) for the most consistent times; manual Start gives exact times.
+* No GPS for over 5 minutes (or the app closed that long): a route drive is ended and not saved. Free drives,
+  Track sessions and walks with a lap line are saved up to the gap, so finished laps are kept.
+* Free drives, Track sessions and walks with a lap line end on their own after 30 minutes without moving, saved up
+  to when you stopped. A manual Start that is still waiting to leave the start circle is cancelled after 30
+  minutes without moving.
+* If a finished session can't be written to storage, the app says so and keeps a backup, then saves it the next
+  time the app opens.
 * Use "Create return trip" (long-press a route) for the evening commute so it gets its own ghost and predictions.
 
 ## Police reports: scope and caution
@@ -225,8 +231,9 @@ obey the speed limit, and don't interact with the phone in ways that distract yo
 
 ## Tests
 
-`GhostLaneTests` has 24 tests covering the prediction engine, leave-later search, route stats, ghost comparison,
-sighting clustering, weekday/time patterns and warning matching. In Xcode press Cmd+U, or from a terminal on a Mac:
+`GhostLaneTests` covers the start and stop rules, ghost timing, storage migrations, the live map camera, predictions
+and more. Codemagic runs them on every push and before every TestFlight build. In Xcode press Cmd+U, or from a
+terminal on a Mac:
 
 ```bash
 ./ci/simulator_build_and_test.sh

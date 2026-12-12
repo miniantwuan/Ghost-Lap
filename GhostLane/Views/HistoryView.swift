@@ -142,7 +142,7 @@ struct HistoryView: View {
                 }
                 ForEach(drives, id: \.id) { drive in
                     NavigationLink {
-                        DriveDetailView(drive: drive)
+                        HistoryDriveDetail(drive: drive)
                     } label: {
                         DriveRow(drive: drive, isBest: drive.id == bestID)
                     }

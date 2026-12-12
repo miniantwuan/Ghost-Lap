@@ -1,5 +1,8 @@
 # Ghost Lane Tracker
 
+> Historical record of the Nov 2026 planning phase. It is no longer kept up to date: the app is on GitHub,
+> Codemagic and TestFlight now. See the open pull requests for current work.
+
 Owner of this file: Ghost Lane Project Manager. Last updated: Nov 4, 2026, 12:26 PM ET.
 
 ## Ground rules

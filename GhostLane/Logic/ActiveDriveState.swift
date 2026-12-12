@@ -46,6 +46,8 @@ struct ActiveDriveState: Codable, Equatable {
     /// on any moving fix. Used so the 45 s auto-stop clock starts when the car actually stopped,
     /// not at the last stored braking breadcrumb (F5). Not persisted.
     var stillSince: TimeInterval? = nil
+    /// Set only on a snapshot kept because the store refused the finished session: when it arrived.
+    var unsavedArrival: Date? = nil
 
     init(routeID: UUID, routeName: String, startedAt: Date, autoStarted: Bool,
          points: [BreadcrumbPoint] = [], distanceMeters: Double = 0,
@@ -85,6 +87,7 @@ struct ActiveDriveState: Codable, Equatable {
         case away
         case isFreeDrive
         case walkLapData
+        case unsavedArrival
     }
 
     /// Newer keys are optional in stored data (older snapshots omit them).
@@ -106,6 +109,7 @@ struct ActiveDriveState: Codable, Equatable {
         away = try c.decodeIfPresent(AwayFixTracker.self, forKey: .away)
         isFreeDrive = try c.decodeIfPresent(Bool.self, forKey: .isFreeDrive) ?? false
         walkLapData = try c.decodeIfPresent(Data.self, forKey: .walkLapData)
+        unsavedArrival = try c.decodeIfPresent(Date.self, forKey: .unsavedArrival)
         stillSince = nil
     }
 

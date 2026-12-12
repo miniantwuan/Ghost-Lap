@@ -202,4 +202,23 @@ final class SegmentPlacementTests: XCTestCase {
                                                  createdAt: Date(timeIntervalSince1970: 2))
         XCTAssertEqual(SegmentDeduping.idsToRemove([earlier, justOutside]), [])
     }
+
+    func testCleanupNeverRemovesASegmentTheUserNamed() {
+        let start = GeoPoint(latitude: 40.0, longitude: -75.0)
+        let end = start.offset(east: 0, north: 400)
+        let first = SegmentDeduping.Record(id: UUID(), start: start, end: end, createdAt: Date(timeIntervalSince1970: 1))
+        let named = SegmentDeduping.Record(id: UUID(), start: start, end: end, createdAt: Date(timeIntervalSince1970: 2),
+                                           hasCustomName: true)
+        let automatic = SegmentDeduping.Record(id: UUID(), start: start, end: end, createdAt: Date(timeIntervalSince1970: 3))
+        XCTAssertEqual(SegmentDeduping.idsToRemove([first, named, automatic]), [automatic.id])
+    }
+
+    func testAutomaticSegmentNamesAreRecognised() {
+        XCTAssertTrue(SegmentDeduping.isAutomaticName("Segment 1"))
+        XCTAssertTrue(SegmentDeduping.isAutomaticName("Segment 12"))
+        XCTAssertFalse(SegmentDeduping.isAutomaticName("Hill climb"))
+        XCTAssertFalse(SegmentDeduping.isAutomaticName("Segment by the school"))
+        XCTAssertFalse(SegmentDeduping.isAutomaticName("Segment "))
+    }
 }
+

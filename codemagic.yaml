@@ -9,7 +9,8 @@
 #   ios-appstore-screenshots - no signing. Sibling of ios-ui-screenshots. Captures 6.9-inch App Store stills
 #                      (iPhone 16 Pro Max, or 17 / 18 Pro Max) with DEBUG demo data. Manual start. Does not
 #                      replace or change the 6.1-inch visual gate.
-#   testflight       - signs with an App Store distribution profile and uploads to TestFlight.
+#   testflight       - runs the repository checks and unit tests, then signs with an App Store
+#                      distribution profile and uploads to TestFlight.
 #                      Needs an Apple Developer Program membership + App Store Connect API key.
 
 workflows:
@@ -141,6 +142,17 @@ workflows:
     triggering:
       events: []   # manual only: click "Start new build" and choose this workflow
     scripts:
+      # Nothing reaches TestFlight unless the same checks and unit tests as simulator-build pass on this commit.
+      - name: Repository checks (same as simulator-build)
+        script: |
+          set -e
+          for check in ci/check-*.py; do
+            echo "== $check"
+            python3 "$check"
+          done
+          python3 ci/check-ads.py --release
+      - name: Build and test on iOS Simulator (blocks the upload on any failure)
+        script: ./ci/simulator_build_and_test.sh
       - name: Set up code signing settings on Xcode project
         script: xcode-project use-profiles
       - name: Increment build number

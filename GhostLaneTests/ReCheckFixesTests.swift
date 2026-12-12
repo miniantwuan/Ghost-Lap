@@ -145,14 +145,14 @@ final class ReCheckFixesTests: XCTestCase {
 
     func testHasArrivedUsesATightZoneNotTheSaveTolerance() {
         // F3: a 45 s stop anywhere inside 1.5× radius (375 m at r=250, 900 m at r=600)
-        // must not end the run. Auto-stop uses min(radius, 150 m); endTolerance stays the
+        // must not end the run. Auto-stop uses min(radius, 100 m); endTolerance stays the
         // save-match radius.
         let pts = line(from: a, to: b, count: 30, over: 1_100)
-        XCTAssertEqual(policy.arrivalRadius(route: route), 150, accuracy: 0.001)
+        XCTAssertEqual(policy.arrivalRadius(route: route), 100, accuracy: 0.001)
         XCTAssertEqual(policy.endTolerance(route: route), 375, accuracy: 0.001)
         XCTAssertTrue(policy.hasArrived(elapsed: 1_100, points: pts, current: b,
                                         route: route, typicalDuration: 1_200))
-        XCTAssertTrue(policy.hasArrived(elapsed: 1_100, points: pts, current: north(100, of: b),
+        XCTAssertTrue(policy.hasArrived(elapsed: 1_100, points: pts, current: north(90, of: b),
                                         route: route, typicalDuration: 1_200))
         let inSaveButNotArrival = north(200, of: b)
         XCTAssertLessThanOrEqual(b.distance(to: inSaveButNotArrival), policy.endTolerance(route: route))
@@ -160,7 +160,7 @@ final class ReCheckFixesTests: XCTestCase {
         XCTAssertFalse(policy.hasArrived(elapsed: 1_100, points: pts, current: inSaveButNotArrival,
                                          route: route, typicalDuration: 1_200))
         let wide = RouteGeometry(start: a, end: b, radius: 600)
-        XCTAssertEqual(policy.arrivalRadius(route: wide), 150, accuracy: 0.001)
+        XCTAssertEqual(policy.arrivalRadius(route: wide), 100, accuracy: 0.001)
         XCTAssertEqual(policy.endTolerance(route: wide), 900, accuracy: 0.001)
         XCTAssertFalse(policy.hasArrived(elapsed: 1_100, points: pts, current: north(300, of: b),
                                          route: wide, typicalDuration: 1_200))

@@ -3,7 +3,7 @@ import Foundation
 /// Where an auto-stopped session should end. Pure Foundation so Linux tests can drive it.
 ///
 /// Auto-stop (Dec 2026): the run ends when a good (≤30 m) fix inside the arrival area
-/// (`DrivePolicy.arrivalRadius`, min of the geofence and 150 m) confirms the arrival. The saved
+/// (`DrivePolicy.arrivalRadius`, min of the geofence and 100 m) confirms the arrival. The saved
 /// arrival is the moment the path crossed into that area, interpolated between the last fix
 /// outside and the first fix inside (`ArrivalCrossingTracker`), so every run is timed at the same
 /// line and not at whichever fix happened to land past it (`crossingFinish`). The 45 s settle

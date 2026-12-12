@@ -45,15 +45,4 @@ struct RouteStats: Equatable {
         self.worstID = worst.id
         self.average = eligible.reduce(0.0) { $0 + $1.duration } / Double(eligible.count)
     }
-
-    /// Average duration per calendar weekday (1 = Sunday ... 7 = Saturday).
-    static func averageByWeekday(_ drives: [DriveRecord], calendar: Calendar) -> [Int: TimeInterval] {
-        var sums: [Int: (total: Double, n: Int)] = [:]
-        for d in DriveRecord.countable(drives) {
-            let wd = calendar.component(.weekday, from: d.departure)
-            let cur = sums[wd] ?? (0, 0)
-            sums[wd] = (cur.total + d.duration, cur.n + 1)
-        }
-        return sums.mapValues { $0.total / Double($0.n) }
-    }
 }

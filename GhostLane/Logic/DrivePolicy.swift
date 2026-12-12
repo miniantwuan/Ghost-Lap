@@ -112,7 +112,7 @@ struct DrivePolicy {
     /// Auto-stop arrival zone (m): never larger than the geofence, and capped so a 45 s
     /// stop 375–900 m out (1.5× radius / `endTolerance`) cannot end the run early (F3).
     /// `endTolerance` stays the save-match radius.
-    var maxArrivalRadius: Double = 150
+    var maxArrivalRadius: Double = 100
     /// Average speed above this is not a car (m/s, about 157 mph).
     var maxPlausibleSpeed: Double = 70
 
@@ -324,7 +324,7 @@ struct DrivePolicy {
 
     /// True when the car is inside the tight auto-stop arrival zone AND finishing now would
     /// save the drive (long enough, far enough, not a false pass). The arrival zone is
-    /// `arrivalRadius` (min of the geofence and 150 m), not `endTolerance`. Fixes worse than
+    /// `arrivalRadius` (min of the geofence and 100 m), not `endTolerance`. Fixes worse than
     /// `StartDetector.maxDecisionAccuracy` (30 m) are ignored. There is no fixed 3-minute
     /// rule: a short route finishes as soon as it is really done, and an early pass-by of a
     /// long route does not.
@@ -343,5 +343,41 @@ struct DrivePolicy {
             pts.append(BreadcrumbPoint(lat: current.latitude, lon: current.longitude, t: elapsed))
         }
         return completion(duration: elapsed, points: pts, route: route, typicalDuration: typicalDuration) == .complete
+    }
+}
+
+/// Ending a session that has no destination (free drive, track, a Walk/Run with a lap line, or waiting for the
+/// start) when nothing is happening, so GPS and the screen are not left on for hours. Route drives already end on
+/// their own (destination, or the overdue rule).
+enum SessionIdleTimeout {
+    /// Time without moving before the session ends. Long enough for a pit stop, a coffee or a long red light.
+    static let stillSeconds: TimeInterval = 30 * 60
+    /// Fixes within this distance of the last one count as not moving (GPS wander while parked).
+    static let stillRadiusMeters: Double = 25
+
+    /// When the session stopped moving: the time of the first point in the final run of points that all lie within
+    /// `stillRadiusMeters` of the last point. Nil with no points.
+    static func stillSinceOffset(points: [BreadcrumbPoint]) -> Double? {
+        guard let last = points.last else { return nil }
+        var since = last.t
+        for point in points.reversed() {
+            guard point.geo.distance(to: last.geo) <= stillRadiusMeters else { break }
+            since = point.t
+        }
+        return since
+    }
+
+    /// True when a session with no destination has not moved for `stillSeconds`. `nowOffset` is seconds since the
+    /// session started. A parked phone sends few or no new fixes, so the clock runs on time, not on fixes.
+    static func shouldEnd(points: [BreadcrumbPoint], nowOffset: Double) -> Bool {
+        guard let since = stillSinceOffset(points: points) else { return nowOffset >= stillSeconds }
+        return nowOffset - since >= stillSeconds
+    }
+
+    /// Whether a session that lost GPS for too long keeps what it recorded up to the gap. Sessions with no
+    /// destination (free, track, lap line) have nothing left to prove, so their laps and track are kept. A route
+    /// drive that never reached its destination is not a timed run, so it is still dropped.
+    static func savesUpToGap(isFreeDrive: Bool, isTrack: Bool, isWalkLap: Bool) -> Bool {
+        isFreeDrive || isTrack || isWalkLap
     }
 }

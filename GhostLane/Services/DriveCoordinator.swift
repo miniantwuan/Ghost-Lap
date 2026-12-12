@@ -141,6 +141,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     @ObservationIgnored private var lastTrackFix: CLLocation?
     /// The crossing into the destination's arrival area, so an auto-stop is timed at the line (`ArrivalCrossingTracker`).
     @ObservationIgnored private var arrivalCrossing = ArrivalCrossingTracker()
+    /// A finished session the store refused to save, kept on disk (with its arrival) when the session ends so the
+    /// next launch can try again (`recoverUnsavedSession`).
+    @ObservationIgnored private var unsavedSnapshot: ActiveDriveState?
     @ObservationIgnored private var policy = DrivePolicy()
     @ObservationIgnored private var backgroundedAt: Date?
     @ObservationIgnored private var lastFixDate: Date?
@@ -378,7 +381,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
                                                    lastFix: state.points.last)
         switch tracker.verdict(at: nowOffset, maxImpliedSpeed: state.mode.fixProfile.maxImpliedSpeed) {
         case .end:
-            cancelDrive(reason: .trackingGap)
+            endForTrackingGap(state)
             return
         case .pause(let hole):
             if !state.pauses.contains(hole) { state.pauses.append(hole) }
@@ -777,13 +780,14 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         if case .fileUnder(let match)? = outcome, let route = routes.first(where: { $0.id == match.id }) {
             let prior = route.stats(for: mode)
             DriveFiling.file(drive, under: route, context: container.mainContext, sessionHadDestination: false)
+            guard commitFinishedSession(container, state: state, arrival: arrival) else { return }
             let wasBest = drive.countsTowardGhost(in: mode) && (prior == nil || duration < (prior?.best ?? .infinity))
             lastResult = DriveResult(routeName: route.name, duration: duration, wasBest: wasBest,
                                      previousBest: prior?.best, average: prior?.average, autoStarted: false,
                                      note: drive.savedAnyway ? DrivePolicy.saveAnywayNote : nil, driveID: drive.id, activity: mode)
             statusMessage = "Saved under \u{201C}\(route.name)\u{201D}: it started and ended at that route's start and destination."
         } else {
-            try? container.mainContext.save()
+            guard commitFinishedSession(container, state: state, arrival: arrival) else { return }
             pendingNewRoute = NewRouteOffer(driveID: drive.id,
                                             suggestedName: RouteFiling.suggestedName(mode: mode, date: state.startedAt),
                                             currentRouteName: nil, noun: mode.noun(count: 1))
@@ -831,7 +835,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             saveFreeDrive(state: state, arrival: arrival, duration: duration,
                           points: trackWithLastFix(state, duration: duration, fix: arrivalFix),
                           arrivalFix: arrivalFix, container: container)
-            if let reason { statusMessage = reason }
+            if let reason, unsavedSnapshot == nil { statusMessage = reason }
             return
         }
 
@@ -846,7 +850,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         if state.mode.isTrack {
             saveTrackSession(state: state, route: route, arrival: arrival, duration: duration, points: points,
                              container: container)
-            if let reason { statusMessage = reason }
+            if let reason, unsavedSnapshot == nil { statusMessage = reason }
             return
         }
 
@@ -855,7 +859,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         if isWalkLapSession(state) {
             saveWalkLapSession(state: state, route: route, arrival: arrival, duration: duration,
                                points: points, arrivalFix: arrivalFix, container: container)
-            if let reason { statusMessage = reason }
+            if let reason, unsavedSnapshot == nil { statusMessage = reason }
             return
         }
 
@@ -911,7 +915,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             drive.rejoinMeters = assignment.detection.rejoinMeters
         }
         container.mainContext.insert(drive)
-        try? container.mainContext.save()
+        guard commitFinishedSession(container, state: state, arrival: arrival) else { return }
 
         let wasBest = drive.countsTowardGhost(in: mode)
             && (priorStats == nil || duration < (priorStats?.best ?? .infinity))
@@ -920,7 +924,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
                                  autoStarted: state.autoStarted,
                                  note: savedAnyway ? DrivePolicy.saveAnywayNote : nil,
                                  driveID: drive.id, activity: mode)
-        if let reason { statusMessage = reason }
+        if let reason, unsavedSnapshot == nil { statusMessage = reason }
     }
 
     /// The breadcrumb track plus the latest fix (a parked car sends no further fixes, so the last one may not be in the track yet).
@@ -1147,8 +1151,65 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         trackStatus = nil
         trackBestProfile = nil
         trackBestLap = nil
-        storage?.deleteActiveDrive()
+        // A session the store refused stays on disk, marked with its arrival, for the next launch to save.
+        if let kept = unsavedSnapshot, let storage, let data = try? JSONEncoder().encode(kept),
+           (try? storage.writeActiveDrive(data)) != nil {
+            // kept
+        } else {
+            storage?.deleteActiveDrive()
+        }
+        unsavedSnapshot = nil
         updateIdleTimer()
+    }
+
+    /// Writes a finished session to the store. A refused write is reported (not swallowed), and the session's
+    /// snapshot is kept with its arrival so the next launch tries again instead of losing the run.
+    private func commitFinishedSession(_ container: ModelContainer, state: ActiveDriveState, arrival: Date) -> Bool {
+        do {
+            try container.mainContext.save()
+            return true
+        } catch {
+            // Drop the refused insert, so it cannot make every later save fail too. The backup below keeps the run.
+            container.mainContext.rollback()
+            var kept = state
+            kept.unsavedArrival = arrival
+            unsavedSnapshot = kept
+            statusMessage = SessionNoun.saveFailed(state.mode)
+            return false
+        }
+    }
+
+    /// A session with no destination keeps what it recorded up to a long GPS gap; a route drive that never
+    /// arrived is still dropped (`SessionIdleTimeout.savesUpToGap`).
+    private func endForTrackingGap(_ state: ActiveDriveState) {
+        if SessionIdleTimeout.savesUpToGap(isFreeDrive: state.isFreeDrive, isTrack: state.mode.isTrack,
+                                           isWalkLap: isWalkLapSession(state)) {
+            let lastOffset = state.points.last?.t ?? 0
+            finishDrive(arrival: state.startedAt.addingTimeInterval(lastOffset),
+                        reason: SessionNoun.endedTrackingGapSaved(state.mode))
+        } else {
+            cancelDrive(reason: .trackingGap)
+        }
+    }
+
+    /// Ends a session with no destination that has not moved for `SessionIdleTimeout.stillSeconds`, saved up to
+    /// when it stopped. Waiting for the start is simply ended. Route drives have their own overdue rule.
+    /// Returns true when it ended the session.
+    private func endIfIdle(_ state: ActiveDriveState, now: Date) -> Bool {
+        if state.waitingForStart {
+            guard now.timeIntervalSince(lastMovementAt) >= SessionIdleTimeout.stillSeconds,
+                  now.timeIntervalSince(state.startedAt) >= SessionIdleTimeout.stillSeconds else { return false }
+            _ = cancelDrive(byUser: false)
+            statusMessage = SessionNoun.endedIdleWaiting(state.mode)
+            return true
+        }
+        guard SessionIdleTimeout.savesUpToGap(isFreeDrive: state.isFreeDrive, isTrack: state.mode.isTrack,
+                                              isWalkLap: isWalkLapSession(state)) else { return false }
+        let nowOffset = now.timeIntervalSince(state.startedAt)
+        guard SessionIdleTimeout.shouldEnd(points: state.points, nowOffset: nowOffset) else { return false }
+        let stoppedAt = SessionIdleTimeout.stillSinceOffset(points: state.points) ?? nowOffset
+        finishDrive(arrival: state.startedAt.addingTimeInterval(stoppedAt), reason: SessionNoun.endedIdle(state.mode))
+        return true
     }
 
     // MARK: Running guard (cancels false starts and runaway drives while the app is open)
@@ -1168,7 +1229,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     private func runGuard() {
         // A finish is waiting for the unlock: the drive already arrived, so no other verdict applies (R4-M1).
         if pendingFinish != nil { runPendingFinish(); return }
-        guard let state = active, !state.waitingForStart, let route = fetchRoute(id: state.routeID) else { return }
+        guard let state = active else { return }
+        if endIfIdle(state, now: Date()) { return }
+        guard !state.waitingForStart, let route = fetchRoute(id: state.routeID) else { return }
         // A track session, or a Walk/Run with a lap line, has no destination and no overdue rule: it runs until Stop.
         if state.mode.isTrack || isWalkLapSession(state) { return }
         let now = Date()
@@ -1270,10 +1333,33 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             : nil
     }
 
+    /// A finished session whose save the store refused (`commitFinishedSession`): finish it again, unless the
+    /// store did keep it after all (a run with the same start time exists), then forget the snapshot either way.
+    private func recoverUnsavedSession(_ state: ActiveDriveState, arrival: Date) {
+        guard let container else { return }
+        let start = state.startedAt
+        let descriptor = FetchDescriptor<Drive>(predicate: #Predicate<Drive> { $0.departure == start })
+        if let count = try? container.mainContext.fetchCount(descriptor), count > 0 {
+            storage?.deleteActiveDrive()
+            return
+        }
+        var resumed = state
+        resumed.unsavedArrival = nil
+        active = resumed
+        applyLocationSettings()
+        setUpLapTiming(route: fetchRoute(id: state.routeID))
+        finishDrive(arrival: arrival)
+    }
+
     private func restoreActiveDrive() {
         guard active == nil,
               let data = storage?.readActiveDrive(),
               let state = try? JSONDecoder().decode(ActiveDriveState.self, from: data) else { return }
+        // A session that already finished but that the store refused: save it now.
+        if let arrival = state.unsavedArrival {
+            recoverUnsavedSession(state, arrival: arrival)
+            return
+        }
         // A session tracks in the background, so a snapshot whose last GPS fix is old means the app was closed (or
         // iOS ended it) and the run has a hole in it. More than 5 minutes: do not resume it.
         let silence = Date().timeIntervalSince(state.lastFixAt ?? state.startedAt)
@@ -1282,7 +1368,10 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             return
         }
         // Waiting for A is not a tracking gap and not away, even if the last fix is old.
-        if !state.waitingForStart, policy.trackingGapExceeded(silence) {
+        let endedByGap = !state.waitingForStart && policy.trackingGapExceeded(silence)
+        let keepsUpToGap = SessionIdleTimeout.savesUpToGap(isFreeDrive: state.isFreeDrive, isTrack: state.mode.isTrack,
+                                                           isWalkLap: isWalkLapSession(state))
+        if endedByGap, !keepsUpToGap {
             storage?.deleteActiveDrive()
             statusMessage = DriveCancelReason.trackingGap.message(for: state.mode)
             return
@@ -1297,6 +1386,12 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         }
         // Replays saved points so laps and the best lap come back (track or Walk/Run lap line).
         setUpLapTiming(route: fetchRoute(id: state.routeID))
+        // A free, track or lap-line session that lost GPS for too long: save it up to the last fix.
+        if endedByGap {
+            endForTrackingGap(state)
+            updateIdleTimer()
+            return
+        }
         if StartGate.shouldApplyAwayRules(waitingForStart: state.waitingForStart),
            let away = GhostEligibility.restoreAwayStart(backgroundedAt: state.backgroundedAt,
                                                         lastFixAt: state.lastFixAt) {
@@ -1839,7 +1934,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
                           ghostEligible: eligible, savedAnyway: false, activityRaw: state.activityRaw)
         attachWalkLaps(to: drive, state: state, points: points, pauses: pauses)
         container.mainContext.insert(drive)
-        try? container.mainContext.save()
+        guard commitFinishedSession(container, state: state, arrival: arrival) else { return }
         let wasBest = drive.countsTowardGhost(in: mode)
             && (priorStats == nil || duration < (priorStats?.best ?? .infinity))
         lastResult = DriveResult(routeName: route.name, duration: duration, wasBest: wasBest,
@@ -1902,7 +1997,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
                           ghostEligible: true, savedAnyway: false, activityRaw: ActivityMode.track.storedRaw)
         drive.lapData = Lap.encode(laps)
         container.mainContext.insert(drive)
-        try? container.mainContext.save()
+        guard commitFinishedSession(container, state: state, arrival: arrival) else { return }
         lastResult = DriveResult(routeName: route.name, duration: duration,
                                  wasBest: prior == nil || sessionBest.duration < (prior ?? .infinity),
                                  previousBest: prior, average: nil, autoStarted: false,
@@ -1934,7 +2029,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     }
 
     /// Auto-stop: the first good (≤30 m) fix inside the destination's arrival area (min of the
-    /// geofence and 150 m) ends the run, if saving it would pass the validity rules. The saved
+    /// geofence and 100 m) ends the run, if saving it would pass the validity rules. The saved
     /// arrival is the interpolated moment the path crossed into that area (`ArrivalCrossingTracker`,
     /// then `ArrivalTail.crossingFinish`), not the deciding fix's time. There is no settle wait; the
     /// overdue cap in `runGuard` is the backstop. `finishDrive` ends the session once (it returns

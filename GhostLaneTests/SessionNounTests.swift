@@ -110,4 +110,19 @@ final class SessionNounTests: XCTestCase {
         XCTAssertEqual(SessionNoun.liveMap(ActivityMode.walk), "Live walk map")
         XCTAssertEqual(SessionNoun.whole(ActivityMode.walk), "Whole walk")
     }
+
+    func testTheRouteDeleteWarningCountsEveryKindOfSavedRun() {
+        XCTAssertEqual(SessionNoun.deletesSavedOnRoute(activities: []), "Nothing is saved on this route yet.")
+        XCTAssertEqual(SessionNoun.deletesSavedOnRoute(activities: [.drive]),
+                       "This also deletes 1 drive saved on this route.")
+        XCTAssertEqual(SessionNoun.deletesSavedOnRoute(activities: [.walk, .drive, .drive, .walk, .drive]),
+                       "This also deletes 3 drives and 2 walks saved on this route.")
+        XCTAssertEqual(SessionNoun.deletesSavedOnRoute(activities: [.run, .walk, .drive]),
+                       "This also deletes 1 drive, 1 walk, and 1 run saved on this route.")
+    }
+
+    func testIdleAndFailedSaveMessagesNameTheSession() {
+        XCTAssertTrue(SessionNoun.endedIdle(ActivityMode.walk).hasPrefix("Walk ended after 30 minutes without moving"))
+        XCTAssertTrue(SessionNoun.saveFailed(ActivityMode.drive).contains("drive"))
+    }
 }

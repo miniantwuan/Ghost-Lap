@@ -188,7 +188,7 @@ final class AutoStartStopRulesTests: XCTestCase {
 
     func testArrivalCrossingStopsImmediatelyAtTheCrossingFixTime() {
         let pts = path(toMeters: 7_880)
-        let crossing = route.end.offset(east: 0, north: -120)   // 120 m before the pin, still at speed
+        let crossing = route.end.offset(east: 0, north: -90)   // 90 m before the pin, still at speed
         let elapsed = 7_880.0 / 20
         XCTAssertTrue(policy.hasArrived(elapsed: elapsed, points: pts, current: crossing, route: route,
                                         typicalDuration: 400, accuracy: 10))
@@ -199,7 +199,7 @@ final class AutoStartStopRulesTests: XCTestCase {
 
     func testPoorAccuracyCrossingIsIgnored() {
         let pts = path(toMeters: 7_880)
-        let crossing = route.end.offset(east: 0, north: -120)
+        let crossing = route.end.offset(east: 0, north: -90)
         XCTAssertFalse(policy.hasArrived(elapsed: 394, points: pts, current: crossing, route: route,
                                          typicalDuration: 400, accuracy: 31))
         XCTAssertFalse(policy.hasArrived(elapsed: 394, points: pts, current: crossing, route: route,
@@ -208,7 +208,7 @@ final class AutoStartStopRulesTests: XCTestCase {
 
     func testOutsideTheArrivalAreaDoesNotStop() {
         let pts = path(toMeters: 7_780)
-        // Inside a 250 m geofence but outside the 150 m arrival area.
+        // Inside a 250 m geofence but outside the 100 m arrival area.
         let near = route.end.offset(east: 0, north: -200)
         XCTAssertFalse(policy.hasArrived(elapsed: 389, points: pts, current: near, route: route,
                                          typicalDuration: 400, accuracy: 5))

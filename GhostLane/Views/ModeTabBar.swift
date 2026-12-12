@@ -36,7 +36,6 @@ enum ModeTabBarMetrics {
     static let verticalInset: CGFloat = 6
     static var pillHeight: CGFloat { itemHeight + verticalInset * 2 }
     static var cornerRadius: CGFloat { pillHeight / 2 }
-    static var innerCornerRadius: CGFloat { cornerRadius - verticalInset }
     static let chipHeight: CGFloat = 52
     /// Padding under the pill, measured from the screen edge (RootView ignores the bottom container safe area,
     /// so the band is laid out down to the edge). Always positive: the band's height is honest.
