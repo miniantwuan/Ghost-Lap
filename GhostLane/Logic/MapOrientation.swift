@@ -218,6 +218,31 @@ enum LiveMapCamera: Equatable {
         return vehicleOffCamera(center: cameraCenter, vehicle: vehicle)
     }
 
+    /// What a camera change that just ended (`onMapCameraChange(.onEnd)`, not a write of ours) means for follow.
+    enum EndedChangeOutcome: Equatable {
+        /// MapKit's own follow moved the map: nothing to do.
+        case ignore
+        /// The user panned the car well off the screen: stop following until the button is tapped.
+        case pauseFollow
+        /// The user zoomed or nudged the map near the car: MapKit has already dropped follow, so follow again
+        /// at the new zoom.
+        case resumeFollow
+    }
+
+    /// MapKit ends a camera change every time its own `userLocation` follow moves the map, not only after a
+    /// gesture. Those must never pause follow, however far MapKit's location dot is from the app's last fix
+    /// (MapKit's dot is smoothed and lags; `lastLocation` accepts fixes up to 100 m), so only a change the user
+    /// made (`MapCameraPosition.positionedByUser`) counts. A pan that leaves the car more than `followPauseMeters`
+    /// off-center pauses follow, as before. A pinch zoom or a small pan also makes MapKit stop following, but used
+    /// to leave the button showing "following" over a still map until the car drove 80 m off-center and the map
+    /// jumped; now follow resumes at once, keeping the new zoom.
+    static func outcomeOfEndedChange(positionedByUser: Bool, cameraCenter: GeoPoint?,
+                                     vehicle: GeoPoint?) -> EndedChangeOutcome {
+        guard positionedByUser else { return .ignore }
+        return shouldPauseFollow(programmatic: false, cameraCenter: cameraCenter, vehicle: vehicle,
+                                 isGestureEnd: true) ? .pauseFollow : .resumeFollow
+    }
+
     /// If MapKit never delivers `.onEnd` after a programmatic write (a no-op of an
     /// identical camera), clear the programmatic flags after this many seconds since
     /// the last programmatic write or `.continuous` callback of that animation (C4).

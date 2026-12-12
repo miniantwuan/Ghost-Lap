@@ -384,4 +384,33 @@ final class MapOrientationTests: XCTestCase {
         XCTAssertFalse(dog.isExpired(now: t0.addingTimeInterval(51)))
         XCTAssertTrue(dog.isExpired(now: t0.addingTimeInterval(51.5)))
     }
+
+    // MARK: Ended camera changes (MapKit's own follow vs the user)
+
+    func testMapKitsOwnFollowNeverPausesEvenFarFromTheLastFix() {
+        // MapKit's dot lags and is smoothed; the app's last fix may be a 100 m one. Its follow moves end a camera
+        // change too, and used to pause follow by themselves.
+        let far = here.offset(east: 300, north: 0)
+        XCTAssertEqual(LiveMapCamera.outcomeOfEndedChange(positionedByUser: false, cameraCenter: far, vehicle: here),
+                       .ignore)
+    }
+
+    func testAUserPanFarFromTheCarPausesFollow() {
+        let far = here.offset(east: LiveMapCamera.followPauseMeters + 50, north: 0)
+        XCTAssertEqual(LiveMapCamera.outcomeOfEndedChange(positionedByUser: true, cameraCenter: far, vehicle: here),
+                       .pauseFollow)
+    }
+
+    func testAZoomOrSmallNudgeResumesFollow() {
+        // A pinch zoom (center on the car) or a small pan makes MapKit stop following; follow must come back
+        // instead of leaving a still map while the button says the map is following.
+        XCTAssertEqual(LiveMapCamera.outcomeOfEndedChange(positionedByUser: true, cameraCenter: here, vehicle: here),
+                       .resumeFollow)
+        XCTAssertEqual(LiveMapCamera.outcomeOfEndedChange(positionedByUser: true,
+                                                          cameraCenter: here.offset(east: 40, north: 0),
+                                                          vehicle: here),
+                       .resumeFollow)
+        XCTAssertEqual(LiveMapCamera.outcomeOfEndedChange(positionedByUser: true, cameraCenter: here, vehicle: nil),
+                       .resumeFollow, "no fix yet: keep following rather than freeze")
+    }
 }

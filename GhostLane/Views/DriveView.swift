@@ -383,19 +383,26 @@ struct DriveView: View {
                     }
                     return
                 }
-                guard followArmed, coordinator.active != nil else { return }
+                guard followArmed, coordinator.active != nil, !followPaused else { return }
                 let center = GeoPoint(latitude: context.camera.centerCoordinate.latitude,
                                       longitude: context.camera.centerCoordinate.longitude)
                 let vehicle = coordinator.lastLocation.map { GeoPoint($0.coordinate) }
-                if LiveMapCamera.shouldPauseFollow(programmatic: false, cameraCenter: center,
-                                                   vehicle: vehicle, isGestureEnd: true) {
+                // MapKit also ends a change each time its own follow moves the map: only a change the
+                // user made (`positionedByUser`) may pause or resume follow.
+                switch LiveMapCamera.outcomeOfEndedChange(positionedByUser: driveCamera.positionedByUser,
+                                                          cameraCenter: center, vehicle: vehicle) {
+                case .ignore:
+                    return
+                case .pauseFollow:
                     // Freeze only when the gesture ends, so MapKit's userLocation follow does
                     // not pull the map back. Goes through applyDriveCamera, the only writer.
                     applyPausedFollow(from: context)
-                    if !followPaused {
-                        AccessibilityNotification.Announcement(MapOrientation.followPausedAnnouncement).post()
-                    }
+                    AccessibilityNotification.Announcement(MapOrientation.followPausedAnnouncement).post()
                     followPaused = true
+                case .resumeFollow:
+                    // A zoom or a small nudge near the car: MapKit stopped following, so follow
+                    // again at the new zoom (recorded above) instead of leaving a still map.
+                    updateLiveCamera()
                 }
             }
             // Full bleed: the map's frame runs down to the top of the tab band, behind the corner buttons (no
