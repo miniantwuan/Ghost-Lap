@@ -119,6 +119,14 @@ struct StartDetector {
         if let lapse = regionExits[routeID], now >= lapse {
             regionExits[routeID] = nil
         }
+        // Still home: a good, fresh fix within r+25 cancels a pending region exit (a noisy or
+        // launch-time exit must not leave a window open for two stray fixes far out). A real
+        // departure still starts: this fix sets "inside" when it is within r, and the GPS edge
+        // path takes over once the car is past r+25.
+        if regionExits[routeID] != nil, route.start.distance(to: position) <= route.radius + hysteresisMeters {
+            regionExits[routeID] = nil
+            confirmations[routeID] = 0
+        }
         if update(routeID: routeID, route: route, position: position, now: now, accuracy: accuracy) {
             leftByGPS.insert(routeID)
         }

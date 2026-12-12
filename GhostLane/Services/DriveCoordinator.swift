@@ -305,6 +305,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             // Opening the app (cold launch or back from the background) never starts a drive by
             // itself: cached fixes, the last inside state and any region exit from before are dropped.
             startDetector.noteLaunch(at: now)
+            // The backfill ring may hold up to its window of fixes from before the app went away;
+            // they must not become the start of the next auto-started path.
+            startFixBuffer.removeAll()
         }
         if foreground {
             authorization = manager.authorizationStatus
@@ -947,7 +950,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         }
         stopConfirmPending = false
         if active?.waitingForStart == true {
-            // Not a timed run yet: Stop discards immediately, even if the car is moving toward A.
+            // Not a timed run yet: Stop discards it (after the "End drive?" confirm above if moving).
             _ = cancelDrive(byUser: false)
             return
         }
@@ -1915,10 +1918,15 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     /// overdue cap in `runGuard` is the backstop. `finishDrive` ends the session once (it returns
     /// early when no session is active), so a later fix or the destination geofence cannot save
     /// a second run.
+    ///
+    /// The deciding fix is the newest one `FixFilter` accepted (`lastTrackFix`), not `lastLocation`:
+    /// `lastLocation` keeps any fix up to 100 m and skips the teleport and staleness checks, so one
+    /// multipath jump into the arrival area could otherwise end the run early and save it as complete
+    /// (with no settle wait left to absorb it).
     @discardableResult
     private func finishIfSettled(state: ActiveDriveState, route: SavedRoute,
                                  typical: TimeInterval?, now: Date) -> Bool {
-        guard active != nil, let fix = lastLocation else { return false }
+        guard active != nil, let fix = lastTrackFix, fix.timestamp > state.startedAt else { return false }
         let here = GeoPoint(fix.coordinate)
         let elapsed = max(0, fix.timestamp.timeIntervalSince(state.startedAt))
         guard policy.hasArrived(elapsed: elapsed, points: state.points, current: here,
