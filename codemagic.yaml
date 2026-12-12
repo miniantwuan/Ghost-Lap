@@ -35,6 +35,11 @@ workflows:
         script: python3 ci/check-unique-swift-basenames.py
       - name: Check every app Swift file imports a Foundation-providing framework
         script: python3 ci/check-imports.py
+      - name: Fetch full history (the frozen-schema checks read the shipped commits)
+        script: |
+          if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+            git fetch --unshallow --quiet origin
+          fi
       - name: Check frozen schema V1
         script: python3 ci/check-schema-v1.py
       - name: Check frozen schema V2
@@ -146,6 +151,11 @@ workflows:
       - name: Repository checks (same as simulator-build)
         script: |
           set -e
+          # The frozen-schema checks read the shipped commits (git show fbd2c82:...). A shallow clone
+          # does not have them, so fetch the full history first.
+          if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+            git fetch --unshallow --quiet origin
+          fi
           for check in ci/check-*.py; do
             echo "== $check"
             python3 "$check"
