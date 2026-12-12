@@ -2,10 +2,13 @@ import Foundation
 
 /// Where an auto-stopped session should end. Pure Foundation so Linux tests can drive it.
 ///
-/// Auto-stop (Dec 2026): the run ends at the first good (≤30 m) fix inside the arrival area
-/// (`DrivePolicy.arrivalRadius`, min of the geofence and 150 m), at that fix's time
-/// (`crossingFinish`). The 45 s settle below is no longer the trigger; `decision` and
-/// `arrivalOffset` remain only for the overdue-cap backstop in `runGuard`.
+/// Auto-stop (Dec 2026): the run ends when a good (≤30 m) fix inside the arrival area
+/// (`DrivePolicy.arrivalRadius`, min of the geofence and 150 m) confirms the arrival. The saved
+/// arrival is the moment the path crossed into that area, interpolated between the last fix
+/// outside and the first fix inside (`ArrivalCrossingTracker`), so every run is timed at the same
+/// line and not at whichever fix happened to land past it (`crossingFinish`). The 45 s settle
+/// below is no longer the trigger; `decision` and `arrivalOffset` remain only for the overdue-cap
+/// backstop in `runGuard`.
 ///
 /// Earlier rule (kept for the backstop):
 /// After `DrivePolicy.hasArrived` is true (the car is in the tight arrival zone and the
@@ -164,5 +167,62 @@ enum ArrivalTail {
     static func trimmed(_ points: [BreadcrumbPoint], endIndex: Int) -> [BreadcrumbPoint] {
         guard endIndex >= 0, endIndex < points.count else { return points }
         return Array(points.prefix(endIndex + 1))
+    }
+}
+
+/// Where and when the path crossed into the arrival area, so an auto-stop is timed at the line itself.
+///
+/// GPS fixes come about once a second, 13 to 30 m apart at road speed, so "the first fix inside" lands a
+/// different distance past the line on every run. Feed every accepted fix of a drive, oldest first: the
+/// tracker keeps the last fix outside the area and, when the next fix is inside, the interpolated entry
+/// point and time (`CrossingInterpolator.circleEntry`). Going back outside (GPS jitter, a drive past the
+/// destination) forgets the entry, so the saved arrival is always the latest crossing into the area.
+/// Pure Foundation so the Linux logic tests can drive it.
+struct ArrivalCrossingTracker: Equatable {
+    struct Crossing: Equatable {
+        var point: GeoPoint
+        var time: Date
+    }
+
+    /// The newest fix outside the arrival area.
+    private(set) var lastOutside: Crossing?
+    /// The crossing into the area since that fix, or nil while outside.
+    private(set) var entry: Crossing?
+
+    init() {}
+
+    /// Feed one accepted fix (oldest first).
+    mutating func observe(point: GeoPoint, time: Date, center: GeoPoint, radius: Double) {
+        if point.distance(to: center) > max(0, radius) {
+            lastOutside = Crossing(point: point, time: time)
+            entry = nil
+            return
+        }
+        // Already inside since the last crossing: the crossing stays where it was.
+        guard entry == nil else { return }
+        if let outside = lastOutside, time > outside.time,
+           let hit = CrossingInterpolator.circleEntry(from: (point: outside.point, time: outside.time),
+                                                      to: (point: point, time: time),
+                                                      center: center, radius: radius) {
+            entry = Crossing(point: hit.point, time: hit.time)
+        } else {
+            // No fix outside the area yet (the run began inside it): this fix is the best we have.
+            entry = Crossing(point: point, time: time)
+        }
+    }
+
+    /// The arrival for an auto-stop decided by the fix at `point` and `time` (inside the area): the crossing
+    /// into the area when one was seen between `notBefore` (the run's start) and that fix, else the fix itself.
+    func arrival(decidingPoint point: GeoPoint, decidingTime time: Date, notBefore: Date) -> Crossing {
+        guard let entry, entry.time <= time, entry.time >= notBefore else {
+            return Crossing(point: point, time: time)
+        }
+        return entry
+    }
+
+    /// Forget everything (a run started or ended).
+    mutating func reset() {
+        lastOutside = nil
+        entry = nil
     }
 }

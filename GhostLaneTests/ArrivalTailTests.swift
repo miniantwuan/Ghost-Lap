@@ -265,4 +265,95 @@ final class ArrivalTailTests: XCTestCase {
         XCTAssertEqual(state.stillSince ?? -1, 30, accuracy: 0.01,
                        "a no-Doppler jump smaller than the fix accuracy must not reset stillSince")
     }
+
+    // MARK: Arrival at the line (ArrivalCrossingTracker)
+
+    private let t0 = Date(timeIntervalSince1970: 1_000_000)
+
+    private func feed(_ tracker: inout ArrivalCrossingTracker, east: Double, at seconds: Double, radius: Double = 150) {
+        tracker.observe(point: dest.offset(east: east, north: 0), time: t0.addingTimeInterval(seconds),
+                        center: dest, radius: radius)
+    }
+
+    func testArrivalIsTheInterpolatedCrossingNotTheFirstFixInside() {
+        // 30 m/s toward the destination, one fix a second, no fix on the 150 m line itself. The line is
+        // crossed 2/3 of the way from -170 m to -140 m, at t = 1.667 s.
+        var tracker = ArrivalCrossingTracker()
+        feed(&tracker, east: -200, at: 0)
+        feed(&tracker, east: -170, at: 1)
+        feed(&tracker, east: -140, at: 2)
+        let deciding = dest.offset(east: -140, north: 0)
+        let arrival = tracker.arrival(decidingPoint: deciding, decidingTime: t0.addingTimeInterval(2), notBefore: t0)
+        XCTAssertEqual(arrival.time.timeIntervalSince(t0), 1 + 20.0 / 30.0, accuracy: 0.02,
+                       "arrival is the moment the path crossed the 150 m line, not the fix 10 m past it")
+        XCTAssertEqual(arrival.point.distance(to: dest), 150, accuracy: 0.5)
+    }
+
+    func testSameDriveTimedTheSameWhicheverFixLandsPastTheLine() {
+        // Two runs at the same speed whose fixes fall at different places relative to the line must both be
+        // timed at the line: 13.3 m/s, line at 150 m, reached at t = 15 s from 350 m out.
+        for phase in [0.0, 0.3, 0.7] {
+            var tracker = ArrivalCrossingTracker()
+            var t = phase
+            var lastEast = 0.0
+            while t <= 20 {
+                lastEast = -350 + 13.333 * t
+                feed(&tracker, east: lastEast, at: t)
+                if dest.offset(east: lastEast, north: 0).distance(to: dest) <= 150 { break }
+                t += 1
+            }
+            let arrival = tracker.arrival(decidingPoint: dest.offset(east: lastEast, north: 0),
+                                          decidingTime: t0.addingTimeInterval(t), notBefore: t0)
+            XCTAssertEqual(arrival.time.timeIntervalSince(t0), 15, accuracy: 0.05, "phase \(phase)")
+        }
+    }
+
+    func testGoingBackOutsideForgetsAnEarlierCrossing() {
+        var tracker = ArrivalCrossingTracker()
+        feed(&tracker, east: -160, at: 0)
+        feed(&tracker, east: -140, at: 1)   // in (GPS jitter or a pass along the edge)
+        feed(&tracker, east: -170, at: 2)   // back out
+        feed(&tracker, east: -150.0 - 10, at: 3)
+        feed(&tracker, east: -130, at: 4)   // in again: crossing between -160 and -130, at t = 3.333
+        let arrival = tracker.arrival(decidingPoint: dest.offset(east: -130, north: 0),
+                                      decidingTime: t0.addingTimeInterval(4), notBefore: t0)
+        XCTAssertEqual(arrival.time.timeIntervalSince(t0), 3 + 10.0 / 30.0, accuracy: 0.02)
+    }
+
+    func testStayingInsideKeepsTheFirstCrossing() {
+        var tracker = ArrivalCrossingTracker()
+        feed(&tracker, east: -170, at: 0)
+        feed(&tracker, east: -130, at: 1)
+        feed(&tracker, east: -100, at: 2)
+        feed(&tracker, east: -60, at: 3)
+        let arrival = tracker.arrival(decidingPoint: dest.offset(east: -60, north: 0),
+                                      decidingTime: t0.addingTimeInterval(3), notBefore: t0)
+        XCTAssertEqual(arrival.time.timeIntervalSince(t0), 0.5, accuracy: 0.02,
+                       "a later deciding fix (the first was too inaccurate) still times the run at the line")
+    }
+
+    func testNoFixOutsideUsesTheDecidingFix() {
+        var tracker = ArrivalCrossingTracker()
+        feed(&tracker, east: -100, at: 5)
+        let deciding = dest.offset(east: -90, north: 0)
+        let arrival = tracker.arrival(decidingPoint: deciding, decidingTime: t0.addingTimeInterval(6), notBefore: t0)
+        XCTAssertEqual(arrival.time.timeIntervalSince(t0), 5, accuracy: 0.001,
+                       "a run that began inside the area is timed at its first fix inside")
+        let fresh = ArrivalCrossingTracker()
+        let none = fresh.arrival(decidingPoint: deciding, decidingTime: t0.addingTimeInterval(6), notBefore: t0)
+        XCTAssertEqual(none, ArrivalCrossingTracker.Crossing(point: deciding, time: t0.addingTimeInterval(6)))
+    }
+
+    func testACrossingBeforeTheStartIsNotUsed() {
+        var tracker = ArrivalCrossingTracker()
+        feed(&tracker, east: -170, at: 0)
+        feed(&tracker, east: -130, at: 1)
+        let deciding = dest.offset(east: -120, north: 0)
+        let arrival = tracker.arrival(decidingPoint: deciding, decidingTime: t0.addingTimeInterval(9),
+                                      notBefore: t0.addingTimeInterval(2))
+        XCTAssertEqual(arrival.time, t0.addingTimeInterval(9))
+        tracker.reset()
+        XCTAssertNil(tracker.entry)
+        XCTAssertNil(tracker.lastOutside)
+    }
 }

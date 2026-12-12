@@ -139,6 +139,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     @ObservationIgnored private var kalman = KalmanTrack()
     /// The last fix `fixFilter` accepted: the "before" side of the next crossing.
     @ObservationIgnored private var lastTrackFix: CLLocation?
+    /// The crossing into the destination's arrival area, so an auto-stop is timed at the line (`ArrivalCrossingTracker`).
+    @ObservationIgnored private var arrivalCrossing = ArrivalCrossingTracker()
     @ObservationIgnored private var policy = DrivePolicy()
     @ObservationIgnored private var backgroundedAt: Date?
     @ObservationIgnored private var lastFixDate: Date?
@@ -222,7 +224,15 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         }
     }
 
-    private var protectedDataAvailable: Bool { UIApplication.shared.isProtectedDataAvailable }
+    /// True when the store and the drive snapshot can be written. Both use `completeUntilFirstUserAuthentication`
+    /// protection (`ProtectedStorage`, since 8becd4a), so once the store is open, which needs the first unlock since the
+    /// phone started, they stay readable and writable while the phone is locked.
+    ///
+    /// This used to be `UIApplication.isProtectedDataAvailable`. That flag follows Complete-class files and turns false
+    /// a few seconds after every lock, so a run that reached the destination with the phone locked was only parked in
+    /// memory (GPS still on) until the unlock, the snapshot stopped updating, and a run was lost if iOS closed the app
+    /// before the unlock. `PendingFinish` stays as the backstop for a store that is not open yet.
+    private var protectedDataAvailable: Bool { container != nil }
 
     /// Runs a finish that had to wait for the unlock (R4-M1). Always called BEFORE `applyReturn`, so the time the app spent
     /// locked or away after the arrival can never pause or cancel a run that really arrived.
@@ -724,6 +734,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             state.walkLapLayout = layout
         }
         kalman.reset(profile: runMode.kalmanProfile)
+        arrivalCrossing.reset()
         active = state
         applyModeTuning()
         lastResult = nil
@@ -1125,6 +1136,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         pendingFinishFix = nil
         active = nil
         kalman.reset()
+        arrivalCrossing.reset()
         applyLocationSettings()
         liveGap.reset()
         ghostDelta = nil
@@ -1685,9 +1697,18 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
 
             // GPS-based arrival check (the geofence event is a slower fallback). No fixed minimum time:
             // `DrivePolicy.hasArrived` finishes as soon as saving the drive would pass the validity rules.
-            if let route = fetchRoute(id: state.routeID),
-               finishIfSettled(state: state, route: route, typical: typicalDuration(of: route), now: Date()) {
-                return
+            if let route = fetchRoute(id: state.routeID) {
+                // Every accepted fix of the run feeds the crossing into the arrival area, so the saved
+                // arrival is the moment the path crossed that line, not the first fix past it.
+                let geometry = route.geometry
+                let arrivalRadius = policy.arrivalRadius(route: geometry)
+                for loc in trackFixes where loc.timestamp > state.startedAt {
+                    arrivalCrossing.observe(point: GeoPoint(loc.coordinate), time: loc.timestamp,
+                                            center: geometry.end, radius: arrivalRadius)
+                }
+                if finishIfSettled(state: state, route: route, typical: typicalDuration(of: route), now: Date()) {
+                    return
+                }
             }
 
             // Cancel false starts and runaway drives (also re-checked every 30 s by the guard loop).
@@ -1914,7 +1935,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
 
     /// Auto-stop: the first good (≤30 m) fix inside the destination's arrival area (min of the
     /// geofence and 150 m) ends the run, if saving it would pass the validity rules. The saved
-    /// arrival is that fix's time (`ArrivalTail.crossingFinish`). There is no settle wait; the
+    /// arrival is the interpolated moment the path crossed into that area (`ArrivalCrossingTracker`,
+    /// then `ArrivalTail.crossingFinish`), not the deciding fix's time. There is no settle wait; the
     /// overdue cap in `runGuard` is the backstop. `finishDrive` ends the session once (it returns
     /// early when no session is active), so a later fix or the destination geofence cannot save
     /// a second run.
@@ -1934,10 +1956,22 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
                                 accuracy: fix.horizontalAccuracy) else {
             return false
         }
+        // Arrival = the moment the path crossed into the arrival area (between the last fix outside and the first
+        // fix inside), so a run is timed at the same line every time; this fix only confirms it.
+        let crossing = arrivalCrossing.arrival(decidingPoint: here, decidingTime: fix.timestamp,
+                                               notBefore: state.startedAt)
+        let crossingOffset = max(0, crossing.time.timeIntervalSince(state.startedAt))
         guard case .finish(let arrivalOffset, let endIndex) = ArrivalTail.crossingFinish(
-            points: state.points, crossingOffset: elapsed) else { return false }
+            points: state.points, crossingOffset: crossingOffset) else { return false }
+        let arrivalFix = crossing.time == fix.timestamp
+            ? fix
+            : CLLocation(coordinate: CLLocationCoordinate2D(latitude: crossing.point.latitude,
+                                                            longitude: crossing.point.longitude),
+                         altitude: fix.altitude, horizontalAccuracy: fix.horizontalAccuracy,
+                         verticalAccuracy: fix.verticalAccuracy, course: fix.course, speed: fix.speed,
+                         timestamp: crossing.time)
         trimActiveTrack(to: endIndex)
-        finishDrive(arrival: state.startedAt.addingTimeInterval(arrivalOffset), arrivalFix: fix)
+        finishDrive(arrival: state.startedAt.addingTimeInterval(arrivalOffset), arrivalFix: arrivalFix)
         return true
     }
 
