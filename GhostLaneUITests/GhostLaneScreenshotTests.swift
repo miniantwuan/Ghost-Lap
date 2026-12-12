@@ -145,7 +145,7 @@ final class GhostLaneScreenshotTests: XCTestCase {
         let bar = element(app, UIID.tabBar)
         XCTAssertLessThanOrEqual(overlay.frame.maxY, bar.frame.minY + 0.5, "picker sits above the tab bar")
         XCTAssertEqual(center.label, "Drive", "releasing a hold in place does not change the mode")
-        waitUntilGone(overlay, timeout: 15, "picker goes away after the linger")
+        waitUntilGone(overlay, timeout: 15, "picker goes away after the linger", app: app)
     }
 
     /// Hold the center tab and slide onto the Walk chip: the mode becomes Walk (the center tab says "Walk"), then the
@@ -160,7 +160,7 @@ final class GhostLaneScreenshotTests: XCTestCase {
         center.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.0)
         XCTAssertTrue(overlay.waitForExistence(timeout: 3), "picker shows after a hold")
         let frame = overlay.frame
-        waitUntilGone(overlay, timeout: 15, "picker goes away after the linger")
+        waitUntilGone(overlay, timeout: 15, "picker goes away after the linger", app: app)
         // The picker is `padding(6)` around three equal chips with 6 pt gaps: Drive, Walk/Run, Track.
         let chipWidth = (frame.width - 12 - 12) / 3
         func chipCenter(_ index: Int) -> CGVector {
@@ -174,7 +174,7 @@ final class GhostLaneScreenshotTests: XCTestCase {
         let afterWalk = attachDebugState(app, "03c-after-slide-to-walk")
         XCTAssertTrue(walked, "holding and sliding onto Walk/Run switches the mode (center tab label \(center.label); \(afterWalk))")
         snap("03-mode-switched-to-walk")
-        waitUntilGone(overlay, timeout: 15, "picker goes away after the switch")
+        waitUntilGone(overlay, timeout: 15, "picker goes away after the switch", app: app)
 
         center.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             .press(forDuration: 0.8, thenDragTo: origin.withOffset(chipCenter(0)))
@@ -619,10 +619,13 @@ final class GhostLaneScreenshotTests: XCTestCase {
         return XCTWaiter().wait(for: [match], timeout: timeout) == .completed
     }
 
-    private func waitUntilGone(_ e: XCUIElement, timeout: TimeInterval, _ message: String,
+    private func waitUntilGone(_ e: XCUIElement, timeout: TimeInterval, _ message: String, app: XCUIApplication? = nil,
                                file: StaticString = #filePath, line: UInt = #line) {
         let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: e)
-        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: timeout), .completed, message, file: file, line: line)
+        let result = XCTWaiter().wait(for: [gone], timeout: timeout)
+        // On a timeout, record the bar's hold phase so a failing run shows why the element stayed.
+        let state = (result != .completed && app != nil) ? " (\(attachDebugState(app!, "still-there")))" : ""
+        XCTAssertEqual(result, .completed, message + state, file: file, line: line)
     }
 
     /// After Skip / Get started, the Drive screen under the cover must actually be reachable.

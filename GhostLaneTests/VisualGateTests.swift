@@ -95,6 +95,39 @@ final class VisualGateTests: XCTestCase {
         XCTAssertEqual(shell.hold.phase, .idle)
     }
 
+    /// A hold whose gesture is cancelled (no release reaches the machine) must not leave the picker up, and the
+    /// late cancel must not undo a release that already committed a mode.
+    func testAbandonedHoldHidesThePicker() {
+        var shell = AppShellState()
+        shell.reportChipFrame(.drive, CGRect(x: 40, y: 710, width: 100, height: 52))
+        shell.reportChipFrame(.onFoot, CGRect(x: 150, y: 710, width: 100, height: 52))
+        shell.reportChipFrame(.track, CGRect(x: 260, y: 710, width: 100, height: 52))
+
+        shell.handleHold(.pressBegan)
+        shell.handleHold(.holdReached)
+        XCTAssertTrue(shell.hold.pickerVisible)
+        shell.holdTrackingEnded()
+        XCTAssertTrue(shell.hold.pickerVisible, "tracking end alone keeps a reached hold (the release may follow)")
+        shell.holdGestureAbandoned()
+        XCTAssertFalse(shell.hold.pickerVisible, "an abandoned hold hides the picker")
+        XCTAssertEqual(shell.hold.phase, .idle)
+
+        // A normal release first, then the deferred abandon: the commit stands and nothing changes.
+        shell.handleHold(.pressBegan)
+        shell.handleHold(.holdReached)
+        XCTAssertEqual(shell.handleHold(.released(at: CGPoint(x: 200, y: 736))), .onFoot)
+        shell.holdTrackingEnded()
+        shell.holdGestureAbandoned()
+        XCTAssertEqual(shell.hold.phase, .idle)
+        XCTAssertFalse(shell.hold.pickerVisible)
+
+        // A short tap is unaffected.
+        shell.handleHold(.pressBegan)
+        shell.holdTrackingEnded()
+        shell.holdGestureAbandoned()
+        XCTAssertEqual(shell.hold.phase, .idle)
+    }
+
     /// The exact event stream ModeTabBar forwards for a hold and slide onto Walk/Run commits Walk/Run when the machine
     /// gets the chip frames, and commits nothing with empty frames (what a bar with stale frames produced in 58fa944).
     func testForwardedHoldAndSlideCommitsWithLiveFrames() {

@@ -35,6 +35,16 @@ struct AppShellState: Equatable {
         }
     }
 
+    /// The hold gesture stopped tracking without a release reaching `handleHold` (SwiftUI does not call `onEnded`
+    /// when it cancels a gesture). A picker still up from a reached hold is hidden, so it can never stay on screen.
+    /// ModeTabBar calls this one main-queue turn after tracking ends, so a normal release, which goes to `.idle`
+    /// first, is never turned into a cancel.
+    mutating func holdGestureAbandoned() {
+        if hold.phase == .holding {
+            hold.handle(.cancelled, frames: chipFrames)
+        }
+    }
+
     mutating func reportChipFrame(_ mode: AppMode, _ frame: CGRect) {
         if chipFrames[mode] != frame { chipFrames[mode] = frame }
     }
