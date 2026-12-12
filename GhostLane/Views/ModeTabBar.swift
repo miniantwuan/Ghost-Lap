@@ -153,7 +153,8 @@ struct ModeTabBar: View {
                 .opacity(holdPhase == .pressing ? 0.85 : 1)
         }
         .buttonStyle(.plain)
-        .modifier(CenterHoldGesture(onEvent: holdEvent, onTrackingEnded: { shell.holdTrackingEnded() }))
+        .modifier(CenterHoldGesture(onEvent: holdEvent, onTrackingEnded: { shell.holdTrackingEnded() },
+                                     onAbandoned: { shell.holdGestureAbandoned() }))
         .accessibilityElement(children: .ignore)
         .accessibilityIdentifier(AccessibilityID.tab(.drive))
         .accessibilityLabel(mode.title)
@@ -246,6 +247,7 @@ enum CenterHoldGestureBuilder {
 private struct CenterHoldGesture: ViewModifier {
     let onEvent: (TabHoldMachine.Event) -> Void
     let onTrackingEnded: () -> Void
+    let onAbandoned: () -> Void
     @GestureState private var tracking = false
 
     func body(content: Content) -> some View {
@@ -258,7 +260,12 @@ private struct CenterHoldGesture: ViewModifier {
             .onChange(of: tracking) { _, isTracking in
                 // Long-press cancelled before the sequence ended (a short tap): clear .pressing so the next
                 // gesture starts clean. A completed hold already went back to .idle on release.
-                if !isTracking { onTrackingEnded() }
+                if !isTracking {
+                    onTrackingEnded()
+                    // A cancelled hold gets no onEnded, so `.holding` would keep the picker up for good (UI tests
+                    // 03b/03c on b442768). One main-queue turn later, after any real release has run, clear it.
+                    DispatchQueue.main.async { onAbandoned() }
+                }
             }
     }
 }

@@ -67,6 +67,7 @@ final class AppShellModel {
     @discardableResult
     func handleHold(_ event: TabHoldMachine.Event) -> AppMode? { state.handleHold(event) }
     func holdTrackingEnded() { state.holdTrackingEnded() }
+    func holdGestureAbandoned() { state.holdGestureAbandoned() }
     func reportChipFrame(_ mode: AppMode, _ frame: CGRect) { state.reportChipFrame(mode, frame) }
 
     /// Switches the app mode (callers refuse while a session runs) and saves it under `AppMode.storageKey`, which

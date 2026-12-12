@@ -78,6 +78,30 @@ final class AutoStartStopRulesTests: XCTestCase {
         for s in 1...200 { XCTAssertFalse(feed(&d, 15, s: Double(s))) }
     }
 
+    /// A good fix just outside r but within r+25 (still at home, never "inside") cancels a pending
+    /// region exit, so two later stray fixes far out cannot start a drive.
+    func testGoodFixNearHomeCancelsAPendingRegionExit() {
+        var d = StartDetector()
+        d.noteLaunch(at: t0)
+        d.noteRegionExit(routeID: id, at: t0.addingTimeInterval(1))
+        XCTAssertTrue(d.hasPendingRegionExit(routeID: id, at: t0.addingTimeInterval(2)))
+        XCTAssertFalse(feed(&d, 260, s: 2), "r+10: still home")
+        XCTAssertFalse(d.hasPendingRegionExit(routeID: id, at: t0.addingTimeInterval(3)), "the exit is cancelled")
+        XCTAssertFalse(feed(&d, 500, s: 10))
+        XCTAssertFalse(feed(&d, 540, s: 11), "no exit edge left: two far fixes alone do not start")
+    }
+
+    /// After the cancel, a real departure still starts through the GPS edge.
+    func testRealDepartureStillStartsAfterARegionExitIsCancelled() {
+        var d = StartDetector()
+        d.noteLaunch(at: t0)
+        d.noteRegionExit(routeID: id, at: t0.addingTimeInterval(1))
+        XCTAssertFalse(feed(&d, 20, s: 2), "inside: cancels the exit and sets inside")
+        XCTAssertFalse(feed(&d, 290, s: 20), "past r+25: the GPS exit edge")
+        XCTAssertFalse(feed(&d, 340, s: 22))
+        XCTAssertTrue(feed(&d, 360, s: 23))
+    }
+
     func testOneGPSJumpBeyondThresholdDoesNotStart() {
         var d = StartDetector()
         d.noteLaunch(at: t0)
