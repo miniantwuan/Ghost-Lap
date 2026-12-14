@@ -49,6 +49,12 @@ struct StartDetector {
     private var regionExits: [UUID: Date] = [:]
     /// Fixes timestamped before this (the app opening or tracking restarting) never decide a start.
     private var notBefore: Date?
+    /// The last good inside fix per route, so a quick start can tell a real departure from a GPS jump.
+    private var lastInsideFix: [UUID: (point: GeoPoint, time: Date)] = [:]
+    /// Fastest believable move from the last inside fix to a quick-start fix (about 155 mph).
+    static let quickStartMaxSpeed: Double = 70
+    /// Allowance for two fixes' GPS error (2 × `maxDecisionAccuracy`).
+    static let quickStartSlackMeters: Double = 60
 
     init() {}
 
@@ -69,6 +75,7 @@ struct StartDetector {
         let d = route.start.distance(to: position)
         if d <= route.radius {
             inside[routeID] = true
+            lastInsideFix[routeID] = (position, now)
             if needsRearm { rearmed.insert(routeID) }
             return false
         }
@@ -96,6 +103,16 @@ struct StartDetector {
         confirmations = [:]
         leftByGPS = []
         regionExits = [:]
+        lastInsideFix = [:]
+    }
+
+    /// The move from the last good inside fix to `position` is one a vehicle could make in the time
+    /// between them. A single GPS jump from home to far outside fails, and then the usual r+75 m
+    /// confirming fixes decide instead.
+    func isBelievableDeparture(routeID: UUID, to position: GeoPoint, at now: Date) -> Bool {
+        guard let last = lastInsideFix[routeID] else { return false }
+        let seconds = max(0, now.timeIntervalSince(last.time))
+        return last.point.distance(to: position) <= Self.quickStartMaxSpeed * seconds + Self.quickStartSlackMeters
     }
 
     /// Good accuracy (≤30 m), timestamped after `noteLaunch`, and at most `maxStartFixAge` old.
@@ -113,8 +130,15 @@ struct StartDetector {
     /// iOS start-region exit), then `requiredConfirmingFixes` consecutive good, fresh fixes beyond
     /// r+75. Opening the app inside the circle can never start a drive: poor, cached or launch-time
     /// fixes are ignored, and a fix back inside r+75 resets the count.
+    ///
+    /// - Parameter quickStart: this is the route picked on the Drive screen, with the app open. Then the first good,
+    ///   fresh fix past the start line (r+25 m after a good inside fix) starts it at once, with no r+75 m confirming
+    ///   fixes: the driver chose this route, so waiting for 100 more meters only delays the drive screen. The
+    ///   cooldown and re-arm after a stop still apply, a single GPS jump from inside to far out is not believed
+    ///   (`isBelievableDeparture`; the r+75 m fixes decide then), and the false-start guards still cancel a run
+    ///   that never gets far.
     mutating func observe(routeID: UUID, route: RouteGeometry, position: GeoPoint,
-                          accuracy: Double, timestamp: Date, now: Date) -> Bool {
+                          accuracy: Double, timestamp: Date, now: Date, quickStart: Bool = false) -> Bool {
         guard isFreshDecisionFix(accuracy: accuracy, timestamp: timestamp, now: now) else { return false }
         if let lapse = regionExits[routeID], now >= lapse {
             regionExits[routeID] = nil
@@ -131,6 +155,15 @@ struct StartDetector {
             leftByGPS.insert(routeID)
         }
         let d = route.start.distance(to: position)
+        if quickStart, leftByGPS.contains(routeID), d > route.radius + hysteresisMeters,
+           isBelievableDeparture(routeID: routeID, to: position, at: now),
+           allowsAutoStart(routeID: routeID, at: now) {
+            confirmations[routeID] = 0
+            leftByGPS.remove(routeID)
+            regionExits[routeID] = nil
+            inside[routeID] = false
+            return true
+        }
         let pending = leftByGPS.contains(routeID) || regionExits[routeID] != nil
         guard pending, d > route.radius + Self.startConfirmMeters else {
             confirmations[routeID] = 0
@@ -218,6 +251,7 @@ struct StartDetector {
         confirmations = [:]
         leftByGPS = []
         regionExits = [:]
+        lastInsideFix = [:]
     }
 
     /// A drive for this route began some other way (manual Start, geofence exit). Mark the start circle as already left,
@@ -239,6 +273,7 @@ struct StartDetector {
         confirmations = [:]
         leftByGPS = []
         regionExits = [:]
+        lastInsideFix = [:]
     }
 
     /// True if some route start is near enough that a drive could begin soon (or there is no fix yet).

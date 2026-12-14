@@ -82,3 +82,58 @@ enum StartGate {
         return dist / dt
     }
 }
+
+/// The small map on the Drive screen's Ready card: where you are next to the start circle
+/// before an auto start. Pure Foundation so Linux tests can drive it.
+enum StartPreview {
+    /// Within this distance of the start the map frames both you and the circle.
+    static let frameBothWithinMeters: Double = 3_000
+    /// The map never shows less than this, so a small circle still has some street around it.
+    static let minimumSpanMeters: Double = 300
+
+    struct Frame: Equatable {
+        var center: GeoPoint
+        /// Width and height of the shown area, in meters.
+        var spanMeters: Double
+    }
+
+    enum Status: Equatable {
+        case waitingForLocation
+        case inside
+        /// Meters from the edge of the circle.
+        case outside(meters: Double)
+    }
+
+    static func frame(start: GeoPoint, radius: Double, user: GeoPoint?) -> Frame {
+        let r = radius.isFinite && radius > 0 ? radius : 100
+        let base = max(3 * r, minimumSpanMeters)
+        guard let user else { return Frame(center: start, spanMeters: base) }
+        let d = user.distance(to: start)
+        guard d.isFinite, d <= frameBothWithinMeters else { return Frame(center: start, spanMeters: base) }
+        let en = start.eastNorth(to: user)
+        let mid = start.offset(east: en.east / 2, north: en.north / 2)
+        // Half the span covers half the gap plus the circle with a little room.
+        return Frame(center: mid, spanMeters: max(base, d + 3 * r))
+    }
+
+    static func status(start: GeoPoint, radius: Double, user: GeoPoint?) -> Status {
+        guard let user else { return .waitingForLocation }
+        let d = user.distance(to: start)
+        if d <= radius { return .inside }
+        return .outside(meters: d - radius)
+    }
+
+    /// One line under the map, in the app's own units.
+    static func caption(_ status: Status) -> String {
+        switch status {
+        case .waitingForLocation:
+            return "Finding your location…"
+        case .inside:
+            return "You're in the start circle. Timing starts the moment you leave it."
+        case .outside(let meters):
+            let miles = meters / RouteDistance.metersPerMile
+            let distance = miles < 0.1 ? "less than 0.1 mi" : RouteDistance.milesString(meters)
+            return "You're \(distance) from the start circle. Go into it, then leave it to start timing."
+        }
+    }
+}

@@ -412,3 +412,33 @@ final class MapOrientationTests: XCTestCase {
                        .resumeFollow, "no fix yet: keep following rather than freeze")
     }
 }
+
+/// Dec 14 2026: Follow glides toward where the car will be at the next fix, over the time between fixes.
+final class FollowGlideTests: XCTestCase {
+    private let here = GeoPoint(latitude: 41.0, longitude: -81.7)
+
+    func testGlideMatchesTheTimeBetweenFixes() {
+        XCTAssertEqual(LiveMapCamera.glideSeconds(sincePreviousFix: nil), 1.0, accuracy: 1e-9)
+        XCTAssertEqual(LiveMapCamera.glideSeconds(sincePreviousFix: 1.2), 1.2, accuracy: 1e-9)
+        XCTAssertEqual(LiveMapCamera.glideSeconds(sincePreviousFix: 0.1), 0.5, accuracy: 1e-9)
+        XCTAssertEqual(LiveMapCamera.glideSeconds(sincePreviousFix: 9), 1.5, accuracy: 1e-9)
+    }
+
+    func testLeadMovesAheadAlongTheHeading() {
+        let led = LiveMapCamera.leadCenter(here, heading: 90, speed: 20, seconds: 1)
+        let en = here.eastNorth(to: led)
+        XCTAssertEqual(en.east, 20, accuracy: 0.5)
+        XCTAssertEqual(en.north, 0, accuracy: 0.5)
+    }
+
+    func testNoLeadWhenSlowOrUnknown() {
+        XCTAssertEqual(LiveMapCamera.leadCenter(here, heading: 90, speed: 1, seconds: 1), here)
+        XCTAssertEqual(LiveMapCamera.leadCenter(here, heading: 90, speed: nil, seconds: 1), here)
+        XCTAssertEqual(LiveMapCamera.leadCenter(here, heading: 90, speed: -1, seconds: 1), here)
+    }
+
+    func testLeadIsCappedAtTheMaxSpeed() {
+        let led = LiveMapCamera.leadCenter(here, heading: 0, speed: 200, seconds: 1)
+        XCTAssertEqual(here.distance(to: led), LiveMapCamera.maxLeadSpeed, accuracy: 1)
+    }
+}
