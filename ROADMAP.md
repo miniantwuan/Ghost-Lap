@@ -53,7 +53,6 @@ Only needed if Ghost Lap goes beyond a personal tool. These are the OPEN items i
 
 ## Housekeeping (suggestions)
 
-- Refresh the README status note, which still says the app has never been compiled and has 24 tests.
 - Mark `RULEBOOK.md` 6.12 and open question 2 as settled: AdMob non-personalized banners and the $0.99
   Remove Ads purchase already ship (`docs/ads.md`).
 - Track new bugs and ideas as GitHub issues, so this file can link to them.

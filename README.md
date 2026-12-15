@@ -11,9 +11,9 @@ before, on the days and times you reported them.
   all drive, route and location data stays on the device. Remove Ads is a $0.99 StoreKit 2 purchase.
   See [docs/ads.md](docs/ads.md) and [docs/privacy-policy.md](docs/privacy-policy.md).
 
-> **Status:** the pure logic (prediction, clustering, patterns, ghost comparison) is covered by 24 unit tests that
-> were run and pass. The SwiftUI / SwiftData / CoreLocation / MapKit code was written without access to Xcode, so the
-> first thing to do is run the `simulator-build` workflow (see below) to confirm it compiles on a real toolchain.
+> **Status (Dec 15, 2026):** Ghost Lap is a personal tool on TestFlight, built by Codemagic from `main`. The app
+> compiles and runs on a real iPhone, and about 770 unit tests cover the logic (see Tests below). What shipped, what
+> to check on the next road test and what is still open are in [ROADMAP.md](ROADMAP.md).
 
 ---
 
