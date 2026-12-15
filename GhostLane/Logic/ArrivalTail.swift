@@ -163,6 +163,43 @@ enum ArrivalTail {
         return .finish(arrivalOffset: crossingOffset, endIndex: endIndex)
     }
 
+    /// A route drive brought back from its saved snapshot after Ghost Lap was closed (R5-L1, Dec 2026). If the
+    /// stored track already reached the destination, finish it there instead of treating the time the app was
+    /// closed as a tracking gap or an absence, which threw away or paused a run that had really arrived.
+    ///
+    /// The run counts as arrived when a stored point inside the arrival area (`DrivePolicy.arrivalRadius`) would
+    /// have saved it (`DrivePolicy.completion` of the track up to that point is `.complete`, the same rule as the
+    /// live auto-stop) AND the last stored point is still at the destination (within `endTolerance`), so a single
+    /// GPS jump into the area followed by more driving does not end the run early. The first such point decides,
+    /// and the arrival is the interpolated crossing into the area, as for a live auto-stop. Unlike the live check,
+    /// a poor-accuracy point may decide here, because the car staying at the destination confirms it (the same
+    /// trust the overdue backstop in `DrivePolicy.runningVerdict` gives a parked car).
+    /// Returns nil when the track did not arrive. `endIndex` is the last breadcrumb to keep.
+    static func restoredFinish(points: [BreadcrumbPoint], route: RouteGeometry, policy: DrivePolicy,
+                               typicalDuration: TimeInterval?) -> (arrivalOffset: TimeInterval, endIndex: Int,
+                                                                   point: GeoPoint)? {
+        guard points.count >= 2, let last = points.last,
+              route.end.distance(to: last.geo) <= policy.endTolerance(route: route) else { return nil }
+        let radius = policy.arrivalRadius(route: route)
+        // Offsets become dates on an arbitrary base for the crossing tracker; only differences matter.
+        let base = Date(timeIntervalSinceReferenceDate: 0)
+        var crossing = ArrivalCrossingTracker()
+        for (index, point) in points.enumerated() {
+            let time = base.addingTimeInterval(point.t)
+            crossing.observe(point: point.geo, time: time, center: route.end, radius: radius)
+            guard route.end.distance(to: point.geo) <= radius else { continue }
+            let track = Array(points.prefix(index + 1))
+            guard policy.completion(duration: point.t, points: track, route: route,
+                                    typicalDuration: typicalDuration) == .complete else { continue }
+            let entry = crossing.arrival(decidingPoint: point.geo, decidingTime: time, notBefore: base)
+            let offset = max(0, entry.time.timeIntervalSince(base))
+            guard case .finish(let arrivalOffset, let endIndex) = crossingFinish(points: points,
+                                                                                crossingOffset: offset) else { return nil }
+            return (arrivalOffset, endIndex, entry.point)
+        }
+        return nil
+    }
+
     /// The recorded path up to and including the stop, with trailing jitter removed.
     static func trimmed(_ points: [BreadcrumbPoint], endIndex: Int) -> [BreadcrumbPoint] {
         guard endIndex >= 0, endIndex < points.count else { return points }

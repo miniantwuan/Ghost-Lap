@@ -1389,6 +1389,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         active = state
         // A resumed walk gets its on-foot filter, Kalman, rules and activity type back.
         applyLocationSettings()
+        // A route run whose stored track already reached the destination is finished there, before the gap and
+        // away rules, so closing the app at the destination never throws away or pauses a run that arrived (R5-L1).
+        if finishRestoredArrival(state) { return }
         if let route = fetchRoute(id: state.routeID) {
             prepareGhost(for: route)
         }
@@ -1412,6 +1415,26 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
                              currentSpeed: lastLocation.flatMap { BreadcrumbPoint.validSpeed($0.speed) })
         }
         updateIdleTimer()
+    }
+
+    /// Finishes a restored route run at the destination when its stored track already arrived there
+    /// (`ArrivalTail.restoredFinish`). Free drives, track sessions, Walk/Run lap lines and a run still waiting for
+    /// its start have no arrival to find. Call with `state` already set as `active`. Returns true when it finished.
+    private func finishRestoredArrival(_ state: ActiveDriveState) -> Bool {
+        guard !state.waitingForStart, !state.isFreeDrive, !state.mode.isTrack, !isWalkLapSession(state),
+              let route = fetchRoute(id: state.routeID),
+              let finish = ArrivalTail.restoredFinish(points: state.points, route: route.geometry, policy: policy,
+                                                      typicalDuration: typicalDuration(of: route)) else { return false }
+        prepareGhost(for: route)
+        let arrival = state.startedAt.addingTimeInterval(finish.arrivalOffset)
+        let arrivalFix = CLLocation(coordinate: CLLocationCoordinate2D(latitude: finish.point.latitude,
+                                                                       longitude: finish.point.longitude),
+                                    altitude: 0, horizontalAccuracy: state.points[finish.endIndex].acc ?? 10,
+                                    verticalAccuracy: -1, timestamp: arrival)
+        trimActiveTrack(to: finish.endIndex)
+        finishDrive(arrival: arrival, reason: SessionNoun.savedAfterClosedAtDestination(state.mode),
+                    arrivalFix: arrivalFix)
+        return true
     }
 
     /// Official clock and track begin at A. Call on the main actor only.

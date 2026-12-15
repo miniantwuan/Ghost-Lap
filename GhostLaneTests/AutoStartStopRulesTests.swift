@@ -308,3 +308,66 @@ final class QuickStartTests: XCTestCase {
         XCTAssertFalse(d.isBelievableDeparture(routeID: UUID(), to: home, at: tenSecondsLater), "no inside fix")
     }
 }
+
+/// Dec 15 2026 (R5-L1): a route run restored after Ghost Lap was closed is finished at the destination when its
+/// stored track already got there, instead of being thrown away as a tracking gap or paused as an absence.
+final class RestoredArrivalTests: XCTestCase {
+    private let home = GeoPoint(latitude: 39.0, longitude: -105.0)
+    private let policy = DrivePolicy()
+    /// 8 km due north, 250 m geofence: arrival area 100 m, end tolerance 375 m.
+    private var route: RouteGeometry { RouteGeometry(start: home, end: home.offset(east: 0, north: 8_000), radius: 250) }
+    private let speed = 15.0
+
+    /// Points every 60 m north at 15 m/s up to `meters`, then `parked` still points at `parkAt` a minute apart.
+    private func track(to meters: Double, parkAt: Double? = nil, parked: Int = 0, acc: Double? = 8) -> [BreadcrumbPoint] {
+        var points = stride(from: 0.0, through: meters, by: 60).map { d -> BreadcrumbPoint in
+            let g = home.offset(east: 0, north: d)
+            return BreadcrumbPoint(lat: g.latitude, lon: g.longitude, t: d / speed, speed: speed, acc: acc)
+        }
+        if let parkAt, parked > 0, let lastT = points.last?.t {
+            let g = home.offset(east: 0, north: parkAt)
+            for i in 1...parked {
+                points.append(BreadcrumbPoint(lat: g.latitude, lon: g.longitude, t: lastT + Double(i) * 60, speed: 0, acc: acc))
+            }
+        }
+        return points
+    }
+
+    func testARunParkedAtTheDestinationFinishesAtTheCrossing() throws {
+        let points = track(to: 7_980, parkAt: 8_000, parked: 3)
+        let finish = try XCTUnwrap(ArrivalTail.restoredFinish(points: points, route: route, policy: policy,
+                                                             typicalDuration: nil))
+        // The path crossed into the 100 m arrival area 7,900 m from home.
+        XCTAssertEqual(finish.arrivalOffset, 7_900 / speed, accuracy: 1)
+        XCTAssertEqual(route.end.distance(to: finish.point), 100, accuracy: 2)
+        XCTAssertLessThanOrEqual(points[finish.endIndex].t, finish.arrivalOffset)
+        XCTAssertGreaterThan(points[finish.endIndex + 1].t, finish.arrivalOffset, "the parked points are trimmed")
+    }
+
+    func testARunThatStoppedShortIsNotFinished() {
+        XCTAssertNil(ArrivalTail.restoredFinish(points: track(to: 6_000, parkAt: 6_000, parked: 3), route: route,
+                                                policy: policy, typicalDuration: nil))
+    }
+
+    func testDrivingOnPastTheDestinationIsNotAnArrival() {
+        // Through the arrival area and 2 km beyond: the car did not stay, so the gap and away rules decide.
+        XCTAssertNil(ArrivalTail.restoredFinish(points: track(to: 10_000), route: route, policy: policy,
+                                                typicalDuration: nil))
+    }
+
+    func testAPoorFixInsideCountsWhenTheCarStayedThere() {
+        // Garage GPS: 60 m accuracy would not decide a live auto-stop, but the car parked at the destination.
+        let points = track(to: 7_980, parkAt: 8_000, parked: 2, acc: 60)
+        XCTAssertNotNil(ArrivalTail.restoredFinish(points: points, route: route, policy: policy, typicalDuration: nil))
+    }
+
+    func testARunTooShortForTheRouteIsNotFinished() {
+        // Usual time 30 minutes: arriving in under 9 minutes fails the 40% floor, as it would live.
+        XCTAssertNil(ArrivalTail.restoredFinish(points: track(to: 7_980, parkAt: 8_000, parked: 3), route: route,
+                                                policy: policy, typicalDuration: 1_800))
+    }
+
+    func testTooFewPointsIsNotFinished() {
+        XCTAssertNil(ArrivalTail.restoredFinish(points: [], route: route, policy: policy, typicalDuration: nil))
+    }
+}
