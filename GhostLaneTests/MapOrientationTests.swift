@@ -136,7 +136,7 @@ final class MapOrientationTests: XCTestCase {
         }
     }
 
-    func testSmallTurnsGlideAndBigTurnsJump() {
+    func testTurnsGlideAndOnlyAReversalJumps() {
         XCTAssertFalse(LiveMapCamera.animatesCourseStep(previousHeading: nil, newHeading: 90),
                        "the first heading is set at once")
         XCTAssertTrue(LiveMapCamera.animatesCourseStep(previousHeading: 90, newHeading: 100))
@@ -144,7 +144,12 @@ final class MapOrientationTests: XCTestCase {
                       "a 15 degree turn across north is small")
         XCTAssertTrue(LiveMapCamera.animatesCourseStep(previousHeading: 10, newHeading: 355))
         XCTAssertTrue(LiveMapCamera.animatesCourseStep(previousHeading: 0, newHeading: 45))
-        XCTAssertFalse(LiveMapCamera.animatesCourseStep(previousHeading: 0, newHeading: 46))
+        XCTAssertTrue(LiveMapCamera.animatesCourseStep(previousHeading: 0, newHeading: 46),
+                      "Dec 15: a corner that turns more than 45 degrees between fixes glides instead of snapping")
+        XCTAssertTrue(LiveMapCamera.animatesCourseStep(previousHeading: 0, newHeading: 90), "a right-angle corner")
+        XCTAssertTrue(LiveMapCamera.animatesCourseStep(previousHeading: 90, newHeading: 0))
+        XCTAssertTrue(LiveMapCamera.animatesCourseStep(previousHeading: 0, newHeading: 150))
+        XCTAssertFalse(LiveMapCamera.animatesCourseStep(previousHeading: 0, newHeading: 151))
         XCTAssertFalse(LiveMapCamera.animatesCourseStep(previousHeading: 90, newHeading: 270), "a U-turn jumps")
         XCTAssertFalse(LiveMapCamera.animatesCourseStep(previousHeading: .nan, newHeading: 10))
     }
@@ -435,6 +440,45 @@ final class FollowGlideTests: XCTestCase {
         XCTAssertEqual(LiveMapCamera.leadCenter(here, heading: 90, speed: 1, seconds: 1), here)
         XCTAssertEqual(LiveMapCamera.leadCenter(here, heading: 90, speed: nil, seconds: 1), here)
         XCTAssertEqual(LiveMapCamera.leadCenter(here, heading: 90, speed: -1, seconds: 1), here)
+    }
+
+    func testGlideRunsPastTheNextFix() {
+        let d = LiveMapCamera.glideDuration(glideSeconds: 1, turnDegrees: 10)
+        XCTAssertGreaterThan(d, 1, "the next fix arrives while the map is still moving")
+        XCTAssertEqual(d, LiveMapCamera.glideOverlap, accuracy: 1e-9)
+    }
+
+    func testABigCatchUpGlidesLongerButNotForever() {
+        let d = LiveMapCamera.glideDuration(glideSeconds: 1, turnDegrees: -150)
+        XCTAssertEqual(d, 150 / LiveMapCamera.maxCameraTurnDegreesPerSecond, accuracy: 1e-9)
+        XCTAssertEqual(LiveMapCamera.glideDuration(glideSeconds: 1.5, turnDegrees: 400),
+                       LiveMapCamera.maxGlideSeconds, accuracy: 1e-9)
+        XCTAssertEqual(LiveMapCamera.glideDuration(glideSeconds: .nan, turnDegrees: .nan),
+                       LiveMapCamera.glideOverlap, accuracy: 1e-9)
+    }
+
+    func testTurnDegreesTakesTheShortWayRound() {
+        XCTAssertEqual(LiveMapCamera.turnDegrees(from: 350, to: 20) ?? .nan, 30, accuracy: 1e-9)
+        XCTAssertEqual(LiveMapCamera.turnDegrees(from: 20, to: 350) ?? .nan, -30, accuracy: 1e-9)
+        XCTAssertNil(LiveMapCamera.turnDegrees(from: nil, to: 20))
+    }
+
+    func testTurnRateIsClampedToABelievableTurn() {
+        XCTAssertEqual(LiveMapCamera.turnRate(previousHeading: 0, newHeading: 30, seconds: 1), 30, accuracy: 1e-9)
+        XCTAssertEqual(LiveMapCamera.turnRate(previousHeading: 0, newHeading: 90, seconds: 1),
+                       LiveMapCamera.maxLeadTurnDegreesPerSecond, accuracy: 1e-9)
+        XCTAssertEqual(LiveMapCamera.turnRate(previousHeading: nil, newHeading: 90, seconds: 1), 0)
+        XCTAssertEqual(LiveMapCamera.turnRate(previousHeading: 0, newHeading: 90, seconds: 0), 0)
+    }
+
+    func testLeadBendsRoundTheCorner() {
+        // Heading east and turning right (clockwise) at 30 degrees a second: the lead aims 15 degrees right of
+        // east (south of east), not straight off the outside of the bend.
+        let straight = LiveMapCamera.leadCenter(here, heading: 90, speed: 10, seconds: 1)
+        let bent = LiveMapCamera.leadCenter(here, heading: 90, speed: 10, seconds: 1, turnRate: 30)
+        XCTAssertEqual(here.eastNorth(to: straight).north, 0, accuracy: 0.2)
+        XCTAssertLessThan(here.eastNorth(to: bent).north, -2)
+        XCTAssertEqual(here.distance(to: bent), 10, accuracy: 0.5)
     }
 
     func testLeadIsCappedAtTheMaxSpeed() {
