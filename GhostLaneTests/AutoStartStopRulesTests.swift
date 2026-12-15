@@ -233,3 +233,78 @@ final class AutoStartStopRulesTests: XCTestCase {
         XCTAssertEqual(ArrivalTail.crossingFinish(points: trimmed, crossingOffset: 394), first)
     }
 }
+
+/// Dec 14 2026 TestFlight note: with a route picked on the Drive screen, auto start should begin the
+/// moment the driver crosses the start line, not about a minute later.
+final class QuickStartTests: XCTestCase {
+    private let id = UUID()
+    private let home = GeoPoint(latitude: 39.0, longitude: -105.0)
+    private var route: RouteGeometry { RouteGeometry(start: home, end: home.offset(east: 0, north: 8_000), radius: 250) }
+    private let t0 = Date(timeIntervalSince1970: 5_000_000)
+
+    private func feed(_ d: inout StartDetector, _ meters: Double, acc: Double = 8, s: Double,
+                      quick: Bool = true) -> Bool {
+        let now = t0.addingTimeInterval(s)
+        return d.observe(routeID: id, route: route, position: home.offset(east: meters, north: 0),
+                         accuracy: acc, timestamp: now, now: now, quickStart: quick)
+    }
+
+    func testPickedRouteStartsOnTheFirstFixPastTheLine() {
+        var d = StartDetector()
+        d.noteLaunch(at: t0)
+        XCTAssertFalse(feed(&d, 200, s: 1), "inside the circle")
+        XCTAssertFalse(feed(&d, 260, s: 2), "past r but not r+25")
+        XCTAssertTrue(feed(&d, 285, s: 3), "first good fix past r+25 starts at once")
+        XCTAssertFalse(feed(&d, 300, s: 4), "fires once")
+    }
+
+    func testOtherRoutesStillWaitForTheConfirmingFixes() {
+        var d = StartDetector()
+        d.noteLaunch(at: t0)
+        XCTAssertFalse(feed(&d, 200, s: 1, quick: false))
+        XCTAssertFalse(feed(&d, 285, s: 3, quick: false))
+        XCTAssertFalse(feed(&d, 330, s: 5, quick: false))
+        XCTAssertTrue(feed(&d, 340, s: 6, quick: false))
+    }
+
+    func testOpeningOutsideTheCircleNeverQuickStarts() {
+        var d = StartDetector()
+        d.noteLaunch(at: t0)
+        XCTAssertFalse(feed(&d, 285, s: 1))
+        XCTAssertFalse(feed(&d, 300, s: 2), "no good inside fix seen yet")
+    }
+
+    func testOneGPSJumpFromHomeDoesNotQuickStart() {
+        var d = StartDetector()
+        d.noteLaunch(at: t0)
+        XCTAssertFalse(feed(&d, 10, s: 1))
+        XCTAssertFalse(feed(&d, 600, s: 2), "590 m in one second is a GPS jump")
+        XCTAssertFalse(feed(&d, 15, s: 3))
+    }
+
+    func testPoorFixPastTheLineDoesNotQuickStart() {
+        var d = StartDetector()
+        d.noteLaunch(at: t0)
+        XCTAssertFalse(feed(&d, 200, s: 1))
+        XCTAssertFalse(feed(&d, 290, acc: 60, s: 3), "worse than 30 m")
+        XCTAssertTrue(feed(&d, 300, s: 4))
+    }
+
+    func testCooldownStillBlocksAQuickStart() {
+        var d = StartDetector()
+        d.noteLaunch(at: t0)
+        d.noteAutoStop(at: t0)
+        XCTAssertFalse(feed(&d, 200, s: 1))
+        XCTAssertFalse(feed(&d, 290, s: 3), "inside the 180 s cooldown")
+    }
+
+    func testDepartureCheckAllowsRealSpeedsAndRejectsJumps() {
+        var d = StartDetector()
+        d.noteLaunch(at: t0)
+        XCTAssertFalse(feed(&d, 240, s: 1))
+        let tenSecondsLater = t0.addingTimeInterval(11)
+        XCTAssertTrue(d.isBelievableDeparture(routeID: id, to: home.offset(east: 500, north: 0), at: tenSecondsLater))
+        XCTAssertFalse(d.isBelievableDeparture(routeID: id, to: home.offset(east: 2_000, north: 0), at: tenSecondsLater))
+        XCTAssertFalse(d.isBelievableDeparture(routeID: UUID(), to: home, at: tenSecondsLater), "no inside fix")
+    }
+}

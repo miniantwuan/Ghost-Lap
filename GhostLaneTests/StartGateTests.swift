@@ -85,3 +85,43 @@ final class StartGateTests: XCTestCase {
         XCTAssertTrue(StartGate.shouldApplyAwayRules(waitingForStart: false))
     }
 }
+
+/// Dec 14 2026: the Ready card's map of you and the start circle before an auto start.
+final class StartPreviewTests: XCTestCase {
+    private let start = GeoPoint(latitude: 41.0, longitude: -81.7)
+
+    func testNoFixCentersOnTheStart() {
+        let frame = StartPreview.frame(start: start, radius: 100, user: nil)
+        XCTAssertEqual(frame.center, start)
+        XCTAssertEqual(frame.spanMeters, 300, accuracy: 1e-9)
+        XCTAssertEqual(StartPreview.status(start: start, radius: 100, user: nil), .waitingForLocation)
+    }
+
+    func testNearbyFramesYouAndTheCircle() {
+        let user = start.offset(east: 1_000, north: 0)
+        let frame = StartPreview.frame(start: start, radius: 100, user: user)
+        XCTAssertEqual(frame.center.distance(to: start), 500, accuracy: 2)
+        XCTAssertEqual(frame.spanMeters, 1_300, accuracy: 2)
+        XCTAssertGreaterThan(frame.spanMeters / 2, frame.center.distance(to: user))
+    }
+
+    func testFarAwayShowsTheStart() {
+        let frame = StartPreview.frame(start: start, radius: 100, user: start.offset(east: 10_000, north: 0))
+        XCTAssertEqual(frame.center, start)
+    }
+
+    func testStatusInsideAndOutside() {
+        XCTAssertEqual(StartPreview.status(start: start, radius: 100, user: start.offset(east: 50, north: 0)), .inside)
+        guard case .outside(let m) = StartPreview.status(start: start, radius: 100,
+                                                        user: start.offset(east: 400, north: 0)) else {
+            return XCTFail("expected outside")
+        }
+        XCTAssertEqual(m, 300, accuracy: 2)
+    }
+
+    func testCaptions() {
+        XCTAssertTrue(StartPreview.caption(.inside).contains("leave it"))
+        XCTAssertTrue(StartPreview.caption(.outside(meters: 50)).contains("less than 0.1 mi"))
+        XCTAssertTrue(StartPreview.caption(.outside(meters: 1_609.344)).contains("1.0 mi"))
+    }
+}

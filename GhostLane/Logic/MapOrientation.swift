@@ -152,6 +152,28 @@ enum LiveMapCamera: Equatable {
     /// first heading) is applied at once so the map never swings the long way round.
     static let maxAnimatedTurnDegrees: Double = 45
 
+    /// How long each Follow glide lasts: the time since the previous fix (iOS sends about one a second), so one
+    /// glide ends as the next fix arrives and the map never stops between fixes. Clamped so a late or doubled
+    /// fix cannot make the camera crawl or snap.
+    static func glideSeconds(sincePreviousFix seconds: Double?) -> Double {
+        guard let seconds, seconds.isFinite, seconds > 0 else { return 1.0 }
+        return min(max(seconds, 0.5), 1.5)
+    }
+
+    /// Fastest speed (m/s) used to lead the Follow camera, so a bad speed reading cannot throw the map ahead.
+    static let maxLeadSpeed: Double = 70
+
+    /// Where the car will be when the glide ends: `seconds` further along the direction of travel at the current
+    /// speed. Gliding to the fix itself left the map a full second behind the car (the blue dot ran ahead of the
+    /// center and the camera paused at each fix); North up has no lag because MapKit follows the dot itself.
+    static func leadCenter(_ location: GeoPoint, heading: Double, speed: Double?, seconds: Double) -> GeoPoint {
+        guard let speed, speed.isFinite, speed >= minCourseSpeed, heading.isFinite,
+              seconds.isFinite, seconds > 0 else { return location }
+        let meters = min(speed, maxLeadSpeed) * seconds
+        let radians = heading * .pi / 180
+        return location.offset(east: meters * sin(radians), north: meters * cos(radians))
+    }
+
     /// True when the next Follow camera should glide from the last one rather than jump.
     static func animatesCourseStep(previousHeading: Double?, newHeading: Double) -> Bool {
         guard let previousHeading, previousHeading.isFinite, newHeading.isFinite else { return false }

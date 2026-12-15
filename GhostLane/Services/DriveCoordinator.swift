@@ -74,6 +74,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
 
     private(set) var authorization: CLAuthorizationStatus = .notDetermined
     private(set) var lastLocation: CLLocation?
+    /// The route picked on the Drive screen (nil for Free or another tab's pick). Leaving its start circle
+    /// starts it at the first fix past the line (`StartDetector.observe(quickStart:)`).
+    @ObservationIgnored private var quickStartRouteID: UUID?
     private(set) var active: ActiveDriveState?
     /// Seconds behind (+) or ahead (-) of the ghost on this route.
     /// Smoothed and throttled to about 1 Hz by `LiveGhostGap` so the overlay does not jitter.
@@ -625,6 +628,11 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     }
 
     // MARK: Drive lifecycle
+
+    /// The Drive screen's picked route, or nil when Free is picked. Only that route gets the instant auto start.
+    func setQuickStartRoute(_ id: UUID?) {
+        quickStartRouteID = id
+    }
 
     func fetchRoute(id: UUID) -> SavedRoute? {
         guard let container else { return nil }
@@ -1719,16 +1727,17 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             for r in armedRoutes {
                 // A start needs an exit edge, then two consecutive fresh, ≤30 m fixes beyond r+75
                 // (`StartDetector.observe`). Poor, cached and launch-time fixes never decide.
+                // The route picked on the Drive screen starts at the first good fix past its start line.
                 if startDetector.observe(routeID: r.id, route: r.geometry, position: here,
                                          accuracy: latest.horizontalAccuracy, timestamp: latest.timestamp,
-                                         now: now),
+                                         now: now, quickStart: r.id == quickStartRouteID),
                    startedRoute == nil {
                     startedRoute = r.id
                 }
             }
             if active == nil, let id = startedRoute, let route = fetchRoute(id: id) {
-                // Sub-second start: the moment the path left the start circle, between two accepted fixes.
-                // The confirming fixes are past r+75, so this is usually from the backfill buffer.
+                // Sub-second start: the moment the path left the start circle, between two accepted fixes
+                // (from the backfill buffer when the confirming fixes are already well past the line).
                 let leftStart = CrossingInterpolator.firstCircleExit(along: crossingFixes,
                                                                      center: route.geometry.start,
                                                                      radius: route.geometry.radius)

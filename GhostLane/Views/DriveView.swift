@@ -20,6 +20,8 @@ struct DriveView: View {
     @State private var walkLapEditorRoute: SavedRoute?
     @AppStorage(TrackPreferences.speakLapsKey) private var speakLaps = TrackPreferences.speakLapsDefault
     @State private var now = Date()
+    /// Time of the fix behind the last Follow camera, to size the next glide (`LiveMapCamera.glideSeconds`).
+    @State private var lastFollowFixAt: Date?
     @State private var driveCamera: MapCameraPosition = .userLocation(followsHeading: false, fallback: .automatic)
     /// The live map's current camera distance, so a north/heading toggle keeps the same zoom.
     @State private var lastCameraDistance: Double?
@@ -73,6 +75,12 @@ struct DriveView: View {
 
     private var route: SavedRoute? {
         modeRoutes.selected(selectedRouteID)
+    }
+
+    /// The route on screen that should auto start instantly: the picked route with auto-detect on, not Free.
+    private var quickStartRouteID: UUID? {
+        guard !freeSelected, let route, route.autoDetect else { return nil }
+        return route.id
     }
 
     private var appMode: AppMode {
@@ -148,6 +156,10 @@ struct DriveView: View {
                 if modeRoutes.isEmpty { freeSelected = true }
             }
             .onReceive(movingClock) { _ in refreshMoving() }
+            // The picked route starts the moment you cross its start line (not after 100 more meters).
+            .onChange(of: quickStartRouteID, initial: true) { _, id in
+                coordinator.setQuickStartRoute(id)
+            }
             .onChange(of: coordinator.active == nil) { _, ended in
                 if ended {
                     refreshMoving()
@@ -912,12 +924,47 @@ struct DriveView: View {
                 walkLapLineButtons(route: route)
             }
             if route.autoDetect {
+                if coordinator.isAuthorized {
+                    startCirclePreview(route)
+                }
                 Text("Auto-detect is on: timing starts when you leave \(route.startLabel.isEmpty ? "the start area" : route.startLabel), as long as Ghost Lap is open.")
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
             }
         }
         .ghostCard()
+    }
+
+    /// A small map of you and the start circle while auto-detect waits, so you can see when
+    /// you're in it and when timing will start. It follows each new fix; it doesn't take touches.
+    @ViewBuilder
+    private func startCirclePreview(_ route: SavedRoute) -> some View {
+        let geometry = route.geometry
+        let user = coordinator.lastLocation.map { GeoPoint($0.coordinate) }
+        let frame = StartPreview.frame(start: geometry.start, radius: geometry.radius, user: user)
+        let status = StartPreview.status(start: geometry.start, radius: geometry.radius, user: user)
+        let center = CLLocationCoordinate2D(latitude: frame.center.latitude, longitude: frame.center.longitude)
+        let start = CLLocationCoordinate2D(latitude: geometry.start.latitude, longitude: geometry.start.longitude)
+        let tint = status == .inside ? Theme.good : Theme.accent
+        VStack(alignment: .leading, spacing: 8) {
+            Map(position: .constant(.region(MKCoordinateRegion(center: center,
+                                                               latitudinalMeters: frame.spanMeters,
+                                                               longitudinalMeters: frame.spanMeters))),
+                interactionModes: []) {
+                MapCircle(center: start, radius: geometry.radius)
+                    .foregroundStyle(tint.opacity(0.18))
+                    .stroke(tint, lineWidth: 2)
+                UserAnnotation()
+            }
+            .frame(height: 160)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            Text(StartPreview.caption(status))
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(status == .inside ? Theme.good : Theme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     /// Add, edit or remove the optional Walk/Run lap line (idle only).
@@ -1102,14 +1149,24 @@ struct DriveView: View {
                                                                                         longitude: center.longitude),
                                                distance: distance, heading: 0, pitch: 0)))
         case .course(let center, let heading, let distance):
-            // Glide small steps so the map moves with the car instead of jumping once a second.
+            // Glide small steps so the map moves with the car instead of jumping once a second. Each glide lasts
+            // until the next fix and ends where the car will be by then, so the map keeps moving between fixes
+            // and the car stays centered, like North up.
             let glide = LiveMapCamera.animatesCourseStep(previousHeading: lastCourseHeading, newHeading: heading)
             lastCourseHeading = heading
-            let camera = MapCamera(centerCoordinate: CLLocationCoordinate2D(latitude: center.latitude,
-                                                                            longitude: center.longitude),
+            let fixTime = loc?.timestamp
+            var sincePrevious: Double?
+            if let fixTime, let previous = lastFollowFixAt { sincePrevious = fixTime.timeIntervalSince(previous) }
+            let seconds = LiveMapCamera.glideSeconds(sincePreviousFix: sincePrevious)
+            lastFollowFixAt = fixTime
+            let target = glide
+                ? LiveMapCamera.leadCenter(center, heading: heading, speed: loc?.speed, seconds: seconds)
+                : center
+            let camera = MapCamera(centerCoordinate: CLLocationCoordinate2D(latitude: target.latitude,
+                                                                            longitude: target.longitude),
                                    distance: distance, heading: heading, pitch: 0)
             if glide {
-                withAnimation(.linear(duration: 0.9)) { applyDriveCamera(.camera(camera)) }
+                withAnimation(.linear(duration: seconds)) { applyDriveCamera(.camera(camera)) }
             } else {
                 applyDriveCamera(.camera(camera))
             }

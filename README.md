@@ -207,6 +207,10 @@ GhostLane/
 * For every route with *auto-detect* on, leaving the start circle (the "Start circle" in the route editor) starts a
   drive. After any drive ends there is a 3-minute pause before another auto start, and saving or editing a route
   does not cut that pause short.
+* The route picked on the Drive screen starts the moment the first good GPS fix is past the start line (25 m beyond
+  the circle), so the drive screen comes up as you cross it. Other auto-detect routes wait for two fixes 75 m past
+  the circle. Either way the clock starts at the moment the track left the circle. While it waits, the Ready card
+  shows a small map of you and the start circle.
 * A running drive keeps recording while the phone is locked or another app is open (blue location indicator), and
   it still stops and saves itself at the destination.
 * The finish line is a circle of 100 m around the destination (smaller if the route's circle is smaller). The
