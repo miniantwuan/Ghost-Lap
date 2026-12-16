@@ -182,6 +182,12 @@ enum SessionNoun {
         "\(capitalized(mode)) ended: Ghost Lap got no GPS for more than 5 minutes, so it was saved up to the last GPS reading."
     }
 
+    /// A route run whose saved track had already reached the destination when Ghost Lap was closed, saved at its
+    /// arrival when the app opened again (`ArrivalTail.restoredFinish`).
+    static func savedAfterClosedAtDestination(_ mode: ActivityMode) -> String {
+        "\(capitalized(mode)) saved: Ghost Lap was closed after you reached the destination, so it was saved at your arrival."
+    }
+
     /// A session with no destination that stayed in one place for `SessionIdleTimeout.stillSeconds`.
     static func endedIdle(_ mode: ActivityMode) -> String {
         "\(capitalized(mode)) ended after 30 minutes without moving. It was saved up to when you stopped."
