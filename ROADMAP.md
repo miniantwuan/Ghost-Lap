@@ -18,6 +18,13 @@ From PR 5 (road test planned for the morning of Dec 16):
 - [ ] **Start-circle map:** the Ready card's small map and its line ("inside the circle" or how far away) match
       where you actually are. (Seen in the build; accuracy not yet checked on a drive.)
 
+From the Dec 15 road test fix (Follow through corners, drive screen buttons):
+
+- [ ] **Follow through big turns:** the map turns smoothly round a 90 degree corner, with no snap about once a
+      second to catch up.
+- [ ] **Drive screen top:** the stats card's top and bottom line up with the More and map buttons, and ELAPSED,
+      DISTANCE and GHOST sit on one line.
+
 From PRs 2 and 3, worth confirming on the same drives **(suggestion: the repo has no record of a road test)**:
 
 - [ ] A drive that reaches the destination with the phone locked stops and saves right away, without unlocking.
@@ -46,7 +53,6 @@ Only needed if Ghost Lap goes beyond a personal tool. These are the OPEN items i
 
 ## Housekeeping (suggestions)
 
-- Refresh the README status note, which still says the app has never been compiled and has 24 tests.
 - Mark `RULEBOOK.md` 6.12 and open question 2 as settled: AdMob non-personalized banners and the $0.99
   Remove Ads purchase already ship (`docs/ads.md`).
 - Track new bugs and ideas as GitHub issues, so this file can link to them.

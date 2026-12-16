@@ -457,6 +457,12 @@ struct DriveView: View {
                             orientationButton
                         }
                     }
+                    // The stats card stretches to the height of the button column (and the column stays at its
+                    // own size), so the card's top and bottom line up with the More and map buttons whatever the
+                    // Ghost stat shows. Without this the card's height followed its text: with a one-line Ghost
+                    // caption ("behind ghost") the card was shorter than the two 44 pt buttons and they stuck
+                    // out below it.
+                    .fixedSize(horizontal: false, vertical: true)
                     ForEach(coordinator.issues, id: \.self) { issue in
                         issueCard(issue)
                     }
@@ -575,7 +581,7 @@ struct DriveView: View {
                 .foregroundStyle(Theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .padding(12)
         .background(Theme.card.opacity(0.94), in: RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous))
         .overlay(
@@ -590,7 +596,8 @@ struct DriveView: View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let elapsed = max(0, context.date.timeIntervalSince(state.startedAt))
             let foot = OnFootLive(state: state, elapsed: elapsed)
-            HStack(spacing: 10) {
+            // Top-aligned so ELAPSED, DISTANCE and GHOST sit on one line even when only Ghost has a caption.
+            HStack(alignment: .top, spacing: 10) {
                 liveStat(title: "Elapsed",
                          value: TimeUtils.stopwatchString(elapsed),
                          subtitle: foot?.elapsedCaption,
@@ -623,6 +630,7 @@ struct DriveView: View {
                              spoken: "Ghost, first run, setting your ghost")
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .padding(12)
             .background(Theme.card.opacity(0.94), in: RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous))
             .overlay(
@@ -679,6 +687,7 @@ struct DriveView: View {
                              spoken: "Ghost, no gap yet")
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .padding(12)
             .background(Theme.card.opacity(0.94), in: RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous))
             .overlay(
@@ -1149,24 +1158,31 @@ struct DriveView: View {
                                                                                         longitude: center.longitude),
                                                distance: distance, heading: 0, pitch: 0)))
         case .course(let center, let heading, let distance):
-            // Glide small steps so the map moves with the car instead of jumping once a second. Each glide lasts
-            // until the next fix and ends where the car will be by then, so the map keeps moving between fixes
-            // and the car stays centered, like North up.
-            let glide = LiveMapCamera.animatesCourseStep(previousHeading: lastCourseHeading, newHeading: heading)
+            // Glide every turn so the map moves with the car instead of jumping once a second. Each glide runs a
+            // little past the next fix and ends where the car will be by then (bent round the corner in a turn),
+            // so the next fix takes over while the map is still moving. A big catch-up (after a stop, or a sharp
+            // corner between two fixes) glides for longer rather than snapping. Only a reversal is set at once.
+            let previousHeading = lastCourseHeading
+            let glide = LiveMapCamera.animatesCourseStep(previousHeading: previousHeading, newHeading: heading)
             lastCourseHeading = heading
             let fixTime = loc?.timestamp
             var sincePrevious: Double?
             if let fixTime, let previous = lastFollowFixAt { sincePrevious = fixTime.timeIntervalSince(previous) }
             let seconds = LiveMapCamera.glideSeconds(sincePreviousFix: sincePrevious)
             lastFollowFixAt = fixTime
+            let turn = LiveMapCamera.turnDegrees(from: previousHeading, to: heading) ?? 0
+            let duration = LiveMapCamera.glideDuration(glideSeconds: seconds, turnDegrees: turn)
             let target = glide
-                ? LiveMapCamera.leadCenter(center, heading: heading, speed: loc?.speed, seconds: seconds)
+                ? LiveMapCamera.leadCenter(center, heading: heading, speed: loc?.speed,
+                                           seconds: seconds * LiveMapCamera.glideOverlap,
+                                           turnRate: LiveMapCamera.turnRate(previousHeading: previousHeading,
+                                                                            newHeading: heading, seconds: seconds))
                 : center
             let camera = MapCamera(centerCoordinate: CLLocationCoordinate2D(latitude: target.latitude,
                                                                             longitude: target.longitude),
                                    distance: distance, heading: heading, pitch: 0)
             if glide {
-                withAnimation(.linear(duration: seconds)) { applyDriveCamera(.camera(camera)) }
+                withAnimation(.linear(duration: duration)) { applyDriveCamera(.camera(camera)) }
             } else {
                 applyDriveCamera(.camera(camera))
             }

@@ -147,10 +147,27 @@ enum LiveMapCamera: Equatable {
         orientation.isHeadingUp && hasCourse
     }
 
-    /// Largest turn (degrees) between two Follow cameras that is animated. A small step glides over about a
-    /// second so the map moves with the car instead of jumping once per GPS fix; a bigger turn (a U-turn, the
-    /// first heading) is applied at once so the map never swings the long way round.
-    static let maxAnimatedTurnDegrees: Double = 45
+    /// Largest turn (degrees) between two Follow cameras that is animated. Every turn up to this size glides,
+    /// including a 90 degree corner taken between two fixes and the catch-up after a stop, so the map never
+    /// snaps round in the middle of a turn. Only a full reversal (the first heading, or a course that flips
+    /// round) is applied at once, because either way round is as long and the map could swing the wrong way.
+    /// Dec 15 2026: this was 45, so any corner that turned more than 45 degrees between two fixes snapped the
+    /// map once a second all the way through the turn.
+    static let maxAnimatedTurnDegrees: Double = 150
+
+    /// Fastest the Follow camera turns (degrees per second). A bigger catch-up glides for longer instead of
+    /// whipping round in one fix's time.
+    static let maxCameraTurnDegreesPerSecond: Double = 120
+
+    /// Each glide runs a little longer than the time between fixes, so the next fix always arrives while the
+    /// map is still moving and takes over from there, instead of the map stopping and then starting again.
+    static let glideOverlap: Double = 1.15
+
+    /// Longest one Follow glide may last, so a late fix never leaves the map crawling.
+    static let maxGlideSeconds: Double = 2
+
+    /// Fastest believable turn of the car (degrees per second) used to bend the lead around a corner.
+    static let maxLeadTurnDegreesPerSecond: Double = 45
 
     /// How long each Follow glide lasts: the time since the previous fix (iOS sends about one a second), so one
     /// glide ends as the next fix arrives and the map never stops between fixes. Clamped so a late or doubled
@@ -160,26 +177,53 @@ enum LiveMapCamera: Equatable {
         return min(max(seconds, 0.5), 1.5)
     }
 
+    /// The animation length for one Follow camera: a little past the next fix (`glideOverlap`), and longer
+    /// for a big catch-up turn so the map never turns faster than `maxCameraTurnDegreesPerSecond`.
+    static func glideDuration(glideSeconds seconds: Double, turnDegrees: Double) -> Double {
+        let base = (seconds.isFinite && seconds > 0 ? seconds : 1.0) * glideOverlap
+        let turn = turnDegrees.isFinite ? abs(turnDegrees) / maxCameraTurnDegreesPerSecond : 0
+        return min(max(base, turn), maxGlideSeconds)
+    }
+
+    /// Signed shortest turn (degrees, -180...180) from one heading to another; nil if either is unknown.
+    static func turnDegrees(from previous: Double?, to new: Double) -> Double? {
+        guard let previous, previous.isFinite, new.isFinite else { return nil }
+        var delta = (new - previous).truncatingRemainder(dividingBy: 360)
+        if delta > 180 { delta -= 360 }
+        if delta < -180 { delta += 360 }
+        return delta
+    }
+
+    /// How fast the car is turning (degrees per second, + clockwise), from the last two course headings,
+    /// clamped to a believable rate. Zero when unknown.
+    static func turnRate(previousHeading: Double?, newHeading: Double, seconds: Double) -> Double {
+        guard let delta = turnDegrees(from: previousHeading, to: newHeading),
+              seconds.isFinite, seconds > 0 else { return 0 }
+        let rate = delta / seconds
+        return min(max(rate, -maxLeadTurnDegreesPerSecond), maxLeadTurnDegreesPerSecond)
+    }
+
     /// Fastest speed (m/s) used to lead the Follow camera, so a bad speed reading cannot throw the map ahead.
     static let maxLeadSpeed: Double = 70
 
     /// Where the car will be when the glide ends: `seconds` further along the direction of travel at the current
     /// speed. Gliding to the fix itself left the map a full second behind the car (the blue dot ran ahead of the
     /// center and the camera paused at each fix); North up has no lag because MapKit follows the dot itself.
-    static func leadCenter(_ location: GeoPoint, heading: Double, speed: Double?, seconds: Double) -> GeoPoint {
+    /// In a turn (`turnRate`, degrees per second) the lead bends round the corner with the car (the chord of the
+    /// arc) instead of running straight off the outside of the bend and being pulled back at the next fix.
+    static func leadCenter(_ location: GeoPoint, heading: Double, speed: Double?, seconds: Double,
+                           turnRate: Double = 0) -> GeoPoint {
         guard let speed, speed.isFinite, speed >= minCourseSpeed, heading.isFinite,
               seconds.isFinite, seconds > 0 else { return location }
         let meters = min(speed, maxLeadSpeed) * seconds
-        let radians = heading * .pi / 180
+        let rate = turnRate.isFinite ? turnRate : 0
+        let radians = (heading + rate * seconds / 2) * .pi / 180
         return location.offset(east: meters * sin(radians), north: meters * cos(radians))
     }
 
     /// True when the next Follow camera should glide from the last one rather than jump.
     static func animatesCourseStep(previousHeading: Double?, newHeading: Double) -> Bool {
-        guard let previousHeading, previousHeading.isFinite, newHeading.isFinite else { return false }
-        var delta = (newHeading - previousHeading).truncatingRemainder(dividingBy: 360)
-        if delta > 180 { delta -= 360 }
-        if delta < -180 { delta += 360 }
+        guard let delta = turnDegrees(from: previousHeading, to: newHeading) else { return false }
         return abs(delta) <= maxAnimatedTurnDegrees
     }
 
