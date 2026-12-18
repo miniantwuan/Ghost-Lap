@@ -6,9 +6,16 @@ struct GhostVoiceOverCue: Equatable {
     var text: String
 }
 
-/// Smoothed, distance-aligned live gap versus the ghost. Pure Foundation so Linux tests can drive
-/// it with an injectable clock. Output is about 1 Hz; an EMA plus a dead band keep GPS jitter
-/// off the overlay, and VoiceOver only fires on a real change.
+/// Smoothed live gap versus the ghost: your elapsed time minus the ghost's elapsed time at the same place on the
+/// route. Pure Foundation so Linux tests can drive it with an injectable clock. Output is about 1 Hz; an EMA plus a
+/// dead band keep GPS jitter off the overlay, and VoiceOver only fires on a real change.
+///
+/// "The same place" is found by matching your position to the ghost's path (`TrackDistanceProfile.nearestMark`),
+/// searching forward from the last match. Before Dec 18 2026 it was the ghost's time at the same distance
+/// driven, and the two paths' GPS lengths drift apart by a few percent over a drive (plus any extra start path
+/// one of them had), so near the finish the live gap could be 10 s or more away from the recap's
+/// "your time minus the ghost's time". Without a position, or off the ghost's road, it carries on from the last
+/// match by the distance driven since.
 struct LiveGhostGap {
     struct Config: Equatable {
         var outputInterval: TimeInterval = 1.0
@@ -23,6 +30,14 @@ struct LiveGhostGap {
         var trendHysteresis: TimeInterval = 2.0
         var announceInterval: TimeInterval = 8
         var announceMagnitude: TimeInterval = 5
+        /// Farther than this from the ghost's path, a position does not match it (another road or a GPS jump).
+        var maxOffRouteMeters: Double = 100
+        /// How far behind the last match a new match may land (GPS error, a slow crawl).
+        var matchBackMeters: Double = 100
+        /// How far ahead of where you should be a match may land: at least this many meters...
+        var matchAheadMeters: Double = 500
+        /// ...or this share of the distance driven, if larger (a long GPS gap).
+        var matchAheadFraction: Double = 0.25
     }
 
     enum Trend: Equatable {
@@ -63,6 +78,9 @@ struct LiveGhostGap {
     private var lastAnnouncedState: GhostDeltaStyle.State?
     private var didSuppressFirstAnnouncement = false
     private var history: [Sample] = []
+    /// Meters along the ghost's path of the last position match, and the live distance driven then.
+    private var matchedMark: Double?
+    private var liveDistanceAtMatch: Double = 0
 
     init(config: Config = Config()) {
         self.config = config
@@ -80,13 +98,17 @@ struct LiveGhostGap {
         resetSmoothing()
     }
 
-    /// Compare live elapsed time with the ghost's interpolated elapsed time at the same
-    /// distance along the route. `now` is the throttle/lookback clock (injectable in tests).
-    mutating func update(elapsed: TimeInterval, distanceMeters: Double, now: Date) -> Output {
+    /// Compare live elapsed time with the ghost's interpolated elapsed time at the same place on the route.
+    /// - Parameter distanceMeters: the live distance driven so far.
+    /// - Parameter position: where you are now. Nil (or off the ghost's road) uses the distance driven since the
+    ///   last match instead.
+    /// - Parameter now: the throttle/lookback clock (injectable in tests).
+    mutating func update(elapsed: TimeInterval, distanceMeters: Double, position: GeoPoint? = nil,
+                         now: Date) -> Output {
         guard let profile else {
             return Output(delta: nil, trend: .steady, announcement: nil)
         }
-        let mark = min(max(0, distanceMeters), profile.length)
+        let mark = ghostMark(in: profile, distanceMeters: distanceMeters, position: position)
         let raw = elapsed - profile.elapsed(atDistance: mark)
         guard raw.isFinite else {
             return Output(delta: publishedDelta, trend: publishedTrend, announcement: nil)
@@ -116,6 +138,24 @@ struct LiveGhostGap {
 
         let announcement = resolveAnnouncement(displayed: displayed, trend: trend, now: now)
         return Output(delta: displayed, trend: trend, announcement: announcement)
+    }
+
+    /// Meters along the ghost's path where you are now.
+    private mutating func ghostMark(in profile: TrackDistanceProfile, distanceMeters: Double,
+                                    position: GeoPoint?) -> Double {
+        let live = max(0, distanceMeters.isFinite ? distanceMeters : 0)
+        let cursor = matchedMark ?? 0
+        // Where you would be on the ghost's path by distance alone, carried on from the last match.
+        let estimate = matchedMark.map { $0 + max(0, live - liveDistanceAtMatch) } ?? live
+        let fallback = min(max(0, estimate), profile.length)
+        guard let position else { return fallback }
+        let lower = max(0, cursor - config.matchBackMeters)
+        let upper = max(estimate, cursor) + max(config.matchAheadMeters, config.matchAheadFraction * live)
+        guard let hit = profile.nearestMark(to: position, from: lower, to: upper,
+                                            maxOffRoute: config.maxOffRouteMeters) else { return fallback }
+        matchedMark = hit
+        liveDistanceAtMatch = live
+        return hit
     }
 
     private func applyDeadBand(_ value: Double) -> Double {
@@ -196,5 +236,7 @@ struct LiveGhostGap {
         lastAnnouncedState = nil
         didSuppressFirstAnnouncement = false
         history = []
+        matchedMark = nil
+        liveDistanceAtMatch = 0
     }
 }

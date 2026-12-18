@@ -1,6 +1,6 @@
 # Ghost Lap roadmap
 
-Last updated: Dec 15, 2026. This replaces `TRACKER.md` (the November planning record) as the place to see where
+Last updated: Dec 18, 2026. This replaces `TRACKER.md` (the November planning record) as the place to see where
 the app stands. Items marked **(suggestion)** are inferred from the code and docs, not decided by Anthony.
 
 ## Where things stand
@@ -24,6 +24,13 @@ From the Dec 15 road test fix (Follow through corners, drive screen buttons):
       second to catch up.
 - [ ] **Drive screen top:** the stats card's top and bottom line up with the More and map buttons, and ELAPSED,
       DISTANCE and GHOST sit on one line.
+
+From the Dec 18 timer and ghost gap fix:
+
+- [ ] **Timer starts at the circle edge:** with the app open in the start circle for a few minutes first, the
+      elapsed time starts from 0:00 as you leave the circle, the same as when you open the app just before leaving.
+- [ ] **Ghost gap at the finish:** the Ghost number on the drive screen just before the finish is within a second
+      or two of the "Vs ghost" time on the recap.
 
 From PRs 2 and 3, worth confirming on the same drives **(suggestion: the repo has no record of a road test)**:
 

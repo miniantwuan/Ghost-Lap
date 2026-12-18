@@ -80,6 +80,70 @@ final class StartGateTests: XCTestCase {
         XCTAssertEqual(trimmed[1].lat, b.lat)
     }
 
+    // MARK: Dec 18 2026: a manual Start of a route run opens on leaving the circle
+
+    func testManualStartInsideTheCircleWaitsUntilTheCarLeavesIt() throws {
+        // Start tapped at the center; the car sits there for minutes, then drives east at 10 m/s.
+        let parked = route.start.offset(east: 5, north: 0)
+        let parkedFor: TimeInterval = 240
+        XCTAssertNil(StartGate.evaluateExit(lastInside: (parked, t0), previous: (parked, t0), current: parked,
+                                            currentTime: t0.addingTimeInterval(parkedFor), route: route),
+                     "still inside: the clock has not started")
+        let lastInside = (point: route.start.offset(east: 90, north: 0), time: t0.addingTimeInterval(parkedFor + 9))
+        // At the edge (within r+25): GPS jitter there does not start the clock.
+        let edge = route.start.offset(east: 115, north: 0)
+        XCTAssertNil(StartGate.evaluateExit(lastInside: lastInside, previous: lastInside, current: edge,
+                                            currentTime: t0.addingTimeInterval(parkedFor + 11.5), route: route))
+        let out = route.start.offset(east: 140, north: 0)
+        let event = try XCTUnwrap(StartGate.evaluateExit(lastInside: lastInside, previous: (edge, t0), current: out,
+                                                         currentTime: t0.addingTimeInterval(parkedFor + 14),
+                                                         route: route))
+        XCTAssertEqual(event.kind, .left)
+        XCTAssertEqual(event.point.distance(to: route.start), route.radius, accuracy: 2)
+        // Crossing 100 m at 10 m/s from the 90 m fix: one second later. None of the 240 s parked counts.
+        XCTAssertEqual(event.time.timeIntervalSince(t0), parkedFor + 10, accuracy: 0.3)
+    }
+
+    func testManualStartOutsideWaitsToEnterThenToLeave() throws {
+        let outside = route.start.offset(east: -300, north: 0)
+        let inside = route.start.offset(east: -20, north: 0)
+        XCTAssertNil(StartGate.evaluateExit(lastInside: nil, previous: nil, current: outside,
+                                            currentTime: t0, route: route))
+        // Entering is not the start any more.
+        XCTAssertNil(StartGate.evaluateExit(lastInside: nil, previous: (outside, t0), current: inside,
+                                            currentTime: t0.addingTimeInterval(28), route: route))
+        let out = route.start.offset(east: 180, north: 0)
+        let event = try XCTUnwrap(StartGate.evaluateExit(lastInside: (inside, t0.addingTimeInterval(28)),
+                                                         previous: (inside, t0.addingTimeInterval(28)),
+                                                         current: out, currentTime: t0.addingTimeInterval(48),
+                                                         route: route))
+        XCTAssertEqual(event.kind, .left)
+        XCTAssertEqual(event.time.timeIntervalSince(t0), 40, accuracy: 0.3)
+    }
+
+    func testAFastPassThroughTheCircleStartsWhereItLeftIt() throws {
+        let a = route.start.offset(east: -250, north: 0)
+        let b = route.start.offset(east: 250, north: 0)
+        let event = try XCTUnwrap(StartGate.evaluateExit(lastInside: nil, previous: (a, t0), current: b,
+                                                         currentTime: t0.addingTimeInterval(20), route: route))
+        XCTAssertEqual(event.kind, .passedThrough)
+        XCTAssertEqual(event.point.distance(to: route.start), route.radius, accuracy: 3)
+        // The exit is the eastern intersection: 350 m of 500 m, so 14 s into the hop.
+        XCTAssertEqual(event.time.timeIntervalSince(t0), 14, accuracy: 0.3)
+        XCTAssertNil(StartGate.evaluateExit(lastInside: nil, previous: (route.start.offset(east: 400, north: 400), t0),
+                                            current: route.start.offset(east: 500, north: 400),
+                                            currentTime: t0.addingTimeInterval(10), route: route),
+                     "a hop that misses the circle never starts")
+    }
+
+    func testWhichRunsOpenOnExit() {
+        XCTAssertTrue(StartGate.opensOnExit(isTrack: false, onFootLapLine: false))
+        XCTAssertFalse(StartGate.opensOnExit(isTrack: true, onFootLapLine: false))
+        XCTAssertFalse(StartGate.opensOnExit(isTrack: false, onFootLapLine: true))
+        XCTAssertTrue(StartGate.waitingCaption(opensOnExit: true).contains("leave"))
+        XCTAssertTrue(StartGate.waitingCaption(opensOnExit: false).contains("reach"))
+    }
+
     func testWaitingIsNotAwayTime() throws {
         XCTAssertFalse(StartGate.shouldApplyAwayRules(waitingForStart: true))
         XCTAssertTrue(StartGate.shouldApplyAwayRules(waitingForStart: false))
