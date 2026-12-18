@@ -414,3 +414,129 @@ struct ProgrammaticCameraWatchdog: Equatable {
 final class ProgrammaticCameraWriteClock {
     var watchdog = ProgrammaticCameraWatchdog()
 }
+
+/// The last Follow frame written and whether the driver's finger is on the map. A reference box so the drive
+/// screen can update it on every frame without redrawing.
+final class FollowFrameBox {
+    var lastCenter: GeoPoint?
+    var lastDistance: Double?
+    var userInteracting = false
+
+    func reset() {
+        lastCenter = nil
+        lastDistance = nil
+        userInteracting = false
+    }
+}
+
+// MARK: - Follow camera between fixes
+
+extension LiveMapCamera {
+    /// How often the Follow camera is moved between GPS fixes (about 30 times a second).
+    static let followFrameSeconds: Double = 1.0 / 30
+
+    /// Where the Follow camera is and where it is heading between two GPS fixes.
+    ///
+    /// GPS gives about one fix a second. A SwiftUI `Map` camera write runs MapKit's own short ease (the duration
+    /// asked of `withAnimation` is not kept), so moving the camera once per fix made the map jump and stop every
+    /// second while the blue dot moved smoothly. Instead the drive screen moves the camera itself every frame along
+    /// this path: from where it is now, it catches up over `catchUpSeconds` to where the car will be, then keeps
+    /// going at the car's speed until the next fix. It stops after `maxExtrapolationSeconds` without a fix, so a
+    /// lost signal never runs the map away. Pure Foundation so it can be unit tested.
+    struct FollowMotion: Equatable {
+        var start: GeoPoint
+        var startTime: Date
+        /// Meters per second east and north while catching up.
+        var catchUpEast: Double
+        var catchUpNorth: Double
+        /// Meters per second east and north after catching up: the car's own speed and direction.
+        var cruiseEast: Double
+        var cruiseNorth: Double
+        var catchUpSeconds: Double
+        var startHeading: Double
+        var endHeading: Double
+
+        /// Time to close the gap to the car after each fix.
+        static let defaultCatchUpSeconds: Double = 1.0
+        /// The camera stops moving this long after the last fix.
+        static let maxExtrapolationSeconds: Double = 2.5
+        /// A gap bigger than this (after a pause or a GPS gap) is jumped, not glided.
+        static let snapMeters: Double = 250
+        /// The map never turns faster than this (degrees per second); a sharp corner turns over a little longer.
+        static let maxTurnDegreesPerSecond: Double = 120
+
+        /// The camera center at `now`.
+        func center(at now: Date) -> GeoPoint {
+            let dt = min(max(0, now.timeIntervalSince(startTime)), Self.maxExtrapolationSeconds)
+            let first = min(dt, catchUpSeconds)
+            let second = max(0, dt - catchUpSeconds)
+            return start.offset(east: catchUpEast * first + cruiseEast * second,
+                                north: catchUpNorth * first + cruiseNorth * second)
+        }
+
+        /// The camera heading at `now`, turning the short way from `startHeading` to `endHeading`.
+        func heading(at now: Date) -> Double {
+            let delta = LiveMapCamera.turnDegrees(from: startHeading, to: endHeading) ?? 0
+            let turnSeconds = max(catchUpSeconds, abs(delta) / Self.maxTurnDegreesPerSecond)
+            let dt = max(0, now.timeIntervalSince(startTime))
+            let fraction = turnSeconds > 0 ? min(1, dt / turnSeconds) : 1
+            return LiveMapCamera.normalizedHeading(startHeading + delta * fraction)
+        }
+
+        /// The path after a new fix. `previous` is the path the camera is on (nil the first time); the new one starts
+        /// where the camera is now, so nothing jumps. `fixAge` is how old the fix already is.
+        static func next(previous: FollowMotion?, fix: GeoPoint, fixAge: Double, speed: Double?, heading: Double,
+                         now: Date, catchUpSeconds: Double = defaultCatchUpSeconds) -> FollowMotion {
+            let moving: Double
+            if let speed, speed.isFinite, speed >= LiveMapCamera.minCourseSpeed {
+                moving = min(speed, LiveMapCamera.maxLeadSpeed)
+            } else {
+                moving = 0
+            }
+            let radians = heading * .pi / 180
+            let cruiseEast = moving * sin(radians)
+            let cruiseNorth = moving * cos(radians)
+            let age = fixAge.isFinite ? min(max(0, fixAge), 2) : 0
+            // Where the car will be when the catch-up ends.
+            let target = fix.offset(east: cruiseEast * (age + catchUpSeconds),
+                                    north: cruiseNorth * (age + catchUpSeconds))
+            let shown = previous?.center(at: now)
+            let shownHeading = previous?.heading(at: now) ?? heading
+            guard let shown, shown.distance(to: target) <= snapMeters, catchUpSeconds > 0 else {
+                // First fix, or too far to glide: start on the car (where it is now) and move with it.
+                let here = fix.offset(east: cruiseEast * age, north: cruiseNorth * age)
+                return FollowMotion(start: here, startTime: now, catchUpEast: cruiseEast, catchUpNorth: cruiseNorth,
+                                    cruiseEast: cruiseEast, cruiseNorth: cruiseNorth, catchUpSeconds: catchUpSeconds,
+                                    startHeading: shownHeading, endHeading: heading)
+            }
+            let gap = shown.eastNorth(to: target)
+            return FollowMotion(start: shown, startTime: now,
+                                catchUpEast: gap.east / catchUpSeconds, catchUpNorth: gap.north / catchUpSeconds,
+                                cruiseEast: cruiseEast, cruiseNorth: cruiseNorth, catchUpSeconds: catchUpSeconds,
+                                startHeading: shownHeading, endHeading: heading)
+        }
+    }
+
+    /// A Follow frame moves the map at most a few meters, so a camera this far from the last frame written (or a
+    /// zoom this different) is the driver panning or pinching.
+    static let followUserMoveMeters: Double = 15
+    static let followUserZoomFraction: Double = 0.03
+
+    static func followFrameLooksLikeUser(written: GeoPoint?, writtenDistance: Double?,
+                                         seen: GeoPoint, seenDistance: Double) -> Bool {
+        guard let written, seen.latitude.isFinite, seen.longitude.isFinite else { return false }
+        if written.distance(to: seen) > followUserMoveMeters { return true }
+        if let writtenDistance, writtenDistance > 0, seenDistance.isFinite, seenDistance > 0,
+           abs(seenDistance - writtenDistance) / writtenDistance > followUserZoomFraction {
+            return true
+        }
+        return false
+    }
+
+    /// A heading in 0..<360.
+    static func normalizedHeading(_ degrees: Double) -> Double {
+        guard degrees.isFinite else { return 0 }
+        let h = degrees.truncatingRemainder(dividingBy: 360)
+        return h < 0 ? h + 360 : h
+    }
+}

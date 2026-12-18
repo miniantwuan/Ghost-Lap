@@ -486,3 +486,86 @@ final class FollowGlideTests: XCTestCase {
         XCTAssertEqual(here.distance(to: led), LiveMapCamera.maxLeadSpeed, accuracy: 1)
     }
 }
+
+/// Dec 16 2026 drive: Follow still stepped once a second. The camera now moves every frame along `FollowMotion`.
+final class FollowMotionTests: XCTestCase {
+    private let here = GeoPoint(latitude: 41.0, longitude: -81.7)
+    private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    private typealias Motion = LiveMapCamera.FollowMotion
+
+    func testFirstFixStartsOnTheCarAndMovesWithIt() {
+        let m = Motion.next(previous: nil, fix: here, fixAge: 0, speed: 20, heading: 90, now: t0)
+        XCTAssertEqual(m.center(at: t0).distance(to: here), 0, accuracy: 0.5)
+        let half = here.eastNorth(to: m.center(at: t0.addingTimeInterval(0.5)))
+        XCTAssertEqual(half.east, 10, accuracy: 0.5, "moves between fixes, not once a second")
+        XCTAssertEqual(half.north, 0, accuracy: 0.5)
+    }
+
+    func testFramesBetweenFixesMoveInSmallEvenSteps() {
+        let m = Motion.next(previous: nil, fix: here, fixAge: 0, speed: 25, heading: 0, now: t0)
+        var previous = m.center(at: t0)
+        for i in 1...30 {
+            let p = m.center(at: t0.addingTimeInterval(Double(i) * LiveMapCamera.followFrameSeconds))
+            XCTAssertEqual(previous.distance(to: p), 25 * LiveMapCamera.followFrameSeconds, accuracy: 0.05)
+            previous = p
+        }
+    }
+
+    func testNextFixStartsWhereTheCameraIsSoNothingJumps() {
+        let first = Motion.next(previous: nil, fix: here, fixAge: 0, speed: 20, heading: 90, now: t0)
+        let t1 = t0.addingTimeInterval(1)
+        let shown = first.center(at: t1)
+        // The real car is 5 m further than predicted.
+        let fix = here.offset(east: 25, north: 0)
+        let second = Motion.next(previous: first, fix: fix, fixAge: 0, speed: 20, heading: 90, now: t1)
+        XCTAssertEqual(second.center(at: t1).distance(to: shown), 0, accuracy: 0.01, "no jump at the fix")
+        // After the catch-up it is where the car is.
+        let caughtUp = second.center(at: t1.addingTimeInterval(Motion.defaultCatchUpSeconds))
+        XCTAssertEqual(caughtUp.distance(to: fix.offset(east: 20, north: 0)), 0, accuracy: 0.5)
+    }
+
+    func testStopsAfterTheLastFixIsTooOld() {
+        let m = Motion.next(previous: nil, fix: here, fixAge: 0, speed: 20, heading: 90, now: t0)
+        let atLimit = m.center(at: t0.addingTimeInterval(Motion.maxExtrapolationSeconds))
+        let later = m.center(at: t0.addingTimeInterval(30))
+        XCTAssertEqual(atLimit.distance(to: later), 0, accuracy: 0.01)
+    }
+
+    func testStoppedCarHoldsStill() {
+        let m = Motion.next(previous: nil, fix: here, fixAge: 0, speed: 0.5, heading: 90, now: t0)
+        XCTAssertEqual(m.center(at: t0.addingTimeInterval(1)).distance(to: here), 0, accuracy: 0.01)
+    }
+
+    func testFarGapJumpsInsteadOfGliding() {
+        let first = Motion.next(previous: nil, fix: here, fixAge: 0, speed: 20, heading: 90, now: t0)
+        let far = here.offset(east: 2_000, north: 0)
+        let t1 = t0.addingTimeInterval(1)
+        let second = Motion.next(previous: first, fix: far, fixAge: 0, speed: 20, heading: 90, now: t1)
+        XCTAssertEqual(second.center(at: t1).distance(to: far), 0, accuracy: 0.5)
+    }
+
+    func testHeadingTurnsTheShortWaySmoothly() {
+        let first = Motion.next(previous: nil, fix: here, fixAge: 0, speed: 20, heading: 350, now: t0)
+        let t1 = t0.addingTimeInterval(1)
+        let second = Motion.next(previous: first, fix: here, fixAge: 0, speed: 20, heading: 10, now: t1)
+        XCTAssertEqual(second.heading(at: t1), 350, accuracy: 0.01, "no jump at the fix")
+        XCTAssertEqual(second.heading(at: t1.addingTimeInterval(0.5)), 0, accuracy: 0.5, "through north, not round")
+        XCTAssertEqual(second.heading(at: t1.addingTimeInterval(2)), 10, accuracy: 0.01)
+    }
+
+    func testFrameLooksLikeUserOnlyForARealPanOrPinch() {
+        XCTAssertFalse(LiveMapCamera.followFrameLooksLikeUser(written: here, writtenDistance: 1_500,
+                                                               seen: here.offset(east: 2, north: 0), seenDistance: 1_500))
+        XCTAssertTrue(LiveMapCamera.followFrameLooksLikeUser(written: here, writtenDistance: 1_500,
+                                                              seen: here.offset(east: 80, north: 0), seenDistance: 1_500))
+        XCTAssertTrue(LiveMapCamera.followFrameLooksLikeUser(written: here, writtenDistance: 1_500,
+                                                              seen: here, seenDistance: 900))
+        XCTAssertFalse(LiveMapCamera.followFrameLooksLikeUser(written: nil, writtenDistance: nil,
+                                                               seen: here, seenDistance: 900))
+    }
+
+    func testNormalizedHeading() {
+        XCTAssertEqual(LiveMapCamera.normalizedHeading(-10), 350, accuracy: 1e-9)
+        XCTAssertEqual(LiveMapCamera.normalizedHeading(370), 10, accuracy: 1e-9)
+    }
+}

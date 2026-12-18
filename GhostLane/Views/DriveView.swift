@@ -20,8 +20,10 @@ struct DriveView: View {
     @State private var walkLapEditorRoute: SavedRoute?
     @AppStorage(TrackPreferences.speakLapsKey) private var speakLaps = TrackPreferences.speakLapsDefault
     @State private var now = Date()
-    /// Time of the fix behind the last Follow camera, to size the next glide (`LiveMapCamera.glideSeconds`).
-    @State private var lastFollowFixAt: Date?
+    /// The path the Follow camera moves along between GPS fixes; nil outside Follow (`LiveMapCamera.FollowMotion`).
+    @State private var followMotion: LiveMapCamera.FollowMotion?
+    /// Last Follow frame written and whether the driver is touching the map (not observed, so no redraws).
+    @State private var followFrames = FollowFrameBox()
     @State private var driveCamera: MapCameraPosition = .userLocation(followsHeading: false, fallback: .automatic)
     /// The live map's current camera distance, so a north/heading toggle keeps the same zoom.
     @State private var lastCameraDistance: Double?
@@ -168,6 +170,8 @@ struct DriveView: View {
                     sessionOrientation = nil
                     followPaused = false
                     followArmed = false
+                    followMotion = nil
+                    followFrames.reset()
                     northUpNeedsHeadingReset = !mapOrientation.isHeadingUp
                     pendingNorthUpFollow = false
                     updateLiveCamera()
@@ -178,6 +182,8 @@ struct DriveView: View {
                     lastCourseHeading = nil
                     followPaused = false
                     followArmed = false
+                    followMotion = nil
+                    followFrames.reset()
                     northUpNeedsHeadingReset = !mapOrientation.isHeadingUp
                     pendingNorthUpFollow = false
                     updateLiveCamera()
@@ -381,11 +387,19 @@ struct DriveView: View {
                     programmaticWriteClock.watchdog.noteFrame(at: Date())
                 }
                 let distance = context.camera.distance
+                let center = GeoPoint(latitude: context.camera.centerCoordinate.latitude,
+                                      longitude: context.camera.centerCoordinate.longitude)
+                // Follow moves the camera every frame, so a camera that is not the last frame written is the
+                // driver's finger: stop writing frames until the gesture ends.
+                if followMotion != nil, !followFrames.userInteracting,
+                   LiveMapCamera.followFrameLooksLikeUser(written: followFrames.lastCenter,
+                                                          writtenDistance: followFrames.lastDistance,
+                                                          seen: center, seenDistance: distance) {
+                    followFrames.userInteracting = true
+                }
                 if LiveMapCamera.shouldRecordDistance(previous: lastCameraDistance, new: distance) {
                     lastCameraDistance = distance
                 }
-                let center = GeoPoint(latitude: context.camera.centerCoordinate.latitude,
-                                      longitude: context.camera.centerCoordinate.longitude)
                 if LiveMapCamera.shouldRecordCenter(previous: lastCameraCenter, new: center) {
                     lastCameraCenter = center
                 }
@@ -395,7 +409,10 @@ struct DriveView: View {
                 let wasProgrammatic = programmaticCamera
                 programmaticCamera = false
                 programmaticWriteClock.watchdog.clear()
-                if wasProgrammatic {
+                // A gesture during Follow frames: the frames also set the programmatic flag, so decide by the finger.
+                let userMoved = followFrames.userInteracting
+                followFrames.userInteracting = false
+                if wasProgrammatic, !userMoved {
                     followArmed = true
                     // Wait until the heading-0 camera has settled before handing off to
                     // userLocation follow (C3).
@@ -411,7 +428,7 @@ struct DriveView: View {
                 let vehicle = coordinator.lastLocation.map { GeoPoint($0.coordinate) }
                 // MapKit also ends a change each time its own follow moves the map: only a change the
                 // user made (`positionedByUser`) may pause or resume follow.
-                switch LiveMapCamera.outcomeOfEndedChange(positionedByUser: driveCamera.positionedByUser,
+                switch LiveMapCamera.outcomeOfEndedChange(positionedByUser: driveCamera.positionedByUser || userMoved,
                                                           cameraCenter: center, vehicle: vehicle) {
                 case .ignore:
                     return
@@ -496,6 +513,15 @@ struct DriveView: View {
         }
         .onChange(of: rootTabIsActive) { _, active in
             if active { updateLiveCamera() }
+        }
+        // Follow: move the camera about 30 times a second along `followMotion`, so the map turns and moves with
+        // the car like North up instead of stepping once per GPS fix.
+        .task(id: followFramesRunning) {
+            guard followFramesRunning else { return }
+            while !Task.isCancelled {
+                stepFollowCamera(at: Date())
+                try? await Task.sleep(nanoseconds: UInt64(LiveMapCamera.followFrameSeconds * 1_000_000_000))
+            }
         }
         .onChange(of: coordinator.lastLocation?.timestamp) {
             // A no-op programmatic write may never get `.onEnd`; clear stale flags first (C4).
@@ -1070,6 +1096,8 @@ struct DriveView: View {
         lastCourseHeading = nil
         followPaused = false
         followArmed = false
+        followMotion = nil
+        followFrames.reset()
         northUpNeedsHeadingReset = mode == .northUp
         pendingNorthUpFollow = false
         updateLiveCamera()
@@ -1123,6 +1151,7 @@ struct DriveView: View {
         // Force heading 0 when switching to North Up so MapKit does not keep leftover Follow rotation.
         if northUpNeedsHeadingReset, !mapOrientation.isHeadingUp, let loc, loc.coordinate.latitude.isFinite {
             lastCourseHeading = nil
+            followMotion = nil
             applyDriveCamera(.camera(MapCamera(centerCoordinate: loc.coordinate,
                                                distance: distance, heading: 0, pitch: 0)))
             northUpNeedsHeadingReset = false
@@ -1151,6 +1180,7 @@ struct DriveView: View {
         #endif
         switch choice {
         case .followUser(let followsHeading):
+            followMotion = nil
             if !followsHeading { lastCourseHeading = nil }
             if let loc {
                 let heading: Double = followsHeading ? (lastCourseHeading ?? (loc.course >= 0 ? loc.course : 0)) : 0
@@ -1162,39 +1192,47 @@ struct DriveView: View {
             }
         case .north(let center, let distance):
             lastCourseHeading = nil
+            followMotion = nil
             applyDriveCamera(.camera(MapCamera(centerCoordinate: CLLocationCoordinate2D(latitude: center.latitude,
                                                                                         longitude: center.longitude),
                                                distance: distance, heading: 0, pitch: 0)))
-        case .course(let center, let heading, let distance):
-            // Glide every turn so the map moves with the car instead of jumping once a second. Each glide runs a
-            // little past the next fix and ends where the car will be by then (bent round the corner in a turn),
-            // so the next fix takes over while the map is still moving. A big catch-up (after a stop, or a sharp
-            // corner between two fixes) glides for longer rather than snapping. Only a reversal is set at once.
+        case .course(let center, let heading, _):
+            // Follow sets a path here on each fix; `stepFollowCamera` moves the camera along it every frame. The path
+            // starts where the camera is, catches up to where the car will be, then keeps the car's pace. Only a
+            // reversal (or the first fix) starts on the car at once.
             let previousHeading = lastCourseHeading
-            let glide = LiveMapCamera.animatesCourseStep(previousHeading: previousHeading, newHeading: heading)
+            let smooth = LiveMapCamera.animatesCourseStep(previousHeading: previousHeading, newHeading: heading)
             lastCourseHeading = heading
-            let fixTime = loc?.timestamp
-            var sincePrevious: Double?
-            if let fixTime, let previous = lastFollowFixAt { sincePrevious = fixTime.timeIntervalSince(previous) }
-            let seconds = LiveMapCamera.glideSeconds(sincePreviousFix: sincePrevious)
-            lastFollowFixAt = fixTime
-            let turn = LiveMapCamera.turnDegrees(from: previousHeading, to: heading) ?? 0
-            let duration = LiveMapCamera.glideDuration(glideSeconds: seconds, turnDegrees: turn)
-            let target = glide
-                ? LiveMapCamera.leadCenter(center, heading: heading, speed: loc?.speed,
-                                           seconds: seconds * LiveMapCamera.glideOverlap,
-                                           turnRate: LiveMapCamera.turnRate(previousHeading: previousHeading,
-                                                                            newHeading: heading, seconds: seconds))
-                : center
-            let camera = MapCamera(centerCoordinate: CLLocationCoordinate2D(latitude: target.latitude,
-                                                                            longitude: target.longitude),
-                                   distance: distance, heading: heading, pitch: 0)
-            if glide {
-                withAnimation(.linear(duration: duration)) { applyDriveCamera(.camera(camera)) }
-            } else {
-                applyDriveCamera(.camera(camera))
-            }
+            let now = Date()
+            let age = loc.map { now.timeIntervalSince($0.timestamp) } ?? 0
+            followMotion = LiveMapCamera.FollowMotion.next(previous: smooth ? followMotion : nil, fix: center,
+                                                           fixAge: age, speed: loc?.speed, heading: heading, now: now)
+            stepFollowCamera(at: now)
         }
+    }
+
+    /// Whether the Follow frame loop should run.
+    private var followFramesRunning: Bool {
+        followMotion != nil && coordinator.active != nil && rootTabIsActive && !followPaused
+    }
+
+    /// One Follow frame: the camera at this moment on `followMotion`, written with no animation. Skipped while the
+    /// driver's finger is on the map, so a pan or pinch is never fought.
+    private func stepFollowCamera(at now: Date) {
+        guard rootTabIsActive, !followPaused, mapOrientation.isHeadingUp, let motion = followMotion,
+              !followFrames.userInteracting, !driveCamera.positionedByUser else { return }
+        let center = motion.center(at: now)
+        guard center.latitude.isFinite, center.longitude.isFinite else { return }
+        let distance = LiveMapCamera.preservedDistance(current: lastCameraDistance, onFoot: sessionMode.isOnFoot)
+        let camera = MapCamera(centerCoordinate: CLLocationCoordinate2D(latitude: center.latitude,
+                                                                        longitude: center.longitude),
+                               distance: distance, heading: motion.heading(at: now), pitch: 0)
+        followFrames.lastCenter = center
+        followFrames.lastDistance = distance
+        programmaticCamera = true
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { driveCamera = .camera(camera) }
     }
 
     /// Mark camera writes as programmatic until `.onEnd` so an animated recenter does not
