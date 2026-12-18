@@ -37,99 +37,82 @@ final class AutoStartBackfillTests: XCTestCase {
         XCTAssertEqual(buf.snapshot.count, 1)
     }
 
-    func testPathStartsAtFirstMotionNotTheParkedClusterOrTheTrigger() {
-        // Sit at the house for 40 s, then drive east 15 m/s for 20 s (~300 m, past a 250 m circle).
-        var samples: [(TimeInterval, Double, Double?, Double)] = []
-        for t in stride(from: 0.0, through: 40, by: 2) {
-            samples.append((t, 0, 0.2, 8))
+    /// Dec 18 2026: the clock starts at the start-circle exit, never at "motion" inside the circle. Before, GPS
+    /// drift while parked counted as motion, so the longer the app was open the more time was added.
+    func testRunStartsAtTheCircleExitHoweverLongTheAppWasOpen() throws {
+        let radius = 250.0
+        for parkedSeconds in [10.0, 60.0, 170.0] {
+            // Parked at the house with GPS drifting 0 to 25 m (and a 3 m/s Doppler blip), then drive east at
+            // 15 m/s from `parkedSeconds`.
+            var samples: [(TimeInterval, Double, Double?, Double)] = []
+            var t = 0.0
+            while t < parkedSeconds {
+                let drift = (Int(t) % 3 == 0) ? 25.0 : 3.0
+                samples.append((t, drift, t == 4 ? 3 : 0.2, 8))
+                t += 2
+            }
+            for step in 1...12 {
+                let tt = parkedSeconds + Double(step) * 2
+                samples.append((tt, Double(step) * 30, 15, 8))
+            }
+            let buf = buffer(samples)
+            let exit = try XCTUnwrap(AutoStartBackfill.lastExit(buffer: buf.snapshot, recent: [],
+                                                                center: house, radius: radius))
+            // The car crosses 250 m at 250 / 15 ≈ 16.7 s after it starts moving, whatever came before.
+            XCTAssertEqual(exit.time.timeIntervalSince(origin.addingTimeInterval(parkedSeconds)), 250.0 / 15, accuracy: 0.6,
+                           "parked \(parkedSeconds) s")
+            XCTAssertEqual(exit.point.distance(to: house), radius, accuracy: 2)
+
+            let result = AutoStartBackfill.path(from: buf.snapshot, exitPoint: exit.point, exitTime: exit.time)
+            XCTAssertEqual(result.startedAt, exit.time)
+            let crumbs = AutoStartBackfill.breadcrumbs(from: result)
+            XCTAssertEqual(crumbs.first?.t, 0)
+            XCTAssertEqual(result.points.first?.point, exit.point)
+            // Only fixes past the exit are kept: nothing from inside the circle.
+            XCTAssertTrue(result.points.dropFirst().allSatisfy { $0.timestamp > exit.time })
+            XCTAssertTrue(result.points.allSatisfy { house.distance(to: $0.point) >= radius - 1 })
+            XCTAssertEqual(result.points.count, crumbs.count)
+            XCTAssertGreaterThan(result.points.count, 1)
         }
-        for t in stride(from: 42.0, through: 60, by: 2) {
-            let east = (t - 40) * 15
-            samples.append((t, east, 15, 8))
-        }
-        let buf = buffer(samples)
-        let trigger = origin.addingTimeInterval(60)
-        let result = AutoStartBackfill.path(from: buf.snapshot, triggerTime: trigger)
-        XCTAssertNotNil(result)
-        let crumbs = AutoStartBackfill.breadcrumbs(from: result!)
-        XCTAssertEqual(crumbs.first?.t, 0)
-        // First point is the first moving fix (~30 m east at t=42), not the house and not the
-        // 300 m trigger.
-        let start = result!.points.first!.point
-        XCTAssertGreaterThan(house.distance(to: start), 20)
-        XCTAssertLessThan(house.distance(to: start), 50)
-        let end = result!.points.last!.point
-        XCTAssertGreaterThan(house.distance(to: end), 250)
-        XCTAssertEqual(result!.points.count, crumbs.count)
-        XCTAssertGreaterThan(result!.points.count, 5)
-        // Parked samples must not be on the path.
-        XCTAssertTrue(result!.points.allSatisfy { house.distance(to: $0.point) > 15 })
     }
 
-    func testPathRejectsInaccurateOrStaleBufferedFixes() {
+    func testLastExitUsesTheNewestFixesToo() throws {
+        // The buffer holds the inside fix; the newest fix past the line is only in this batch.
+        let inside = fix(at: 0, east: 200, accuracy: 8, speed: 15)
         var buf = AutoStartBackfill.Buffer()
-        // These must never be stored, even in the middle of a real start.
-        let parked = fix(at: 0, east: 0, accuracy: 8, speed: 0)
-        buf.append(parked.fix, now: parked.now)
-        buf.append(FixSample(point: house.offset(east: 40, north: 0),
-                             timestamp: origin.addingTimeInterval(3),
-                             horizontalAccuracy: 55, speed: 12),
-                   now: origin.addingTimeInterval(3))
-        buf.append(FixSample(point: house.offset(east: 80, north: 0),
-                             timestamp: origin.addingTimeInterval(6 - 5),
-                             horizontalAccuracy: 8, speed: 12),
-                   now: origin.addingTimeInterval(6))
-        let moving = fix(at: 8, east: 80, accuracy: 8, speed: 12)
-        buf.append(moving.fix, now: moving.now)
-        let later = fix(at: 12, east: 140, accuracy: 8, speed: 12)
-        buf.append(later.fix, now: later.now)
-
-        let result = AutoStartBackfill.path(from: buf.snapshot, triggerTime: origin.addingTimeInterval(12))
-        XCTAssertNotNil(result)
-        XCTAssertTrue(result!.points.allSatisfy { $0.horizontalAccuracy <= 20 })
-        XCTAssertTrue(result!.points.allSatisfy { $0.timestamp >= origin.addingTimeInterval(8 - 0.01) })
-        XCTAssertEqual(result!.points.count, 2)
+        buf.append(inside.fix, now: inside.now)
+        let outside = (point: house.offset(east: 300, north: 0), time: origin.addingTimeInterval(4))
+        let exit = try XCTUnwrap(AutoStartBackfill.lastExit(buffer: buf.snapshot, recent: [outside],
+                                                            center: house, radius: 250))
+        XCTAssertEqual(exit.time.timeIntervalSince(origin), 2, accuracy: 0.1)
     }
 
-    func testAlreadyMovingBufferStartsAtTheFirstGoodFix() {
+    func testLastExitIsTheLatestWhenTheCarWentOutAndBackIn() throws {
+        // Out to 300 m, back to 100 m, then out for real.
         var samples: [(TimeInterval, Double, Double?, Double)] = []
-        for t in stride(from: 0.0, through: 20, by: 2) {
-            samples.append((t, t * 15, 15, 8))
-        }
-        let result = AutoStartBackfill.path(from: buffer(samples).snapshot,
-                                            triggerTime: origin.addingTimeInterval(20))
-        XCTAssertEqual(result?.points.first?.timestamp, origin)
-        XCTAssertEqual(result?.points.count, 11)
+        let path: [Double] = [0, 100, 200, 300, 200, 100, 200, 300, 400]
+        for (i, east) in path.enumerated() { samples.append((Double(i) * 4, east, 10, 8)) }
+        let exit = try XCTUnwrap(AutoStartBackfill.lastExit(buffer: buffer(samples).snapshot, recent: [],
+                                                            center: house, radius: 250))
+        XCTAssertEqual(exit.time.timeIntervalSince(origin), 26, accuracy: 0.1)
     }
 
-    func testEmptyOrParkedOnlyBufferReturnsNil() {
-        XCTAssertNil(AutoStartBackfill.path(from: [], triggerTime: origin))
-        var parked = AutoStartBackfill.Buffer()
-        for t in stride(from: 0.0, through: 20, by: 2) {
-            let pair = fix(at: t, east: 1, accuracy: 8, speed: 0.1)
-            parked.append(pair.fix, now: pair.now)
-        }
-        XCTAssertNil(AutoStartBackfill.path(from: parked.snapshot, triggerTime: origin.addingTimeInterval(20)),
-                     "a parked cluster must not be backfilled as the start of a drive")
-    }
-
-    func testSettleFallbackAllowsAWeakerFixAfterEightSeconds() {
-        // The buffer rejects 35 m at insert (StartPathGate at receipt requires 20 m). path()
-        // still applies the 8 s / 50 m fallback when re-checking a raw snapshot: a 35 m fix
-        // two seconds after motion starts is dropped; one at 9 s is kept.
-        let start = FixSample(point: house.offset(east: 25, north: 0), timestamp: origin,
-                              horizontalAccuracy: 12, speed: 10)
-        let earlyWeak = FixSample(point: house.offset(east: 50, north: 0),
-                                  timestamp: origin.addingTimeInterval(2),
-                                  horizontalAccuracy: 35, speed: 10)
-        let lateWeak = FixSample(point: house.offset(east: 150, north: 0),
-                                 timestamp: origin.addingTimeInterval(9),
-                                 horizontalAccuracy: 35, speed: 10)
-        let result = AutoStartBackfill.path(from: [start, earlyWeak, lateWeak],
-                                            triggerTime: origin.addingTimeInterval(9))
-        XCTAssertEqual(result?.points.count, 2)
-        XCTAssertEqual(result?.points.last?.horizontalAccuracy, 35)
-        XCTAssertEqual(result?.points.first?.horizontalAccuracy, 12)
+    func testPathDropsInaccurateBufferedFixesAfterTheExit() {
+        let exitTime = origin.addingTimeInterval(4)
+        let exitPoint = house.offset(east: 250, north: 0)
+        let earlyWeak = FixSample(point: house.offset(east: 280, north: 0), timestamp: origin.addingTimeInterval(6),
+                                  horizontalAccuracy: 35, speed: 15)
+        let good = FixSample(point: house.offset(east: 310, north: 0), timestamp: origin.addingTimeInterval(8),
+                             horizontalAccuracy: 8, speed: 15)
+        let lateWeak = FixSample(point: house.offset(east: 460, north: 0), timestamp: origin.addingTimeInterval(14),
+                                 horizontalAccuracy: 35, speed: 15)
+        let before = FixSample(point: house.offset(east: 200, north: 0), timestamp: origin.addingTimeInterval(2),
+                               horizontalAccuracy: 8, speed: 15)
+        let result = AutoStartBackfill.path(from: [before, earlyWeak, good, lateWeak],
+                                            exitPoint: exitPoint, exitTime: exitTime)
+        // Exit, the good fix, and the weaker fix once 8 s have passed (StartPathGate's fallback).
+        XCTAssertEqual(result.points.map(\.timestamp), [exitTime, good.timestamp, lateWeak.timestamp])
+        XCTAssertEqual(result.points.first?.horizontalAccuracy, 8, "the exit takes the next fix's accuracy")
     }
 
     func testBufferDropsFixesOlderThanTheWindow() {

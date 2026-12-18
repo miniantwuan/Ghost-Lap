@@ -103,6 +103,20 @@ enum CrossingInterpolator {
         }
         return nil
     }
+
+    /// Latest exit from the circle along consecutive fixes (oldest first): the moment an auto-started run left
+    /// the start circle, even when the buffer also holds an earlier wander out and back in.
+    static func lastCircleExit(along fixes: [(point: GeoPoint, time: Date)],
+                               center: GeoPoint, radius: Double) -> TimedCrossing? {
+        guard fixes.count >= 2 else { return nil }
+        var found: TimedCrossing?
+        for i in 1..<fixes.count {
+            if let hit = circleExit(from: fixes[i - 1], to: fixes[i], center: center, radius: radius) {
+                found = hit
+            }
+        }
+        return found
+    }
 }
 
 // MARK: - Line crossings (track mode and walk laps)

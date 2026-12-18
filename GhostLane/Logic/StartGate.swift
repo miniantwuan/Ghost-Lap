@@ -1,9 +1,15 @@
 import Foundation
 
-/// When a manual Start may begin the official clock and track: already inside the start
-/// circle, entering it, or passing through it between two GPS fixes. Auto-start is unchanged
-/// (it already begins on leaving the circle). Pure Foundation so Linux tests can drive it.
+/// When a manual Start may begin the official clock and track. A route run (drive, walk or run from A to B)
+/// starts the moment it leaves the start circle (`evaluateExit`), the same as an auto start, so every run of a
+/// route is timed from the same line however long it sat inside the circle first. A Walk/Run on a lap line
+/// still starts on reaching the circle (`evaluate`): a building loop never leaves it. Pure Foundation so Linux
+/// tests can drive it.
 enum StartGate {
+    /// Meters beyond the radius the deciding fix must be before a manual start opens on leaving the circle,
+    /// so GPS jitter at the edge of the circle does not start the clock (the same guard as auto start).
+    static let exitHysteresisMeters: Double = 25
+
     /// How the car met the start circle.
     enum Kind: Equatable {
         /// Already inside (or on) the circle when Start was tapped.
@@ -12,6 +18,8 @@ enum StartGate {
         case entered
         /// The segment between two outside fixes came within the circle (grazed or cut through).
         case passedThrough
+        /// Left the circle: the path went from inside it to outside it.
+        case left
     }
 
     struct Event: Equatable {
@@ -47,6 +55,49 @@ enum StartGate {
         }
         if isInside(current, route: route) {
             return Event(kind: .alreadyInside, time: currentTime, point: current, speed: currentSpeed)
+        }
+        return nil
+    }
+
+    /// Whether a manual Start of this kind of run waits for the car to leave the start circle (`evaluateExit`).
+    /// Track sessions have no start gate, and a Walk/Run on a lap line starts on reaching the circle.
+    static func opensOnExit(isTrack: Bool, onFootLapLine: Bool) -> Bool {
+        !isTrack && !onFootLapLine
+    }
+
+    /// The line on the "Waiting for start point" card.
+    static func waitingCaption(opensOnExit: Bool) -> String {
+        opensOnExit ? "Timing starts when you leave the start circle." : "Timing starts when you reach the start."
+    }
+
+    /// Route runs: the official run begins the moment the path leaves the start circle.
+    ///
+    /// - Parameter lastInside: the latest fix seen inside the circle since Start was tapped (nil if none yet).
+    /// - Parameter previous: the fix before `current`, for a fast pass that never had a fix inside the circle.
+    /// - Returns: the exit, interpolated on the circle's edge, once `current` is beyond r + `exitHysteresisMeters`.
+    ///   Nil while still inside, at the edge, or never in the circle.
+    static func evaluateExit(lastInside: (point: GeoPoint, time: Date)?,
+                             previous: (point: GeoPoint, time: Date)?,
+                             current: GeoPoint,
+                             currentTime: Date,
+                             currentSpeed: Double? = nil,
+                             route: RouteGeometry) -> Event? {
+        let d = current.distance(to: route.start)
+        guard d > route.radius + exitHysteresisMeters else { return nil }
+        if let lastInside,
+           let hit = CrossingInterpolator.circleExit(from: lastInside, to: (point: current, time: currentTime),
+                                                     center: route.start, radius: route.radius) {
+            return Event(kind: .left, time: hit.time, point: hit.point, speed: currentSpeed)
+        }
+        // No fix inside: a pass between two outside fixes that cut through the circle starts where it left it.
+        if let previous, !isInside(previous.point, route: route),
+           GeoPoint.firstIntersection(from: previous.point, to: current, center: route.start,
+                                      radius: route.radius) != nil,
+           let back = GeoPoint.firstIntersection(from: current, to: previous.point, center: route.start,
+                                                 radius: route.radius) {
+            let fraction = 1 - back.fraction
+            let time = CrossingInterpolator.time(at: fraction, from: previous.time, to: currentTime)
+            return Event(kind: .passedThrough, time: time, point: back.point, speed: currentSpeed)
         }
         return nil
     }

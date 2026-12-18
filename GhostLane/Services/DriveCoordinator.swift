@@ -154,6 +154,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     @ObservationIgnored private var startDetector = StartDetector()
     /// Recent accurate fixes while the app is open and idle, used to backfill an auto-start path.
     @ObservationIgnored private var startFixBuffer = AutoStartBackfill.Buffer()
+    /// A manual Start waiting to leave the start circle: the latest fix seen inside it (`StartGate.evaluateExit`).
+    @ObservationIgnored private var startGateLastInside: (point: GeoPoint, time: Date)?
     @ObservationIgnored private var armedRoutes: [(id: UUID, geometry: RouteGeometry)] = []
     @ObservationIgnored private var reportPolicy = ReportPolicy()
     @ObservationIgnored private var lastReportPoint: GeoPoint?
@@ -640,8 +642,8 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         return (try? container.mainContext.fetch(descriptor))?.first
     }
 
-    /// - Parameter startPoint: where an auto-start left the start circle (interpolated between two fixes).
-    ///   Used only when the pre-trigger buffer has no moving stretch to backfill.
+    /// - Parameter startPoint: where an auto-start left the start circle (interpolated between two fixes, with
+    ///   `date` its time). The run's clock and path begin there; buffered fixes after it are kept on the path.
     /// - Parameter mode: walk, run or drive; nil uses the selected mode (auto-start included).
     func startDrive(route: SavedRoute, auto: Bool, at date: Date = Date(), startPoint: GeoPoint? = nil,
                     mode: ActivityMode? = nil, fromRegionExit: Bool = false) {
@@ -673,19 +675,29 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
         let recent = lastLocation.flatMap { loc -> GeoPoint? in
             abs(loc.timestamp.timeIntervalSince(date)) < 30 ? GeoPoint(loc.coordinate) : nil
         }
-        // Auto-start is unchanged (already leaving A). A manual Start outside the circle, or
-        // with no GPS yet, waits: the official clock and track begin at A.
+        // Auto-start already begins on leaving the circle. A manual Start of a route run waits until the car
+        // leaves the start circle (Dec 18 2026), so the clock never includes time spent sitting in it.
         // A track session has no start gate: the clock runs from Start, laps begin at the first line crossing.
+        // A Walk/Run on a lap line starts on reaching the circle (a building loop never leaves it).
+        let opensOnExit = StartGate.opensOnExit(isTrack: runMode == .track,
+                                                onFootLapLine: runMode.isOnFoot && route.walkLapLayout != nil)
         let alreadyAtStart = auto || runMode == .track
-            || (recent.map { StartGate.isInside($0, route: route.geometry) } ?? false)
+            || (!opensOnExit && (recent.map { StartGate.isInside($0, route: route.geometry) } ?? false))
+        startGateLastInside = nil
+        if !alreadyAtStart, opensOnExit, let loc = lastLocation, recent != nil,
+           StartGate.isInside(GeoPoint(loc.coordinate), route: route.geometry) {
+            startGateLastInside = (point: GeoPoint(loc.coordinate), time: loc.timestamp)
+        }
         var state = ActiveDriveState(routeID: route.id, routeName: route.name, startedAt: date,
                                      autoStarted: auto, points: [], distanceMeters: 0,
                                      waitingForStart: !alreadyAtStart,
                                      activityRaw: runMode.storedRaw)
-        if auto, let seeded = AutoStartBackfill.path(from: startFixBuffer.snapshot, triggerTime: date) {
-            // Path starts where the car began to move, not at the geofence exit. Only
-            // StartPathGate-quality fixes from after motion began are used.
-            applyBackfill(seeded, to: &state)
+        if auto, let startPoint {
+            // The clock and path begin at the start-circle exit; buffered good fixes after it stay on the path.
+            // Nothing from inside the circle is kept, however long the app was open there.
+            applyBackfill(AutoStartBackfill.path(from: startFixBuffer.snapshot, exitPoint: startPoint, exitTime: date,
+                                                 exitSpeed: lastLocation.flatMap { BreadcrumbPoint.validSpeed($0.speed) }),
+                          to: &state)
         } else if let startPoint {
             state.resetTrack(to: BreadcrumbPoint(lat: startPoint.latitude, lon: startPoint.longitude, t: 0,
                                                  speed: lastLocation.flatMap { BreadcrumbPoint.validSpeed($0.speed) }))
@@ -1296,8 +1308,15 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             } else {
                 elapsed = 0
             }
-            applyLiveGap(liveGap.update(elapsed: elapsed, distanceMeters: state.distanceMeters, now: Date()))
+            applyLiveGap(liveGap.update(elapsed: elapsed, distanceMeters: state.distanceMeters,
+                                        position: lastLocation.flatMap(Self.ghostMatchPosition), now: Date()))
         }
+    }
+
+    /// A fix good enough (≤50 m) to place you on the ghost's path, else nil (the gap then goes by distance driven).
+    private static func ghostMatchPosition(_ loc: CLLocation) -> GeoPoint? {
+        guard loc.horizontalAccuracy >= 0, loc.horizontalAccuracy <= 50 else { return nil }
+        return GeoPoint(loc.coordinate)
     }
 
     /// Publishes the smoothed gap on the main actor (callers are already on it).
@@ -1440,6 +1459,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
     /// Official clock and track begin at A. Call on the main actor only.
     private func openStartGate(_ event: StartGate.Event, route: SavedRoute) {
         guard var state = active, state.waitingForStart else { return }
+        startGateLastInside = nil
         state.waitingForStart = false
         state.startedAt = event.time
         state.resetTrack(to: BreadcrumbPoint(lat: event.point.latitude, lon: event.point.longitude,
@@ -1459,9 +1479,28 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
                                   current: GeoPoint?,
                                   currentTime: Date,
                                   currentSpeed: Double?) {
-        guard let current, active?.waitingForStart == true else { return }
-        if let event = StartGate.evaluate(previous: previous, current: current, currentTime: currentTime,
-                                          currentSpeed: currentSpeed, route: route.geometry) {
+        guard let current, let state = active, state.waitingForStart else { return }
+        let opensOnExit = StartGate.opensOnExit(isTrack: state.mode.isTrack,
+                                                onFootLapLine: state.mode.isOnFoot && state.walkLapLayout != nil)
+        guard opensOnExit else {
+            if let event = StartGate.evaluate(previous: previous, current: current, currentTime: currentTime,
+                                              currentSpeed: currentSpeed, route: route.geometry) {
+                openStartGate(event, route: route)
+            }
+            return
+        }
+        if StartGate.isInside(current, route: route.geometry) {
+            startGateLastInside = (point: current, time: currentTime)
+            return
+        }
+        // The fix just before this one is the latest inside fix when it was inside (several fixes in one batch).
+        if let previous, StartGate.isInside(previous.point, route: route.geometry),
+           previous.time >= (startGateLastInside?.time ?? .distantPast) {
+            startGateLastInside = previous
+        }
+        if let event = StartGate.evaluateExit(lastInside: startGateLastInside, previous: previous, current: current,
+                                              currentTime: currentTime, currentSpeed: currentSpeed,
+                                              route: route.geometry) {
             openStartGate(event, route: route)
         }
     }
@@ -1759,11 +1798,11 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
                 }
             }
             if active == nil, let id = startedRoute, let route = fetchRoute(id: id) {
-                // Sub-second start: the moment the path left the start circle, between two accepted fixes
-                // (from the backfill buffer when the confirming fixes are already well past the line).
-                let leftStart = CrossingInterpolator.firstCircleExit(along: crossingFixes,
-                                                                     center: route.geometry.start,
-                                                                     radius: route.geometry.radius)
+                // Sub-second start: the moment the path last left the start circle, between two fixes, from the
+                // backfill buffer and this batch (the confirming fixes may already be well past the line).
+                let leftStart = AutoStartBackfill.lastExit(buffer: startFixBuffer.snapshot, recent: crossingFixes,
+                                                           center: route.geometry.start,
+                                                           radius: route.geometry.radius)
                 let allowRegion = !startDetector.allowsAutoStart(routeID: id, at: now)
                 startDrive(route: route, auto: true, at: leftStart?.time ?? Date(), startPoint: leftStart?.point,
                            fromRegionExit: allowRegion)
@@ -1818,7 +1857,9 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
 
             let here = GeoPoint(latest.coordinate)
             let elapsed = max(0, latest.timestamp.timeIntervalSince(state.startedAt))
-            applyLiveGap(liveGap.update(elapsed: elapsed, distanceMeters: state.distanceMeters, now: Date()))
+            // Matched by place on the ghost's path, so the gap agrees with the recap's time difference.
+            applyLiveGap(liveGap.update(elapsed: elapsed, distanceMeters: state.distanceMeters,
+                                        position: Self.ghostMatchPosition(latest), now: Date()))
 
             if pointsSincePersist >= 15 { persistActiveDrive() }
 
@@ -2250,7 +2291,7 @@ final class DriveCoordinator: NSObject, CLLocationManagerDelegate, AVSpeechSynth
             timestamp: now)
         lastFixDate = now
         setUpLapTiming(route: fetchRoute(id: state.routeID))
-        applyLiveGap(liveGap.update(elapsed: elapsed, distanceMeters: distance, now: now))
+        applyLiveGap(liveGap.update(elapsed: elapsed, distanceMeters: distance, position: last.geo, now: now))
         persistActiveDrive()
     }
     #endif

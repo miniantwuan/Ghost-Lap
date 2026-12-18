@@ -38,6 +38,26 @@ struct TrackDistanceProfile: Equatable {
         return times[lo] + u * (times[hi] - times[lo])
     }
 
+    /// Meters along the track of the point nearest `position`, looking only at the stretch from `lower` to `upper`
+    /// meters (so a loop or an out-and-back cannot match the wrong pass). Nil when the nearest point of that stretch
+    /// is more than `maxOffRoute` meters away (a different road, or a GPS jump).
+    func nearestMark(to position: GeoPoint, from lower: Double, to upper: Double, maxOffRoute: Double) -> Double? {
+        guard distances.count >= 2, upper >= lower else { return nil }
+        var best: (mark: Double, distance: Double)?
+        for i in 0..<(distances.count - 1) {
+            if distances[i + 1] < lower { continue }
+            if distances[i] > upper { break }
+            let hit = GeoPoint.closestPoint(onSegmentFrom: points[i].geo, to: points[i + 1].geo, target: position)
+            let mark = distances[i] + hit.fraction * (distances[i + 1] - distances[i])
+            guard mark >= lower - 1e-9, mark <= upper + 1e-9 else { continue }
+            if best == nil || hit.distance < best!.distance {
+                best = (mark, hit.distance)
+            }
+        }
+        guard let best, best.distance <= maxOffRoute else { return nil }
+        return best.mark
+    }
+
     /// Points that draw this distance range on the map, including interpolated ends so a
     /// highlighted stretch matches the chip even when GPS samples sit elsewhere.
     func mapPoints(from start: Double, to end: Double) -> [GeoPoint] {

@@ -60,6 +60,8 @@ final class CrossingInterpolatorTests: XCTestCase {
         let hit = CrossingInterpolator.firstCircleExit(along: fixes(seconds: 60), center: start, radius: 120)
         XCTAssertNotNil(hit)
         XCTAssertEqual(hit!.time.timeIntervalSince(t0), trueTime(120), accuracy: 0.1)
+        let last = CrossingInterpolator.lastCircleExit(along: fixes(seconds: 60), center: start, radius: 120)
+        XCTAssertEqual(last?.time, hit?.time, "one exit: the first and the last are the same")
     }
 
     func testCheckpointSplitIsInterpolated() {

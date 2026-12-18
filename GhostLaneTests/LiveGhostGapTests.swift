@@ -185,6 +185,82 @@ final class LiveGhostGapTests: XCTestCase {
         XCTAssertNil(out.delta)
     }
 
+    // MARK: Dec 18 2026: matched by place on the ghost's path, so the finish agrees with the recap
+
+    /// The ghost's GPS path zigzags 10 m either side of the road, so it measures about 2% longer than the live
+    /// path over the same 10 km. Both drove the road at exactly 20 m/s, so the recap shows 0 s.
+    private let origin = GeoPoint(latitude: 41.0, longitude: -81.7)
+
+    private func wigglyGhost() -> [BreadcrumbPoint] {
+        (0...100).map { i in
+            let p = origin.offset(east: Double(i) * 100, north: i % 2 == 0 ? 10 : -10)
+            return BreadcrumbPoint(lat: p.latitude, lon: p.longitude, t: Double(i) * 5, speed: 20)
+        }
+    }
+
+    func testFinishGapMatchesTheRecapWhenTheGhostPathMeasuresLonger() throws {
+        let ghost = wigglyGhost()
+        let profile = try XCTUnwrap(TrackDistanceProfile.build(ghost))
+        XCTAssertGreaterThan(profile.length, 10_150, "the ghost's path measures longer than the 10 km road")
+
+        var gap = LiveGhostGap(config: instantConfig)
+        gap.prepare(ghostPoints: ghost)
+        var last: LiveGhostGap.Output?
+        for second in 0...500 {
+            let t = Double(second)
+            last = gap.update(elapsed: t, distanceMeters: 20 * t, position: origin.offset(east: 20 * t, north: 0),
+                              now: t0.addingTimeInterval(t))
+            if second == 250 {
+                XCTAssertEqual(last?.delta ?? 99, 0, accuracy: 0.5, "halfway, side by side with the ghost")
+            }
+        }
+        let recap = 500.0 - 500.0
+        XCTAssertEqual(last?.delta ?? 99, recap, accuracy: 0.5, "the live gap at the finish agrees with the recap")
+
+        // The old way, by distance driven, was about 10 s off at the finish.
+        var byDistance = LiveGhostGap(config: instantConfig)
+        byDistance.prepare(ghostPoints: ghost)
+        let old = byDistance.update(elapsed: 500, distanceMeters: 10_000, now: t0)
+        XCTAssertGreaterThan(old.delta ?? 0, 9)
+    }
+
+    func testAnOutAndBackRouteDoesNotMatchTheWayBackAtTheStart() throws {
+        // Out 2 km east and back to the start: the start and the finish are the same place.
+        let ghost = (0...40).map { i -> BreadcrumbPoint in
+            let east = i <= 20 ? Double(i) * 100 : Double(40 - i) * 100
+            let p = origin.offset(east: east, north: 0)
+            return BreadcrumbPoint(lat: p.latitude, lon: p.longitude, t: Double(i) * 5, speed: 20)
+        }
+        var gap = LiveGhostGap(config: instantConfig)
+        gap.prepare(ghostPoints: ghost)
+        let out = gap.update(elapsed: 3, distanceMeters: 60, position: origin.offset(east: 60, north: 0), now: t0)
+        XCTAssertEqual(out.delta ?? 99, 0, accuracy: 0.5, "matched on the way out, not on the way back")
+    }
+
+    func testOffTheGhostsRoadCarriesOnByDistanceFromTheLastMatch() throws {
+        let ghost = wigglyGhost()
+        var gap = LiveGhostGap(config: instantConfig)
+        gap.prepare(ghostPoints: ghost)
+        // Matched at 2 km (100 s into the ghost).
+        _ = gap.update(elapsed: 100, distanceMeters: 2_000, position: origin.offset(east: 2_000, north: 0), now: t0)
+        // A detour 500 m off the ghost's road, 400 m further on: no match, so 400 m past the last match.
+        let detour = gap.update(elapsed: 120, distanceMeters: 2_400, position: origin.offset(east: 2_300, north: 500),
+                                now: t0.addingTimeInterval(1))
+        let profile = try XCTUnwrap(TrackDistanceProfile.build(ghost))
+        let expectedMark = try XCTUnwrap(profile.nearestMark(to: origin.offset(east: 2_000, north: 0), from: 0,
+                                                             to: 5_000, maxOffRoute: 100)) + 400
+        XCTAssertEqual(detour.delta ?? 99, 120 - profile.elapsed(atDistance: expectedMark), accuracy: 0.01)
+    }
+
+    func testNearestMarkIgnoresAPositionFarFromThePath() throws {
+        let profile = try XCTUnwrap(TrackDistanceProfile.build(wigglyGhost()))
+        XCTAssertNil(profile.nearestMark(to: origin.offset(east: 3_000, north: 400), from: 0, to: 10_000,
+                                         maxOffRoute: 100))
+        let mark = try XCTUnwrap(profile.nearestMark(to: origin.offset(east: 3_000, north: 0), from: 0, to: 10_000,
+                                                     maxOffRoute: 100))
+        XCTAssertEqual(profile.elapsed(atDistance: mark), 150, accuracy: 0.3)
+    }
+
     /// No smoothing, 1 Hz publish, 8 s announce interval — isolates announcement and trend tests.
     private var instantConfig: LiveGhostGap.Config {
         var config = LiveGhostGap.Config()

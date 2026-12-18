@@ -570,13 +570,21 @@ struct DriveView: View {
         }
     }
 
+    /// A route run waits to leave the start circle; a Walk/Run on a lap line waits to reach it.
+    private var waitingCaption: String {
+        let state = coordinator.active
+        return StartGate.waitingCaption(opensOnExit: StartGate.opensOnExit(
+            isTrack: state?.mode.isTrack ?? false,
+            onFootLapLine: (state?.mode.isOnFoot ?? false) && state?.walkLapLayout != nil))
+    }
+
     private var waitingCard: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Waiting for start point")
                 .font(.title2.weight(.bold))
                 .foregroundStyle(Theme.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("Timing starts when you reach the start.")
+            Text(waitingCaption)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -589,7 +597,7 @@ struct DriveView: View {
                 .stroke(Theme.cardStroke, lineWidth: Theme.cardStrokeWidth)
         )
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Waiting for start point. Timing starts when you reach the start.")
+        .accessibilityLabel("Waiting for start point. \(waitingCaption)")
     }
 
     private func liveStats(_ state: ActiveDriveState) -> some View {
